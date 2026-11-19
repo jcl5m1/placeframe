@@ -17,9 +17,12 @@ import 'capture.dart';
 import 'config.dart';
 import 'floorplan.dart';
 import 'geo.dart';
+import 'guidance.dart';
 import 'capture_view.dart';
 import 'map_picker.dart';
 import 'navigate.dart';
+import 'poi.dart';
+import 'poi_view.dart';
 import 'top_down.dart';
 
 Future<void> main() async {
@@ -34,6 +37,8 @@ Future<void> main() async {
       debugPrint('PF: auto-login failed: $e');
     }
   }
+  // Points of interest (lib/poi.dart) go to the map-updater, with the same login.
+  PoiStore.defaultClient = MapperPoiClient(baseUrl: () => config.mapperUrl, token: auth.token);
   runApp(PlaceframeApp(config: config, auth: auth, api: PlaceframeApi(config, auth)));
 }
 
@@ -611,6 +616,13 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
           return ListView(padding: const EdgeInsets.all(12), children: [
             // Spoken directions first: the rest of this page is for checking the localization.
             NavigationPanel(nav: _nav),
+            PoiPanel(
+              mapId: () => _tracked?.mapId,
+              where: _poiPlace,
+              listen: (prompt) => _nav.voice.listen(prompt: prompt),
+              say: (text) => _nav.speaker.say(Cue(_nav.speaker.now, CueKind.info, text, priority: 3)),
+              onChanged: _nav.loadPois,
+            ),
             Text(_status ?? '', style: Theme.of(context).textTheme.titleLarge?.copyWith(
                 color: ok ? Colors.greenAccent : (_status == 'Error' ? Colors.redAccent : null))),
             Text(mapPose == null
@@ -650,6 +662,16 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
         },
       ),
     );
+  }
+
+  // Where a new point of interest goes: the phone's map position (confident localizations only), the floor plan
+  // level shown, and the room the phone is in.
+  PoiPlace? _poiPlace() {
+    final id = _tracked?.mapId, p = _confidentAlignment == null ? null : _view.mapPosition;
+    if (id == null || p == null) return null;
+    final k = _view.floorLevel, plan = _nav.mapId == id ? _nav.plan : null;
+    final room = plan == null || k == null ? null : plan.roomAt(k, P2(p[0], p[2])).room?.spoken;
+    return PoiPlace(id, p, level: k, room: room);
   }
 
   // Compass-style heading of the camera's view direction in the map's horizontal plane (map x/z, degrees).
