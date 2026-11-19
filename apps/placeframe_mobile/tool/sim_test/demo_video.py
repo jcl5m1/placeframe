@@ -35,7 +35,9 @@ import run_all as ra  # same folder
 SEG_S = 170
 TOP, BOTTOM = 90, 300  # bands above and below the phone screen: title, captions
 PHONE_W, PHONE_H, MAP_W = 720, 1600, 900  # the phone screen and the debug map beside it
-GUIDE_GAIN, USER_GAIN = 2.0, 0.75  # loudness of the phone's speech and of the synthetic user voice in the video
+GUIDE_GAIN, USER_GAIN = 2.0, 0.75
+RUN_GAP_S = 0.2  # a pause in the speaker file's growth longer than this starts a new run
+SPLIT_SIL_S = 0.25  # silence inside a run that separates two spoken parts  # loudness of the phone's speech and of the synthetic user voice in the video
 VIEWER_MAPS = Path.home() / "pf_x5" / "viewer" / "maps"  # floorplan.json per map (as the app gets it)
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -152,12 +154,22 @@ def compose(work: Path, segs: list[dict], mic: list[dict], sizes: list, events: 
         if raw[:4] == b"RIFF":
             ch, rate_s = struct.unpack("<HI", raw[22:28])
         frame = 2 * ch
-        for (wa, sa), (_, sb) in zip(sizes, sizes[1:]):
-            sa, sb = max(sa, 44), max(sb, 44)
-            if sb <= sa or wa < t0:
+        # The emulator writes about 0.046 s of sound per 0.05 s, also during silence. Each spoken part (split at
+        # silences of SPLIT_SIL_S or more) is placed in one piece at the time its first sample was written. Placing
+        # each 0.05 s step at its own time leaves a short gap every 50 ms (choppy sound); placing a whole run in one
+        # piece drifts by up to 3 s against the picture.
+        ws = np.array([w for w, _ in sizes])
+        bs = np.array([max(b, 44) for _, b in sizes], np.float64)
+        for wa, sa, sb in sound_runs(sizes):
+            if wa < t0:
                 continue
-            pcm = np.frombuffer(raw[sa - (sa - 44) % frame: sb - (sb - 44) % frame], np.int16).reshape(-1, ch)
-            put(track, pcm.astype(np.float32) / 32768 * GUIDE_GAIN, wa - t0, rate_s, rate)
+            sa, sb = sa - (sa - 44) % frame, sb - (sb - 44) % frame
+            pcm = np.frombuffer(raw[sa:sb], np.int16).reshape(-1, ch).astype(np.float32) / 32768 * GUIDE_GAIN
+            for i0, i1 in speech_parts(pcm, rate_s):
+                # the wall time when byte sa + i0 * frame was written: the first sample when the file passed it
+                k = int(np.searchsorted(bs, sa + i0 * frame + frame, side="left"))
+                at = ws[min(k, len(ws) - 1)] - 0.05
+                put(track, pcm[i0:i1], at - t0, rate_s, rate)
     for m in mic:
         with wave.open(m["file"]) as w:
             pcm = np.frombuffer(w.readframes(w.getnframes()), np.int16).reshape(-1, w.getnchannels())
@@ -194,6 +206,45 @@ def compose(work: Path, segs: list[dict], mic: list[dict], sizes: list, events: 
     run(["ffmpeg", "-y", "-i", video, "-i", mix, "-i", map_video, "-t", f"{t_end:.2f}", "-filter_complex", fc,
          "-map", "[v]", "-map", "1:a", "-c:v", "libx264", "-preset", "medium", "-crf", "23", "-pix_fmt", "yuv420p",
          "-c:a", "aac", "-b:a", "160k", out])
+
+
+def sound_runs(sizes: list) -> list[tuple[float, int, int]]:
+    # (wall time of the first step, start byte, end byte) of each run of growth of the speaker file.
+    runs: list[list] = []
+    last_grow = -1e9
+    for (wa, sa), (_, sb) in zip(sizes, sizes[1:]):
+        sa, sb = max(sa, 44), max(sb, 44)
+        if sb <= sa:
+            continue
+        if runs and wa - last_grow <= RUN_GAP_S and runs[-1][2] == sa:
+            runs[-1][2] = sb
+        else:
+            runs.append([wa, sa, sb])
+        last_grow = wa
+    return [tuple(r) for r in runs]
+
+
+def speech_parts(pcm: np.ndarray, rate: int) -> list[tuple[int, int]]:
+    # Sample ranges of the sound between silences of SPLIT_SIL_S or more (with 50 ms kept on each side).
+    win = rate // 100
+    n = len(pcm) // win
+    if n == 0:
+        return []
+    loud = np.sqrt((pcm[: n * win].mean(1).reshape(n, win) ** 2).mean(1)) > 0.003
+    parts, start, quiet = [], None, 0
+    for i, on in enumerate(loud):
+        if on:
+            start = i if start is None else start
+            quiet = 0
+        elif start is not None:
+            quiet += 1
+            if quiet * 0.01 >= SPLIT_SIL_S:
+                parts.append((start, i - quiet + 1))
+                start, quiet = None, 0
+    if start is not None:
+        parts.append((start, n))
+    pad = 5
+    return [(max(0, a - pad) * win, min(n, b + pad) * win) for a, b in parts]
 
 
 def limit(x: np.ndarray) -> np.ndarray:
