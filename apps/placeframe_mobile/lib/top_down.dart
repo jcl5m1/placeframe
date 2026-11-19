@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'floorplan.dart';
 import 'geo.dart';
 
 // What the localize screen draws from above. Until the first confident localization: the raw odometry path (AR
@@ -30,6 +31,20 @@ class TopDownModel {
   Map<String, dynamic>? sliceMeta;
   ui.Image? sliceLower, sliceUpper;
   double sliceBlend = 0, sliceMapY = 0;
+  // Or over them, from a map-updater: the map's vector floor plan, drawn for the level the phone is on
+  // ([floorLevel], an index into floorPlan.levels) with the [layers] switched on.
+  FloorPlan? floorPlan;
+  int? floorLevel;
+  Set<FloorPlanLayer> layers = {...FloorPlanLayer.defaults};
+  LevelPaths? _levelPaths;
+
+  LevelPaths? get levelPaths {
+    final plan = floorPlan, k = floorLevel;
+    if (plan == null || k == null || k >= plan.levels.length) return null;
+    final level = plan.levels[k];
+    if (!identical(_levelPaths?.level, level)) _levelPaths = LevelPaths(plan, level);
+    return _levelPaths;
+  }
 
   // The phone's position in the map frame (needs the display frame, i.e. a confident localization).
   List<double>? get mapPosition {
@@ -131,6 +146,9 @@ class TopDownModel {
     sliceMeta = null;
     sliceLower = sliceUpper = null;
     sliceBlend = 0;
+    floorPlan = null;
+    floorLevel = null;
+    _levelPaths = null;
   }
 
   // Map points (x, y, z in the map frame) in the display frame; only the slice around [height] (display y) is kept.
@@ -153,26 +171,28 @@ class TopDownModel {
 }
 
 class TopDownView extends StatelessWidget {
-  const TopDownView({super.key, required this.model, required this.revision});
+  const TopDownView({super.key, required this.model, required this.revision, this.span = 14, this.fontFamily});
   final TopDownModel model;
   final int revision; // changes whenever the model does, so the painter repaints
+  final double span; // metres across the view
+  final String? fontFamily; // of the labels; null: the platform's font
 
   @override
   Widget build(BuildContext context) => ClipRRect(
         borderRadius: BorderRadius.circular(12),
         child: AspectRatio(
           aspectRatio: 1,
-          child: CustomPaint(painter: _TopDownPainter(model, revision), child: const SizedBox.expand()),
+          child: CustomPaint(painter: _TopDownPainter(model, revision, span, fontFamily), child: const SizedBox.expand()),
         ),
       );
 }
 
 class _TopDownPainter extends CustomPainter {
-  _TopDownPainter(this.m, this.revision);
+  _TopDownPainter(this.m, this.revision, this.span, this.fontFamily);
   final TopDownModel m;
   final int revision;
-
-  static const _span = 14.0; // metres across the view; the view follows the phone and never rotates
+  final double span; // the view follows the phone and never rotates
+  final String? fontFamily;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -185,12 +205,13 @@ class _TopDownPainter extends CustomPainter {
     // Centred on the phone at a fixed scale: the map only translates as the phone moves.
     bool inSlice(List<double> p) => (p[1] - cur.t[1]).abs() <= TopDownModel.sliceHalfHeight;
     final path3 = m.displayPath.toList();
-    final scale = size.shortestSide / _span;
+    final scale = size.shortestSide / span;
     final cx = cur.t[0], cz = cur.t[2];
     Offset s(double x, double z) => Offset(size.width / 2 + (x - cx) * scale, size.height / 2 + (z - cz) * scale);
 
-    _drawSlices(canvas, size, scale, cx, cz);
-    final pts = m.sliceMeta == null ? m.mapPointsXZ : null;
+    final plan = m.levelPaths, showPoints = plan == null || m.layers.contains(FloorPlanLayer.slices);
+    if (showPoints) _drawSlices(canvas, size, scale, cx, cz);
+    final pts = m.sliceMeta == null && showPoints ? m.mapPointsXZ : null;
     if (pts != null && pts.isNotEmpty) {
       final screen = Float32List(pts.length);
       for (var i = 0; i < pts.length; i += 2) {
@@ -201,6 +222,14 @@ class _TopDownPainter extends CustomPainter {
           Paint()
             ..color = const Color(0x99B0BEC5)
             ..strokeWidth = 1.5);
+    }
+    final f = m.displayFromMap;
+    if (plan != null && f != null) {
+      paintFloorPlan(canvas, size, plan, m.floorPlan!.displayAffine(plan.level, f.rotationMatrix, f.t), scale, cx, cz,
+          m.layers, fontFamily: fontFamily);
+      canvas.drawRRect(RRect.fromLTRBR(6, 5, 150, 25, const Radius.circular(4)), Paint()..color = const Color(0xC015191E));
+      _text(canvas, 'Floor: ${plan.level.name} (${m.floorLevel! + 1} of ${m.floorPlan!.levels.length})',
+          const Offset(12, 8));
     }
     _scaleBar(canvas, size, scale);
 
@@ -279,7 +308,7 @@ class _TopDownPainter extends CustomPainter {
 
   void _text(Canvas canvas, String text, Offset at) {
     final tp = TextPainter(
-        text: TextSpan(text: text, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+        text: TextSpan(text: text, style: TextStyle(color: Colors.white70, fontSize: 12, fontFamily: fontFamily)),
         textDirection: TextDirection.ltr)
       ..layout();
     tp.paint(canvas, at);

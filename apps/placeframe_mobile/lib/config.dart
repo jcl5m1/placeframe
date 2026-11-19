@@ -39,6 +39,11 @@ class Config {
   List<String>? get selectedMaps => _prefs.getStringList('selectedMaps');
   set selectedMaps(List<String>? v) => v == null ? _prefs.remove('selectedMaps') : _prefs.setStringList('selectedMaps', v);
 
+  // The floor plan layers switched on in the top-down view (FloorPlanLayer names); null: the defaults.
+  List<String>? get floorPlanLayers => _prefs.getStringList('floorPlanLayers');
+  set floorPlanLayers(List<String>? v) =>
+      v == null ? _prefs.remove('floorPlanLayers') : _prefs.setStringList('floorPlanLayers', v);
+
   double get mapRadiusMeters => _prefs.getDouble('mapRadius') ?? 100;
   set mapRadiusMeters(double v) => _prefs.setDouble('mapRadius', v);
 

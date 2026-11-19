@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 
 import 'auth.dart';
 import 'config.dart';
+import 'floorplan.dart';
 import 'geo.dart';
 
 class MapInfo {
@@ -225,6 +226,15 @@ class PlaceframeApi {
     if (config.mapperUrl.isEmpty) return null;
     final r = await _client.get(Uri.parse('${config.mapperUrl}/maps/$mapId/slices'), headers: await _headers());
     return r.statusCode == 200 ? jsonDecode(r.body) as Map<String, dynamic> : null;
+  }
+
+  // The map's vector floor plan from the map-updater (Config.mapperUrl). Null without a map-updater or when no plan
+  // is built for the map (404); other failures throw, so the caller can try again.
+  Future<FloorPlan?> floorPlan(String mapId) async {
+    if (config.mapperUrl.isEmpty) return null;
+    final r = await _client.get(Uri.parse('${config.mapperUrl}/maps/$mapId/floorplan'), headers: await _headers());
+    if (r.statusCode == 404) return null;
+    return FloorPlan.fromJson(_check(r) as Map<String, dynamic>);
   }
 
   // One slice image (PNG), or null.

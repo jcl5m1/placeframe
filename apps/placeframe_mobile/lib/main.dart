@@ -15,6 +15,7 @@ import 'ar_frames.dart';
 import 'auth.dart';
 import 'capture.dart';
 import 'config.dart';
+import 'floorplan.dart';
 import 'geo.dart';
 import 'capture_view.dart';
 import 'map_picker.dart';
@@ -173,6 +174,9 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
   // With a map-updater: the map as top-down slices (see TopDownModel.sliceMeta), not points.
   final Map<String, Map<String, dynamic>?> _slicesMeta = {}; // map id -> slice description (null: none)
   final Map<String, ui.Image?> _sliceImages = {}; // "map id/k" -> decoded slice (null while loading or missing)
+  // With a map-updater: the map's vector floor plan, drawn over the slices for the level the phone is on.
+  final Map<String, FloorPlan?> _floorPlans = {}; // map id -> plan (null: none built, or loading)
+  final _levels = LevelChooser();
   TrackedLocalization? _tracked; // the server's estimate after the latest frame
   String _sessionId = ''; // one tracking session per start: odometry restarts with the AR session
   static const _showProbability = 0.8; // draw the place and its map points from this probability
@@ -188,6 +192,8 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
   @override
   void initState() {
     super.initState();
+    final saved = widget.config.floorPlanLayers;
+    if (saved != null) _view.layers = FloorPlanLayer.values.where((l) => saved.contains(l.name)).toSet();
     _loadMaps();
   }
 
@@ -251,6 +257,7 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
     _sessionId = List.generate(16, (_) => math.Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0')).join();
     _serverTracks = true;
     _sliceHeight = null;
+    _levels.reset();
     try {
       await ArFrames.start(intervalSeconds: _frameIntervalSeconds);
     } catch (e) {
@@ -298,6 +305,7 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
     if (p.tracking != 'normal') return _changed();
     _view.addPose(p.worldFromCamera, p.timestamp);
     _updateSlices();
+    _updateFloorLevel();
     final h = _view.currentDisplay!.t[1];
     if (_view.registered && (_sliceHeight == null || (h - _sliceHeight!).abs() > 0.25)) _cutMapSlice();
     _viewRevision++;
@@ -394,6 +402,20 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
         _updateSlices();
       }, onError: (Object e) => debugPrint('PF: map slices unavailable: $e'));
     }
+    if (mapId != null && widget.config.mapperUrl.isNotEmpty && !_floorPlans.containsKey(mapId)) {
+      _floorPlans[mapId] = null;
+      widget.api.floorPlan(mapId).then((plan) {
+        _floorPlans[mapId] = plan;
+        debugPrint('PF: floor plan ${mapId.substring(0, 8)}: '
+            '${plan == null ? 'none' : '${plan.levels.length} levels (${plan.levels.map((l) => l.name).join(', ')})'}');
+        _updateFloorLevel();
+        _viewRevision++;
+        _changed();
+      }, onError: (Object e) {
+        _floorPlans.remove(mapId); // try again with a later frame
+        debugPrint('PF: floor plan unavailable: $e');
+      });
+    }
     if (mapId != null && widget.config.mapperUrl.isEmpty && !_mapPoints.containsKey(mapId)) {
       _mapPoints[mapId] = null;
       final map = _maps.where((m) => m.id == mapId).firstOrNull;
@@ -448,6 +470,26 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
       ..sliceBlend = blend
       ..sliceLower = a
       ..sliceUpper = b;
+  }
+
+  // The floor plan of the localized map, at the level the phone is on (from its height in the map).
+  void _updateFloorLevel() {
+    final mapId = _tracked?.mapId, plan = mapId == null ? null : _floorPlans[mapId];
+    final here = _view.mapPosition;
+    if (!identical(_view.floorPlan, plan)) {
+      _view.floorPlan = plan;
+      _levels.reset();
+    }
+    final k = plan == null || here == null ? null : _levels.choose(plan, here);
+    if (k != _view.floorLevel) debugPrint('PF: floor level ${k == null ? '-' : plan!.levels[k].name}');
+    _view.floorLevel = k;
+  }
+
+  void _toggleLayer(FloorPlanLayer layer, bool on) {
+    on ? _view.layers.add(layer) : _view.layers.remove(layer);
+    widget.config.floorPlanLayers = _view.layers.map((l) => l.name).toList();
+    _viewRevision++;
+    _changed();
   }
 
   ui.Image? _nearestSlice(String mapId, int k, int levels) {
@@ -568,6 +610,19 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
             Text('Blue: path (AR odometry) · green: frames that agreed with the place · grey: map points · '
                 'all within ±1 m of the phone height',
                 style: Theme.of(context).textTheme.bodySmall),
+            if (_view.floorPlan != null) ...[
+              Text('Floor plan: white walls · green floor (yellow: passages) · orange rooms and stairs · '
+                  'violet objects · × hazards',
+                  style: Theme.of(context).textTheme.bodySmall),
+              Wrap(spacing: 6, children: [
+                for (final l in FloorPlanLayer.values)
+                  FilterChip(
+                    label: Text(l.label),
+                    selected: _view.layers.contains(l),
+                    onSelected: (on) => _toggleLayer(l, on),
+                  ),
+              ]),
+            ],
             const SizedBox(height: 8),
             Table(columnWidths: const {0: IntrinsicColumnWidth()}, children: [
               for (final (k, v) in rows)
