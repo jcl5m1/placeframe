@@ -84,6 +84,7 @@ class State:
             poses = [p for p in tr["poses"] if t0 - warm - 1 <= p["t"] <= t1 + 1]
             self.track = tr
             app = {"mode": "track", "name": sc.get("name", sc["track"]), "t0": t0 - warm, "t1": t1, "poses": poses,
+                   "hold": t0 if sc.get("hold", True) else None,
                    "frames": [r["t"] for r in tr["responses"]], "map_id": tr["map_id"]}
         else:
             plan = json.loads((VIEWER / MAPS[sc["map_id"]][1] / "floorplan.json").read_text())

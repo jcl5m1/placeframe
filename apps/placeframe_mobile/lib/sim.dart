@@ -20,7 +20,8 @@ import 'guidance.dart';
 //           at 10 Hz (interpolated from the 5 Hz of the track) and a camera frame at each recorded frame time. The
 //           frame's image is the text "PFSIM <frame index>"; the test server answers POST /localize/track for it
 //           with the server's recorded answer, after the recorded latency. So the app's own query logic, network
-//           code and guidance run as on the phone, on the logged queries.
+//           code and guidance run as on the phone, on the logged queries. With "hold" (the trip start), the walk
+//           pauses there (the user stands, the latest frame is sent again every 2 s) until a route is set.
 //   follow  a walker who follows the planned route at [speed] m/s once a route is set (re-routes too), from a
 //           start point; odometry = map frame, the test server answers every frame with an identity alignment.
 // The tests read the app's "PF:EV {json}" log lines (Sim.event: navigate.dart, voice.dart, here).
@@ -166,6 +167,9 @@ class _Player {
   // track mode
   List<(double, Pose)> _poses = const [];
   List<double> _frameTimes = const [];
+  double? _hold; // recorded time to wait at until a route is set
+  double _heldFor = 0, _lastHoldFrame = -1e9;
+  double? _lastTick;
   // follow mode
   NavRoute? _route;
   double _routeAt = 0, _s = 0;
@@ -193,6 +197,7 @@ class _Player {
       _frameTimes = [for (final r in (sc['frames'] as List)) (r as num).toDouble()];
       _t0 = (sc['t0'] as num?)?.toDouble() ?? _poses.first.$1;
       _tEnd = math.min((sc['t1'] as num?)?.toDouble() ?? _poses.last.$1, _poses.last.$1);
+      _hold = (sc['hold'] as num?)?.toDouble();
       while (_nextFrame < _frameTimes.length && _frameTimes[_nextFrame] < _t0) {
         _nextFrame++;
       }
@@ -225,26 +230,46 @@ class _Player {
 
   void _tick() {
     final t = _t0 + _clock.elapsedMicroseconds / 1e6 * _speed;
-    if (t > _tEnd) {
-      Sim.event({'ev': 'sim_end', 't': t});
-      return stop();
-    }
-    final Pose pose;
     if (follow) {
-      pose = _followPose(t);
+      if (t > _tEnd) {
+        Sim.event({'ev': 'sim_end', 't': t});
+        return stop();
+      }
+      final pose = _followPose(t);
       if (t - _lastFrameAt >= 0.5) {
         _lastFrameAt = t;
         _emitFrame(pose, t, 'PFSIM follow');
       }
-    } else {
-      pose = _trackPose(t);
-      while (_nextFrame < _frameTimes.length && _frameTimes[_nextFrame] <= t) {
-        final ft = _frameTimes[_nextFrame];
-        _emitFrame(_trackPose(ft), ft, 'PFSIM $_nextFrame');
-        _nextFrame++;
+      Sim._poses.add(ArPose(pose, t, 'normal'));
+      return;
+    }
+    // track: the AR clock (t) runs on; the recorded time (tr) stops at the hold point until a route is set.
+    final dt = _lastTick == null ? 0.0 : t - _lastTick!;
+    _lastTick = t;
+    final hold = _hold;
+    if (hold != null && t - _heldFor >= hold) {
+      if (Sim.route?.call() == null) {
+        _heldFor += dt;
+        if (t - _lastHoldFrame >= 2.0 && _nextFrame > 0) {
+          _lastHoldFrame = t;
+          _emitFrame(_trackPose(hold), t, 'PFSIM ${_nextFrame - 1}');
+        }
+      } else {
+        _hold = null;
+        Sim.event({'ev': 'sim_resume', 't': t, 'held_s': _heldFor});
       }
     }
-    Sim._poses.add(ArPose(pose, t, 'normal'));
+    final tr = t - _heldFor;
+    if (tr > _tEnd) {
+      Sim.event({'ev': 'sim_end', 't': t});
+      return stop();
+    }
+    while (_nextFrame < _frameTimes.length && _frameTimes[_nextFrame] <= tr) {
+      final ft = _frameTimes[_nextFrame];
+      _emitFrame(_trackPose(ft), ft + _heldFor, 'PFSIM $_nextFrame');
+      _nextFrame++;
+    }
+    Sim._poses.add(ArPose(_trackPose(tr), t, 'normal'));
   }
 
   void _emitFrame(Pose pose, double t, String tag) {
