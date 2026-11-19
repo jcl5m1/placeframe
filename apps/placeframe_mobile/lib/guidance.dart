@@ -1114,7 +1114,7 @@ class GuidanceEngine {
     sMax = math.max(sMax, s);
   }
 
-  double? _lastRerouteAt;
+  double? _lastRerouteAt, _facingAwaySince;
 
   void _arrival(double t, NavRoute r, int level, P2 q, List<Cue> out) {
     final rest = r.length - s;
@@ -1126,7 +1126,7 @@ class GuidanceEngine {
       state = GuidanceState.arrived;
       final dir = !inRoom && q.dist(r.goal) > 1.0 ? _clockFor(headingOf(q, r.goal)) : null;
       out.add(_say(t, CueKind.arrive,
-          'You have arrived at $goalName.${dir == null ? '' : ' It is ${dir == 'straight ahead' ? 'straight ahead' : 'at ${dir.substring(3)}'}, ${metres(q.dist(r.goal))}.'}',
+          'You have arrived at $goalName. Well done.${dir == null ? '' : ' It is ${dir == 'straight ahead' ? 'straight ahead' : 'at ${dir.substring(3)}'}, ${metres(q.dist(r.goal))}.'}',
           haptic: Haptic.arrive, priority: 2, key: 'arrive', instruction: true, at: r.length));
       return;
     }
@@ -1269,8 +1269,22 @@ class GuidanceEngine {
     final w = _walkHeading();
     if (w == null) {
       _driftSince = _wrongSince = null;
+      // Standing and facing away from the route for 4 s (after a turn, or at the start): where the route is.
+      final f = _facing;
+      if (f != null && plan.turn(f, r.headingAt(s)).abs() > 100 && _routeSetAt != null && t - _routeSetAt! > 6) {
+        _facingAwaySince ??= t;
+        if (t - _facingAwaySince! >= 4 && _cool(t)) {
+          _lastCorrection = t;
+          _facingAwaySince = null;
+          final dir = _dirToward(r, math.min(r.length, s + 2.0));
+          if (dir != null) out.add(_say(t, CueKind.turn, 'The route is at ${dir.replaceFirst('to ', '')}.', haptic: Haptic.tick, priority: 2, key: 'facing'));
+        }
+      } else {
+        _facingAwaySince = null;
+      }
       return;
     }
+    _facingAwaySince = null;
     final routeH = r.headingAt(s);
     final back = plan.turn(routeH, w).abs() > 135 && sMax - s > 1.5;
     if (back) {

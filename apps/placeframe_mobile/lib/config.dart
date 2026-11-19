@@ -50,5 +50,13 @@ class Config {
   double get captureIntervalSeconds => _prefs.getDouble('captureInterval') ?? 0.5;
   set captureIntervalSeconds(double v) => _prefs.setDouble('captureInterval', v);
 
+  // Spoken directions: the route style ("direct" across open rooms, or "edges": along the walls) and the speech
+  // rate (1.0 = the system's normal rate).
+  String get directionsStyle => _prefs.getString('directionsStyle') ?? 'direct';
+  set directionsStyle(String v) => _prefs.setString('directionsStyle', v);
+
+  double get speechRate => _prefs.getDouble('speechRate') ?? 1.0;
+  set speechRate(double v) => _prefs.setDouble('speechRate', v);
+
   String get tokenUrl => '$serverUrl/auth/realms/$realm/protocol/openid-connect/token';
 }

@@ -1,0 +1,460 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import 'api.dart';
+import 'config.dart';
+import 'geo.dart';
+import 'guidance.dart';
+import 'voice.dart';
+
+// A place to walk to: a room of the floor plan (task #61) or a point of interest the user dropped by voice (#78).
+class Destination {
+  Destination({required this.label, required this.spoken, required this.level, required this.goal,
+      required this.goalSpec, this.distance, this.kind = 'room', this.room, this.name = ''});
+
+  factory Destination.room(RoomTarget t) => Destination(
+      label: t.areaName != null ? '${t.areaName} area of ${t.room.label}' : t.room.label,
+      spoken: t.spoken,
+      level: t.room.level,
+      goal: t.goal,
+      goalSpec: t.areaName != null ? {'level': t.room.level, 'p': [t.goal.x, t.goal.z]} : {'room': t.room.id},
+      distance: t.distance,
+      room: t.room,
+      name: t.room.name);
+
+  final String label, spoken, kind, name;
+  final int level;
+  final P2 goal;
+  final Map<String, dynamic> goalSpec; // the route's goal
+  final double? distance;
+  final NavRoom? room;
+  bool get unsure => room != null && room!.confidence < 0.4;
+}
+
+// Spoken walking directions on the Localize screen (task #43). The controller gets the same poses and tracked
+// localizations as the top-down view, asks the map-updater for a route to the chosen room, and speaks the
+// engine's cues (lib/guidance.dart). The panel and the destination list are made for TalkBack: every control is a
+// labelled button of at least 48 dp, the state line is a live region, nothing needs a gesture or the map.
+class NavigationController extends ChangeNotifier {
+  NavigationController({required this.api, required this.config, Voice? voice}) : voice = voice ?? Voice() {
+    speaker = Speaker(this.voice, rate: config.speechRate, progress: () => session?.engine.s);
+  }
+
+  final PlaceframeApi api;
+  final Config config;
+  final Voice voice;
+  late final Speaker speaker;
+  String? mapId;
+  NavPlan? plan;
+  GuidanceSession? session;
+  Destination? destination;
+  List<Map<String, dynamic>> _pois = const [];
+  Map<String, dynamic>? _goal;
+  bool busy = false; // a route request in flight
+  String? error;
+  double _t = 0;
+
+  bool get ready => session != null;
+  bool get guiding => destination != null && session?.engine.route != null;
+  GuidanceEngine? get engine => session?.engine;
+
+  // The floor plan of the map the phone is localized in (a new map: a new session).
+  void setPlan(String id, Map<String, dynamic> json) {
+    if (id == mapId) return;
+    stopRoute(say: false);
+    mapId = id;
+    plan = NavPlan.fromJson(json);
+    session = GuidanceSession(plan!);
+    loadPois();
+    notifyListeners();
+  }
+
+  Future<void> loadPois() async {
+    final id = mapId;
+    if (id == null) return;
+    final list = await api.pois(id);
+    if (id == mapId) {
+      _pois = list;
+      notifyListeners();
+    }
+  }
+
+  // The user's points of interest as destinations (the route goal is their point on their level).
+  List<Destination> poiDestinations() {
+    final p = plan, h = here;
+    if (p == null) return const [];
+    final out = <Destination>[];
+    for (final j in _pois) {
+      final name = (j['name'] ?? j['label'] ?? '') as String;
+      final pp = (j['p'] ?? j['position']) as List?;
+      final p3 = (j['p3'] as List?) ?? (j['x'] is num && j['z'] is num ? [j['x'], j['y'] ?? 0, j['z']] : null);
+      if (name.isEmpty || (pp == null && p3 == null)) continue;
+      final q = pp != null ? P2.json(pp) : P2((p3![0] as num).toDouble(), (p3[2] as num).toDouble());
+      final k = (j['level'] as num?)?.toInt() ?? 0;
+      out.add(Destination(
+          label: name, spoken: name, level: k, goal: q, kind: 'poi', name: name.toLowerCase(),
+          // The point itself: works with any route service (the POI id would need #78's server support).
+          goalSpec: {'level': k, 'p': [q.x, q.z]},
+          distance: h == null ? null : p.distance(h.$1, h.$2, k, q)));
+    }
+    out.sort((a, b) => (a.distance ?? 0).compareTo(b.distance ?? 0));
+    return out;
+  }
+
+  // A /localize/track answer for the frame taken at [t] (AR clock).
+  void onTracked(double t, {required double probability, double? sigmaM, bool frameAgreed = false, Pose? odomFromMap}) {
+    session?.onResponse(t, probability: probability, sigmaM: sigmaM, frameAgreed: frameAgreed, odomFromMap: odomFromMap);
+  }
+
+  // An AR odometry pose (10 Hz).
+  void onPose(double t, Pose odomFromCamera, bool tracking) {
+    final s = session;
+    if (s == null) return;
+    _t = t;
+    speaker.now = t;
+    final cues = s.onPose(t, odomFromCamera, tracking: tracking);
+    for (final c in cues) {
+      speaker.say(c);
+    }
+    final rq = s.engine.takeReroute();
+    if (rq != null) _reroute(rq);
+    if (cues.isNotEmpty) notifyListeners();
+  }
+
+  // Where the user is, for the destination list: level and plan point, or null before the first localization.
+  (int, P2)? get here {
+    final e = engine;
+    final p = e?.position, k = e?.level;
+    return p == null || k == null ? null : (k, p);
+  }
+
+  List<Destination> destinations() {
+    final h = here;
+    return [for (final t in plan?.destinations(level: h?.$1, at: h?.$2) ?? const <RoomTarget>[]) Destination.room(t)];
+  }
+
+  // Starts directions to [target] from the current position.
+  Future<void> go(Destination target) async {
+    final h = here, id = mapId, p = plan;
+    if (id == null || p == null) return;
+    if (h == null || !(engine?.certain ?? false)) {
+      speaker.say(Cue(_t, CueKind.position,
+          'Position not found yet. Hold the phone up, with the camera to the front, and turn slowly. Then try again.',
+          priority: 3, haptic: Haptic.alert));
+      return;
+    }
+    destination = target;
+    _goal = target.goalSpec;
+    voice.keepScreenOn(true);
+    await _plan(h.$1, h.$2, 'start');
+  }
+
+  Future<void> _reroute(RerouteRequest rq) => _plan(rq.level, rq.at, 'reroute');
+
+  Future<void> _plan(int level, P2 at, String reason) async {
+    final id = mapId, p = plan, s = session, goal = _goal, dest = destination;
+    if (id == null || p == null || s == null || goal == null || dest == null) return;
+    busy = true;
+    error = null;
+    notifyListeners();
+    try {
+      final json = await api.route(id, {'level': level, 'p': [at.x, at.z]}, goal, config.directionsStyle);
+      if (destination != dest) return; // stopped or changed meanwhile
+      s.engine.setRoute(NavRoute.fromJson(json, p), _t, reason: reason, goal: dest.spoken);
+    } on ApiException catch (e) {
+      error = e.detail;
+      for (final c in s.engine.rerouteFailed(_t, e.detail)) {
+        speaker.say(c);
+      }
+    } catch (e) {
+      error = '$e';
+      speaker.say(Cue(_t, CueKind.offRoute, 'No connection to the route service. Stop, and try again.',
+          priority: 3, haptic: Haptic.alert));
+      s.engine.rerouteFailed(_t, '$e');
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  void stopRoute({bool say = true}) {
+    if (destination == null) return;
+    destination = null;
+    _goal = null;
+    session?.engine.stop();
+    speaker.stop();
+    voice.keepScreenOn(false);
+    if (say) speaker.say(Cue(_t, CueKind.info, 'Directions stopped.', priority: 3));
+    notifyListeners();
+  }
+
+  void whereAmI() {
+    final e = engine;
+    if (e == null) {
+      speaker.say(Cue(_t, CueKind.position, 'No floor plan for this map.', priority: 3));
+      return;
+    }
+    for (final c in e.whereAmI(_t)) {
+      speaker.say(Cue(c.t, c.kind, c.text, priority: 3));
+    }
+  }
+
+  void repeat() {
+    final e = engine;
+    if (e == null) return;
+    for (final c in e.repeat(_t)) {
+      speaker.say(Cue(c.t, c.kind, c.text, priority: 3));
+    }
+  }
+
+  // A spoken destination: the user's own points first (their name in the phrase, or the phrase in their name),
+  // then rooms (synonyms, "bathroom" = the nearest); null when nothing matches.
+  Destination? match(List<String> phrases) {
+    final p = plan, h = here;
+    if (p == null) return null;
+    String norm(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9 ]'), '').replaceFirst(
+        RegExp(r'^(take me to|go to|guide me to|where is|find|the|my) +'), '').trim();
+    final pois = poiDestinations();
+    for (final q in phrases.map(norm)) {
+      if (q.isEmpty) continue;
+      final hit = pois.where((d) => d.name == q).firstOrNull ??
+          pois.where((d) => q.contains(d.name) || d.name.contains(q)).firstOrNull;
+      if (hit != null) return hit;
+    }
+    for (final q in phrases) {
+      final hits = p.findRooms(q, level: h?.$1, at: h?.$2);
+      if (hits.isNotEmpty) return Destination.room(hits.first);
+    }
+    return null;
+  }
+
+  // One line for the screen: the state, then the remaining distance.
+  String get status {
+    final e = engine;
+    if (e == null) return 'Spoken directions: no floor plan for this map yet.';
+    if (!e.certain) return 'Position uncertain.';
+    if (busy) return 'Finding a route…';
+    final d = destination;
+    if (d == null) return 'Ready. Choose a destination.';
+    return switch (e.state) {
+      GuidanceState.arrived => 'Arrived at ${d.spoken}.',
+      GuidanceState.rerouting => 'Off the route. Finding a new route…',
+      _ => 'Directions to ${d.spoken}.',
+    };
+  }
+
+  String get remaining {
+    final e = engine, r = e?.route;
+    if (e == null || r == null || e.state != GuidanceState.guiding) return '';
+    return '${metres(r.totalM - e.s)} left';
+  }
+
+  @override
+  void dispose() {
+    voice.keepScreenOn(false);
+    voice.dispose();
+    super.dispose();
+  }
+}
+
+// The directions panel at the top of the Localize screen.
+class NavigationPanel extends StatelessWidget {
+  const NavigationPanel({super.key, required this.nav});
+  final NavigationController nav;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListenableBuilder(
+      listenable: nav,
+      builder: (context, _) {
+        final last = nav.speaker.history.firstOrNull;
+        Widget big(IconData icon, String label, String hint, VoidCallback? onPressed) => Semantics(
+              hint: hint,
+              child: FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(minimumSize: const Size(0, 56), textStyle: theme.textTheme.titleMedium),
+                onPressed: onPressed,
+                icon: Icon(icon),
+                label: Text(label),
+              ),
+            );
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              // The state changes rarely; TalkBack reads it when it changes.
+              Semantics(
+                liveRegion: true,
+                child: Text(nav.status, style: theme.textTheme.titleLarge),
+              ),
+              if (nav.remaining.isNotEmpty) Text(nav.remaining, style: theme.textTheme.titleMedium),
+              if (last != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Semantics(label: 'Last instruction: $last', excludeSemantics: true,
+                      child: Text(last, style: theme.textTheme.bodyLarge)),
+                ),
+              if (nav.error != null) Text(nav.error!, style: TextStyle(color: theme.colorScheme.error)),
+              const SizedBox(height: 8),
+              big(Icons.place, nav.destination == null ? 'Choose destination' : 'Change destination',
+                  'Opens the list of rooms, or speak a room name', nav.ready
+                      ? () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DestinationScreen(nav: nav)))
+                      : null),
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(child: big(Icons.my_location, 'Where am I?', 'Says the room you are in', nav.ready ? nav.whereAmI : null)),
+                const SizedBox(width: 8),
+                Expanded(child: big(Icons.replay, 'Repeat', 'Says the next instruction again', nav.guiding ? nav.repeat : null)),
+              ]),
+              if (nav.destination != null) ...[
+                const SizedBox(height: 8),
+                big(Icons.close, 'Stop directions', 'Stops the spoken directions', nav.stopRoute),
+              ],
+            ]),
+          ),
+        );
+      },
+    );
+  }
+}
+
+// Where to: speak a room name, or pick one from the list (nearest first; one entry per room).
+class DestinationScreen extends StatefulWidget {
+  const DestinationScreen({super.key, required this.nav});
+  final NavigationController nav;
+
+  @override
+  State<DestinationScreen> createState() => _DestinationScreenState();
+}
+
+class _DestinationScreenState extends State<DestinationScreen> {
+  String? _message;
+  late String _style = widget.nav.config.directionsStyle;
+  late double _rate = widget.nav.config.speechRate;
+
+  Future<void> _speak() async {
+    final nav = widget.nav;
+    List<String> said;
+    try {
+      nav.speaker.say(Cue(nav.speaker.now, CueKind.info, 'Where would you like to go?', priority: 3));
+      said = await nav.voice.listen(prompt: 'Where would you like to go?');
+    } catch (_) {
+      setState(() => _message = 'Speech recognition is not available on this phone. Choose from the list.');
+      return;
+    }
+    if (said.isEmpty) return;
+    final hit = nav.match(said);
+    if (hit == null) {
+      final text = 'I did not find ${said.first}. Please try again, or choose from the list.';
+      setState(() => _message = text);
+      nav.speaker.say(Cue(nav.speaker.now, CueKind.info, text, priority: 3));
+      return;
+    }
+    _choose(hit);
+  }
+
+  void _choose(Destination t) {
+    widget.nav.go(t);
+    Navigator.of(context).pop();
+  }
+
+  String _describe(Destination t, NavPlan plan, int? here) {
+    final level = plan.levels.length > 1 || (here != null && t.level != here) ? ', ${plan.levelName(t.level)} level' : '';
+    final d = t.distance == null ? '' : ', about ${metres(t.distance!)}';
+    final unsure = t.unsure ? ', name not certain' : '';
+    return '${t.label}$level$d$unsure';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final nav = widget.nav, plan = nav.plan;
+    final theme = Theme.of(context);
+    final list = nav.destinations();
+    final pois = nav.poiDestinations();
+    // The nearest room of each name first ("bathroom" = the nearest bathroom), then the others.
+    final seen = <String>{};
+    final nearest = [for (final t in list) if (seen.add(t.name)) t];
+    final others = [for (final t in list) if (!nearest.contains(t)) t];
+    return Scaffold(
+      appBar: AppBar(title: const Text('Destination')),
+      body: plan == null
+          ? const Center(child: Text('No floor plan for this map.'))
+          : ListView(padding: const EdgeInsets.all(12), children: [
+              Semantics(
+                hint: 'Opens the speech dialog',
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(minimumSize: const Size(0, 64), textStyle: theme.textTheme.titleLarge),
+                  onPressed: _speak,
+                  icon: const Icon(Icons.mic),
+                  label: const Text('Speak a destination'),
+                ),
+              ),
+              if (_message != null)
+                Semantics(liveRegion: true, child: Padding(padding: const EdgeInsets.all(8), child: Text(_message!))),
+              const SizedBox(height: 12),
+              Semantics(
+                header: true,
+                child: Text('Route style', style: theme.textTheme.titleMedium),
+              ),
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'direct', label: Text('Direct'), tooltip: 'Across open rooms'),
+                  ButtonSegment(value: 'edges', label: Text('Along walls'), tooltip: 'Near the walls, for orientation with a cane or a hand'),
+                ],
+                selected: {_style},
+                onSelectionChanged: (v) {
+                  setState(() => _style = v.first);
+                  nav.config.directionsStyle = v.first;
+                },
+              ),
+              const SizedBox(height: 8),
+              Semantics(header: true, child: Text('Speech rate', style: theme.textTheme.titleMedium)),
+              Slider(
+                value: _rate,
+                min: 0.6,
+                max: 2.5,
+                divisions: 19,
+                label: '${_rate.toStringAsFixed(1)}×',
+                semanticFormatterCallback: (v) => 'Speech rate ${v.toStringAsFixed(1)} times',
+                onChanged: (v) => setState(() => _rate = v),
+                onChangeEnd: (v) {
+                  nav.config.speechRate = v;
+                  nav.speaker.rate = v;
+                  nav.speaker.say(Cue(nav.speaker.now, CueKind.info, 'This is the speech rate.', priority: 3));
+                },
+              ),
+              const SizedBox(height: 12),
+              if (pois.isNotEmpty) ...[
+                Semantics(header: true, child: Text('Your places', style: theme.textTheme.titleMedium)),
+                for (final t in pois) _tile(t, plan),
+                const SizedBox(height: 12),
+              ],
+              Semantics(header: true, child: Text('Nearest room of each kind', style: theme.textTheme.titleMedium)),
+              for (final t in nearest) _tile(t, plan),
+              if (others.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Semantics(header: true, child: Text('All other rooms', style: theme.textTheme.titleMedium)),
+                for (final t in others) _tile(t, plan),
+              ],
+            ]),
+    );
+  }
+
+  Widget _tile(Destination t, NavPlan plan) {
+    final text = _describe(t, plan, widget.nav.here?.$1);
+    return Semantics(
+      button: true,
+      label: text,
+      hint: 'Starts directions',
+      excludeSemantics: true,
+      child: ListTile(
+        minTileHeight: 56,
+        leading: Icon(t.kind == 'poi' ? Icons.push_pin : Icons.meeting_room),
+        title: Text(t.label),
+        subtitle: Text(text.substring(t.label.length).replaceFirst(', ', '')),
+        onTap: () => _choose(t),
+      ),
+    );
+  }
+}

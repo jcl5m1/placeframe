@@ -178,7 +178,7 @@ void main() {
     expect(now.$2.x, inInclusiveRange(8.5, 9.0)); // 1-1.5 m before the turn
     expect(texts, contains('Door in 4 metres, into the kitchen.'));
     final arrive = w.first((c) => c.kind == CueKind.arrive)!;
-    expect(arrive.$3.text, 'You have arrived at the kitchen.');
+    expect(arrive.$3.text, 'You have arrived at the kitchen. Well done.');
     expect(arrive.$3.haptic, Haptic.arrive);
     expect(e.state, GuidanceState.arrived);
     expect(e.takeReroute(), isNull);

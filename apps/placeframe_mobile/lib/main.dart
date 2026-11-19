@@ -19,6 +19,7 @@ import 'floorplan.dart';
 import 'geo.dart';
 import 'capture_view.dart';
 import 'map_picker.dart';
+import 'navigate.dart';
 import 'top_down.dart';
 
 Future<void> main() async {
@@ -177,6 +178,8 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
   // With a map-updater: the map's vector floor plan, drawn over the slices for the level the phone is on.
   final Map<String, FloorPlan?> _floorPlans = {}; // map id -> plan (null: none built, or loading)
   final _levels = LevelChooser();
+  // Spoken walking directions on the floor plan (lib/navigate.dart), fed with the same poses and localizations.
+  late final _nav = NavigationController(api: widget.api, config: widget.config);
   TrackedLocalization? _tracked; // the server's estimate after the latest frame
   String _sessionId = ''; // one tracking session per start: odometry restarts with the AR session
   static const _showProbability = 0.8; // draw the place and its map points from this probability
@@ -200,6 +203,7 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
   @override
   void dispose() {
     _stop();
+    _nav.dispose();
     super.dispose();
   }
 
@@ -277,6 +281,7 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
   }
 
   Future<void> _stop() async {
+    _nav.stopRoute(say: false);
     await _sub?.cancel();
     await _poseSub?.cancel();
     _sub = null;
@@ -302,6 +307,7 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
     }
     _lastPose = p;
     _poses++;
+    _nav.onPose(p.timestamp, p.worldFromCamera, p.trackingOk);
     if (p.tracking != 'normal') return _changed();
     _view.addPose(p.worldFromCamera, p.timestamp);
     _updateSlices();
@@ -371,6 +377,8 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
   void _onTracked(ArFrame f, TrackedLocalization tr) {
     _tracked = tr;
     final align = tr.odomFromMap;
+    _nav.onTracked(f.timestamp,
+        probability: tr.probability, sigmaM: tr.sigmaM, frameAgreed: tr.frameAgreed, odomFromMap: align);
     if (tr.probability >= _showProbability && align != null) {
       // The display frame follows the map; a reset (first fix or a different place) needs the map points re-cut.
       if (_view.addAlignment(f.timestamp, align, f.worldFromCamera.t)) _sliceHeight = null;
@@ -404,8 +412,10 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
     }
     if (mapId != null && widget.config.mapperUrl.isNotEmpty && !_floorPlans.containsKey(mapId)) {
       _floorPlans[mapId] = null;
-      widget.api.floorPlan(mapId).then((plan) {
+      widget.api.floorPlanJson(mapId).then((json) {
+        final plan = json == null ? null : FloorPlan.fromJson(json);
         _floorPlans[mapId] = plan;
+        if (json != null) _nav.setPlan(mapId, json);
         debugPrint('PF: floor plan ${mapId.substring(0, 8)}: '
             '${plan == null ? 'none' : '${plan.levels.length} levels (${plan.levels.map((l) => l.name).join(', ')})'}');
         _updateFloorLevel();
@@ -599,6 +609,8 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
             ('Running', age(_startedAt).replaceAll(' ago', '')),
           ];
           return ListView(padding: const EdgeInsets.all(12), children: [
+            // Spoken directions first: the rest of this page is for checking the localization.
+            NavigationPanel(nav: _nav),
             Text(_status ?? '', style: Theme.of(context).textTheme.titleLarge?.copyWith(
                 color: ok ? Colors.greenAccent : (_status == 'Error' ? Colors.redAccent : null))),
             Text(mapPose == null

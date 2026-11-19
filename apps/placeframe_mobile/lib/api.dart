@@ -231,10 +231,42 @@ class PlaceframeApi {
   // The map's vector floor plan from the map-updater (Config.mapperUrl). Null without a map-updater or when no plan
   // is built for the map (404); other failures throw, so the caller can try again.
   Future<FloorPlan?> floorPlan(String mapId) async {
+    final j = await floorPlanJson(mapId);
+    return j == null ? null : FloorPlan.fromJson(j);
+  }
+
+  // The same plan as JSON (the spoken directions read rooms, room links and stairs from it: lib/guidance.dart).
+  Future<Map<String, dynamic>?> floorPlanJson(String mapId) async {
     if (config.mapperUrl.isEmpty) return null;
     final r = await _client.get(Uri.parse('${config.mapperUrl}/maps/$mapId/floorplan'), headers: await _headers());
     if (r.statusCode == 404) return null;
-    return FloorPlan.fromJson(_check(r) as Map<String, dynamic>);
+    return _check(r) as Map<String, dynamic>;
+  }
+
+  // The user's points of interest on a map (task #78, map-updater GET <mapper>/maps/<map id>/pois): a list, or
+  // {"pois": [...]}, each with id, name, level and p ([x, z]) or p3. Empty without a map-updater or when the
+  // service has none.
+  Future<List<Map<String, dynamic>>> pois(String mapId) async {
+    if (config.mapperUrl.isEmpty) return const [];
+    try {
+      final r = await _client.get(Uri.parse('${config.mapperUrl}/maps/$mapId/pois'), headers: await _headers());
+      if (r.statusCode != 200) return const [];
+      final j = jsonDecode(r.body);
+      final list = j is Map ? j['pois'] : j;
+      return [for (final p in (list is List ? list : const [])) if (p is Map<String, dynamic>) p];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  // A walking route on the map's floor plan (map-updater POST <mapper>/maps/<map id>/route, schema
+  // placeframe.route/1): start and goal are {"level": k, "p": [x, z]}, {"room": "<room id>"} or {"room_name": name};
+  // style "direct" or "edges" (along the room edges in open space). Throws ApiException (422: no route).
+  Future<Map<String, dynamic>> route(String mapId, Map<String, dynamic> start, Map<String, dynamic> goal, String style) async {
+    final r = await _client.post(Uri.parse('${config.mapperUrl}/maps/$mapId/route'),
+        headers: {...await _headers(), 'Content-Type': 'application/json'},
+        body: jsonEncode({'start': start, 'goal': goal, 'style': style}));
+    return _check(r) as Map<String, dynamic>;
   }
 
   // One slice image (PNG), or null.
