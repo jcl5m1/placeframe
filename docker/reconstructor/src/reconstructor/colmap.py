@@ -10,7 +10,13 @@ from typing import Any, Iterator, ValuesView, cast
 from placeframe_api_client import ReconstructionStatus
 
 from numpy import (
+    arccos,
+    array,
     asarray,
+    clip,
+    cross,
+    degrees,
+    median,
     concatenate,
     diag,
     empty,
@@ -23,6 +29,7 @@ from numpy import (
     stack,
     uint8,
     uint32,
+    zeros,
 )
 from numpy.linalg import det, norm, svd
 from numpy.typing import NDArray  # noqa: TID251 — Phase T piece 3 follow-up migration
@@ -43,11 +50,19 @@ COLMAP_SFM_DIRECTORY = "sfm_model"
 # Optional per-host mapper settings, read at the start of every job so they can change between jobs:
 #   {"mode": "incremental" | "prior_poses" | "auto", "incremental_completion": false, "reanchor_dropped": false,
 #    "ba_use_gpu": false (needs a CUDA-enabled pycolmap),
-#    "ba_global_frames_ratio": 1.1, "ba_global_points_ratio": 1.1, "ba_global_max_num_iterations": 50}
+#    "ba_global_frames_ratio": 1.1, "ba_global_points_ratio": 1.1, "ba_global_max_num_iterations": 50,
+#    "gravity_align": false}
 # prior_poses starts every frame at its capture pose and refines with pose-prior bundle adjustment instead of
 # growing the map frame by frame; the ba_* values thin out the incremental mapper's global bundle adjustments.
 MAPPER_CONFIG_PATH = Path(os.environ.get("RECONSTRUCTOR_MAPPER_CONFIG", "/etc/placeframe/mapper.json"))
 TRUSTED_PRIOR_SIGMA_M = 0.5
+# gravity_align: after the anchor alignment, rotate the map (about its origin, yaw kept) so that the robust mean
+# camera-down vector of the registered frames is map +y (map up is -y, as location.json's map_up_axis says).
+# Only for rigs whose reference camera is levelled by an IMU (Insta360 equirect views): there each camera's y axis is
+# gravity, with an error of a few degrees per frame. Without it the map frame is the anchor frame's pose, and that one
+# frame's levelling error tilts the whole map (3.1 deg on Fairhills, 8.1 deg on the lake house).
+# A capture whose cameras are not level (median tilt from the mean above this) is left as it is.
+GRAVITY_ALIGN_MAX_MEDIAN_TILT_DEG = 15.0
 MAPPER_BUNDLE_ADJUSTMENT_KEYS = (
     "ba_global_frames_ratio",
     "ba_global_points_ratio",
@@ -225,6 +240,9 @@ def run_colmap_reconstruction(
         )
     )
 
+    if mapper_config.get("gravity_align", False):
+        _gravity_align(best_reconstruction)
+
     # Rigid Umeyama best-fit of map centers to truth — fit not applied; only the residual is
     # kept as the VIO-quality signal that filters unreliable captures from the calibration corpus.
     truth_centers_list: list[NDArray[float64]] = []
@@ -290,6 +308,49 @@ def run_colmap_reconstruction(
     savez_compressed(str(frame_poses_npz_file_path), positions=frame_positions, orientations=frame_orientations)
 
     return best_reconstruction
+
+
+def gravity_alignment(camera_down: NDArray[float64]) -> tuple[NDArray[float64], float, float] | None:
+    # camera_down: (N, 3) unit y axes of the reference cameras in the world frame. Returns the rotation that takes the
+    # robust mean to +y (smallest rotation, so yaw stays), the tilt it removes and the median per-frame tilt, in degrees.
+    # Cauchy-weighted mean: frames far off the mean (bad levelling, operator swings) count less.
+    gravity = camera_down.mean(axis=0)
+    gravity /= norm(gravity)
+    for _ in range(10):
+        tilt = degrees(arccos(clip(camera_down @ gravity, -1.0, 1.0)))
+        scale = max(float(median(tilt)), 0.5)
+        weights = 1.0 / (1.0 + (tilt / (2.0 * scale)) ** 2)
+        gravity = (weights[:, None] * camera_down).sum(axis=0)
+        gravity /= norm(gravity)
+    median_tilt = float(median(degrees(arccos(clip(camera_down @ gravity, -1.0, 1.0)))))
+    if median_tilt > GRAVITY_ALIGN_MAX_MEDIAN_TILT_DEG:
+        return None
+    target = array([0.0, 1.0, 0.0])
+    axis = cross(gravity, target)
+    sine, cosine = float(norm(axis)), float(gravity @ target)
+    skew = array([[0.0, -axis[2], axis[1]], [axis[2], 0.0, -axis[0]], [-axis[1], axis[0], 0.0]])
+    rotation = eye(3) + skew + (skew @ skew) * ((1.0 - cosine) / sine**2 if sine > 1e-12 else 0.0)
+    return rotation, float(degrees(arccos(clip(cosine, -1.0, 1.0)))), median_tilt
+
+
+def _gravity_align(reconstruction: Reconstruction) -> None:
+    camera_down = asarray(
+        [cast(Rigid3d, frame.rig_from_world).rotation.matrix()[1] for frame in reconstruction.frames.values()
+         if frame.has_pose],
+        dtype=float64,
+    )
+    if len(camera_down) < 3:
+        print("[mapper] gravity_align: fewer than 3 posed frames, map not rotated")
+        return
+    result = gravity_alignment(camera_down)
+    if result is None:
+        print("[mapper] gravity_align: cameras are not level (median tilt above "
+              f"{GRAVITY_ALIGN_MAX_MEDIAN_TILT_DEG} deg), map not rotated")
+        return
+    rotation, removed_deg, median_tilt_deg = result
+    reconstruction.transform(Sim3d(concatenate([rotation, zeros((3, 1))], axis=1)))
+    print(f"[mapper] gravity_align: rotated the map by {removed_deg:.2f} deg ({len(camera_down)} frames, "
+          f"median frame tilt {median_tilt_deg:.2f} deg)")
 
 
 def _mapper_config() -> dict[str, Any]:
