@@ -20,6 +20,8 @@ services:
   # (-dev variants include sh + wget, which the stock healthcheck/entrypoints need).
   minio:
     restart: unless-stopped
+    # #56 step 0: admin ports only on this machine (the gateway serves them to the tailnet); no debugger port.
+    ports: !override ["127.0.0.1:${MINIO_CONSOLE_PORT:?err}:9001"]
     image: "cgr.dev/chainguard/minio@sha256:5735e8125c4af7dd310dc5780508bfb850f0b68783a1a56089b5c64316a8f603"
     user: "0:0"
     healthcheck:
@@ -41,6 +43,8 @@ services:
     command: "TCP-LISTEN:443,bind=172.17.0.1,fork,reuseaddr TCP:100.87.240.10:443"
   api:
     restart: unless-stopped
+    # #56 step 0: admin ports only on this machine (the gateway serves them to the tailnet); no debugger port.
+    ports: !override []
     logging: *bounded-logs
     extra_hosts: ["${PUBLIC_DOMAIN:?err}:172.17.0.1"]
     # Local patch: record every /localize request (image, parameters, response, latency) for replay —
@@ -117,6 +121,8 @@ services:
       - ./packages/python/core/src/core/image_preprocess.py:/opt/uv/venv/lib/python3.13/site-packages/core/image_preprocess.py:ro
   grafana:
     restart: unless-stopped
+    # #56 step 0: admin ports only on this machine (the gateway serves them to the tailnet); no debugger port.
+    ports: !override ["127.0.0.1:${GRAFANA_PORT:?err}:3000"]
     extra_hosts: ["${PUBLIC_DOMAIN:?err}:172.17.0.1"]
   state-sync:
     restart: unless-stopped
@@ -140,9 +146,13 @@ services:
     restart: unless-stopped
   cloudbeaver:
     restart: unless-stopped
+    # #56 step 0: admin ports only on this machine (the gateway serves them to the tailnet); no debugger port.
+    ports: !override ["127.0.0.1:${CLOUDBEAVER_PORT:?err}:8978"]
   keycloak:
     restart: unless-stopped
   loki:
     restart: unless-stopped
   postgres:
     restart: unless-stopped
+    # #56 step 0: admin ports only on this machine (the gateway serves them to the tailnet); no debugger port.
+    ports: !override ["127.0.0.1:55432:5432"]
