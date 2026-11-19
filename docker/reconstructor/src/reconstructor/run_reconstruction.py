@@ -29,7 +29,7 @@ from core.reconstruction_options import ReconstructionOptions
 from core.model_wrappers import RetrievalDim
 from core.tensor_types import TT
 from neural_networks.models import load_aliked, load_DIR, load_lightglue
-from numpy import asarray, ascontiguousarray, float16, float32, random, stack, vstack
+from numpy import asarray, ascontiguousarray, bool_, cumsum, float16, float32, intp, random, stack, vstack, where
 from numpy.typing import NDArray  # noqa: TID251 — Phase T piece 3 follow-up migration
 from placeframe_api_client import ReconstructionStatus
 from pycolmap._core import set_random_seed  # noqa: PLC2701 — no public API
@@ -49,6 +49,7 @@ DEVICE = "cuda" if cuda.is_available() else "cpu"
 WORK_DIR = Path("/tmp/reconstruction")
 CAPTURE_SESSION_DIRECTORY = WORK_DIR / "capture_session"
 LOCATION_FILE = "location.json"
+PERSON_MASK_SUFFIX = ".mask.png"
 
 global_descriptor_extractor: Callable[[Tensor], TT[RetrievalDim]]
 local_feature_extractor: Callable[[Tensor], LocalFeatureOutput]
@@ -176,15 +177,28 @@ def run_reconstruction(
                 keypoints[name], descriptors[name] = base[0][name], base[1][name]
                 global_descriptors[name], sizes[name] = base[2][name], base[3][name]
             print(f"[reuse] features of {len(keypoints)}/{len(image_list)} images from {reuse_from}")
+    # Keypoints dropped from features that came from storage (resumed or reused): old index -> new index (-1 =
+    # dropped), so the stored matches between those images can be renumbered.
+    renumbered: dict[str, NDArray[intp]] = {}  # noqa: TID251
+    masked_images = dropped_keypoints = 0
     for index, (image_name, camera_config) in enumerate(image_list):
         publisher.on_progress(index + 1)
 
         image_path = CAPTURE_SESSION_DIRECTORY / image_name
         image = canonicalize_image(image_path.read_bytes(), camera_config.orientation)
+        person_mask = _person_mask(image_name, camera_config, image.size)
 
         # Write image back to disk, so incremental_mapping samples the processed image for point cloud colorization
         image.save(image_path)
         if resumed is not None or image_name in keypoints:
+            if person_mask is not None:
+                keep = _outside_mask(keypoints[image_name], person_mask)
+                if not keep.all():
+                    masked_images += 1
+                    dropped_keypoints += int((~keep).sum())
+                    renumbered[image_name] = where(keep, cumsum(keep) - 1, -1)
+                    keypoints[image_name] = keypoints[image_name][keep]
+                    descriptors[image_name] = descriptors[image_name][keep]
             continue
         rgb_tensor = from_numpy(asarray(image, dtype=float32)).permute(2, 0, 1).div(255.0)
 
@@ -202,6 +216,15 @@ def run_reconstruction(
         # Half precision: matching is insensitive to it, and it halves the build's largest memory use.
         descriptors[image_name] = image_descriptors.cpu().numpy().astype(float16, copy=False)
         sizes[image_name] = (image.height, image.width)
+        if person_mask is not None:
+            # People move: their keypoints would only add wrong matches, and the map must not keep them.
+            keep = _outside_mask(keypoints[image_name], person_mask)
+            if not keep.all():
+                masked_images += 1
+                dropped_keypoints += int((~keep).sum())
+                keypoints[image_name] = keypoints[image_name][keep]
+                descriptors[image_name] = descriptors[image_name][keep]
+    print(f"[person masks] dropped {dropped_keypoints} keypoints inside person masks in {masked_images} images")
 
     if resumed is None:
         checkpoints.save_features(
@@ -256,8 +279,12 @@ def run_reconstruction(
     publisher.set_phase(ReconstructionStatus.MATCHING_FEATURES, total=len(pairs))
     matching_t0 = perf_counter()
     match_indices = checkpoints.load_matches(s3_client, settings.reconstructions_bucket, reconstruction_id)
+    if match_indices is not None and renumbered:
+        match_indices = _renumber_matches(match_indices, renumbered)
     if match_indices is None:
-        reused = _reused_matches(s3_client, settings.reconstructions_bucket, reuse_from, pairs)
+        reused = _renumber_matches(
+            _reused_matches(s3_client, settings.reconstructions_bucket, reuse_from, pairs), renumbered
+        )
         todo = [pair for pair in pairs if pair not in reused]
         match_indices = (
             local_feature_matcher(
@@ -313,6 +340,43 @@ def run_reconstruction(
             )
 
     return metrics.metrics
+
+
+# A capture may carry a person mask beside each image ("rig0/camera0/123.mask.png": white = person, written by the
+# ingestion tools), in the image's own pixel frame. It is oriented and resized like the image, so it lines up with
+# the keypoints. None when the image has no mask.
+def _person_mask(image_name: str, camera_config: PinholeCameraConfig, size: tuple[int, int]) -> NDArray[bool_] | None:  # noqa: TID251
+    path = CAPTURE_SESSION_DIRECTORY / (image_name.rsplit(".", 1)[0] + PERSON_MASK_SUFFIX)
+    if not path.exists():
+        return None
+    mask = canonicalize_image(path.read_bytes(), camera_config.orientation).convert("L")
+    if mask.size != size:
+        mask = mask.resize(size)
+    array = asarray(mask) > 127
+    return array if array.any() else None
+
+
+def _outside_mask(image_keypoints: Any, mask: Any) -> Any:
+    height, width = mask.shape
+    x = image_keypoints[:, 0].astype(intp).clip(0, width - 1)
+    y = image_keypoints[:, 1].astype(intp).clip(0, height - 1)
+    return ~mask[y, x]
+
+
+# Matches loaded from storage index the stored keypoints; renumber them to the masked ones, dropping matches with a
+# removed keypoint.
+def _renumber_matches(matches: dict[tuple[str, str], tuple[Any, Any]], renumbered: dict[str, Any]) -> Any:
+    if not renumbered:
+        return matches
+    out: dict[tuple[str, str], tuple[Any, Any]] = {}
+    for (a, b), (index_a, index_b) in matches.items():
+        if a in renumbered:
+            index_a = renumbered[a][index_a]
+        if b in renumbered:
+            index_b = renumbered[b][index_b]
+        keep = (index_a >= 0) & (index_b >= 0)
+        out[(a, b)] = (index_a[keep], index_b[keep])
+    return out
 
 
 def _store_capture_location(
