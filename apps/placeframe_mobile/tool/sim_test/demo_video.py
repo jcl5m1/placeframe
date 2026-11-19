@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import os
 import shutil
 import struct
 import subprocess
@@ -26,11 +28,17 @@ import wave
 from pathlib import Path
 
 import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 
 import run_all as ra  # same folder
 
 SEG_S = 170
 TOP, BOTTOM = 90, 300  # bands above and below the phone screen: title, captions
+PHONE_W, PHONE_H, MAP_W = 720, 1600, 900  # the phone screen and the debug map beside it
+GUIDE_GAIN, USER_GAIN = 2.0, 0.75  # loudness of the phone's speech and of the synthetic user voice in the video
+VIEWER_MAPS = Path.home() / "pf_x5" / "viewer" / "maps"  # floorplan.json per map (as the app gets it)
+FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
 
 def main() -> None:
@@ -39,6 +47,8 @@ def main() -> None:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--title", default="Placeframe spoken directions (emulator test)")
     ap.add_argument("--recompose", action="store_true", help="only build the video again from the last recording")
+    ap.add_argument("--voice", type=Path, default=Path("/mnt/hdd12t/shared/piper_voices/en_US-ryan-medium.onnx"),
+                    help="Piper voice of the synthetic user (male by default)")
     args = ap.parse_args()
     work = args.out.with_suffix("")
     work.mkdir(parents=True, exist_ok=True)
@@ -51,7 +61,7 @@ def main() -> None:
         return
     runner = subprocess.Popen([sys.executable, "-u", str(ra.HERE / "run_all.py"), "--no-build", "--only", args.test,
                                "--keep-emulator", "--out", str(res_dir)], stdout=open(work / "run.log", "w"),
-                              stderr=subprocess.STDOUT)
+                              stderr=subprocess.STDOUT, env=os.environ | {"PF_SIM_PIPER_VOICE": str(args.voice)})
     segs: list[dict] = []
     mic: list[dict] = []
     sizes: list[tuple[float, int]] = []
@@ -147,17 +157,17 @@ def compose(work: Path, segs: list[dict], mic: list[dict], sizes: list, events: 
             if sb <= sa or wa < t0:
                 continue
             pcm = np.frombuffer(raw[sa - (sa - 44) % frame: sb - (sb - 44) % frame], np.int16).reshape(-1, ch)
-            put(track, pcm.astype(np.float32) / 32768, wa - t0, rate_s, rate)
+            put(track, pcm.astype(np.float32) / 32768 * GUIDE_GAIN, wa - t0, rate_s, rate)
     for m in mic:
         with wave.open(m["file"]) as w:
             pcm = np.frombuffer(w.readframes(w.getnframes()), np.int16).reshape(-1, w.getnchannels())
-            put(track, pcm.astype(np.float32) / 32768, mic_time(m, events) - t0, w.getframerate(), rate)
+            put(track, pcm.astype(np.float32) / 32768 * USER_GAIN, mic_time(m, events) - t0, w.getframerate(), rate)
     mix = work / "sound.wav"
     with wave.open(str(mix), "wb") as w:
         w.setnchannels(2)
         w.setsampwidth(2)
         w.setframerate(rate)
-        w.writeframes((np.clip(track, -1, 1) * 32767).astype(np.int16).tobytes())
+        w.writeframes((limit(track) * 32767).astype(np.int16).tobytes())
     # 3. captions: each cue from its start until the next cue (at most 6 s); the test's spoken phrase too
     subs = []
     cues = [e for e in events if e.get("ev") == "cue"]
@@ -176,9 +186,104 @@ def compose(work: Path, segs: list[dict], mic: list[dict], sizes: list, events: 
     ass.write_text(ass_doc(sorted(subs), title))
     # The runner may still work (speech check) after the last cue: end 6 s after it.
     t_end = max([s[1] for s in subs] + [0.0]) + 3.0
-    vf = f"scale=720:1600,pad=720:{1600 + TOP + BOTTOM}:0:{TOP}:color=0x0f1115,subtitles={ass}"
-    run(["ffmpeg", "-y", "-i", video, "-i", mix, "-t", f"{t_end:.2f}", "-vf", vf, "-c:v", "libx264", "-preset", "medium",
-         "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-shortest", out])
+    # 4. the debug map beside the phone (a blind user does not see it; it shows what the system does)
+    map_video = render_map(work, events, t0, t_end)
+    w_all = PHONE_W + MAP_W
+    fc = (f"[0:v]scale={PHONE_W}:{PHONE_H},setsar=1[ph];[2:v]setsar=1[mp];[ph][mp]hstack=inputs=2,"
+          f"pad={w_all}:{PHONE_H + TOP + BOTTOM}:0:{TOP}:color=0x0f1115,subtitles={ass}[v]")
+    run(["ffmpeg", "-y", "-i", video, "-i", mix, "-i", map_video, "-t", f"{t_end:.2f}", "-filter_complex", fc,
+         "-map", "[v]", "-map", "1:a", "-c:v", "libx264", "-preset", "medium", "-crf", "23", "-pix_fmt", "yuv420p",
+         "-c:a", "aac", "-b:a", "160k", out])
+
+
+def limit(x: np.ndarray) -> np.ndarray:
+    # Soft limiter above 0.9 so that the louder guidance does not clip.
+    a = np.abs(x)
+    return np.where(a > 0.9, np.sign(x) * (0.9 + 0.1 * np.tanh((a - 0.9) / 0.1)), x)
+
+
+def render_map(work: Path, events: list[dict], t0: float, t_end: float, fps: int = 10) -> Path:
+    plan_ev = next(e for e in events if e.get("ev") == "plan")
+    plan = json.loads((VIEWER_MAPS / plan_ev["map_id"] / "floorplan.json").read_text())
+    poses = [(e["_wall"] - t0, e["p"], e.get("level") or 0) for e in events if e.get("ev") == "pose"]
+    routes = [(e["_wall"] - t0, e.get("polyline") or []) for e in events if e.get("ev") == "route"]
+    cues = [(e["_wall"] - t0, e["text"]) for e in events if e.get("ev") == "cue"]
+    level = poses[0][2] if poses else 0
+    lv = plan["levels"][level]
+    # The view: the route and the walk with 3 m around them (at least 14 m across); the plan outside is cut off.
+    pts = [p for _, p, _ in poses] + [q for _, r in routes for q in r] or [q for w in lv["walkable"] for q in w["outer"]]
+    xs, zs = [q[0] for q in pts], [q[1] for q in pts]
+    cx_, cz_ = (min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2
+    hx, hz = max(7.0, (max(xs) - min(xs)) / 2 + 3), max(7.0, (max(zs) - min(zs)) / 2 + 3)
+    x0, x1, z0, z1 = cx_ - hx, cx_ + hx, cz_ - hz, cz_ + hz
+    sc = min((MAP_W - 60) / (x1 - x0), (PHONE_H - 220) / (z1 - z0))
+    ox, oy = (MAP_W - sc * (x1 - x0)) / 2, 150 + (PHONE_H - 220 - sc * (z1 - z0)) / 2
+
+    def px(q):  # map [x, z] -> panel pixel; +z up (top view, as the viewer)
+        return ox + (q[0] - x0) * sc, oy + (z1 - q[1]) * sc
+
+    font, small, bold = ImageFont.truetype(FONT, 22), ImageFont.truetype(FONT, 17), ImageFont.truetype(FONT_BOLD, 26)
+    base = Image.new("RGB", (MAP_W, PHONE_H), (15, 17, 21))
+    layer = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    for w in lv["walkable"]:
+        d.polygon([px(q) for q in w["outer"]], fill=(94, 201, 98, 38))
+        for h in w["holes"]:
+            d.polygon([px(q) for q in h], fill=(15, 17, 21, 255))
+    base = Image.alpha_composite(base.convert("RGBA"), layer)
+    d = ImageDraw.Draw(base)
+    for wl in lv["walls"]:
+        d.line([px(q) for q in wl["polyline"]], fill=(200, 205, 214), width=3)
+    for r in lv["rooms"]:
+        if r.get("center") and r.get("name"):
+            d.text(px(r["center"]), r["name"], font=small, fill=(150, 156, 168), anchor="mm")
+    d.text((24, 24), "Debug view (the blind user does not see this)", font=bold, fill=(231, 233, 238))
+    d.text((24, 62), "Floor plan, planned route (magenta), walker position (cyan)", font=font, fill=(154, 161, 173))
+    frames = work / "map_frames"
+    shutil.rmtree(frames, ignore_errors=True)
+    frames.mkdir()
+    trail: list[tuple[float, float]] = []
+    for k in range(int(t_end * fps) + 1):
+        t = k / fps
+        im = base.copy()
+        d = ImageDraw.Draw(im)
+        route = next((r for tr, r in reversed(routes) if tr <= t), None)
+        if route and len(route) > 1:
+            d.line([px(q) for q in route], fill=(255, 79, 216), width=7, joint="curve")
+            gx, gy = px(route[-1])
+            d.ellipse((gx - 11, gy - 11, gx + 11, gy + 11), fill=(255, 79, 216), outline=(0, 0, 0), width=2)
+        p = pose_at(poses, t)
+        if p is not None:
+            trail.append(px(p))
+        if len(trail) > 1:
+            d.line(trail, fill=(76, 194, 255), width=3)
+        if p is not None:
+            cx, cy = px(p)
+            prev = pose_at(poses, t - 0.6)
+            if prev is not None and math.dist(prev, p) > 0.05:
+                a = math.atan2(-(p[1] - prev[1]), p[0] - prev[0])
+                tip = (cx + 26 * math.cos(a), cy + 26 * math.sin(a))
+                d.line([(cx, cy), tip], fill=(76, 194, 255), width=5)
+            d.ellipse((cx - 13, cy - 13, cx + 13, cy + 13), fill=(76, 194, 255), outline=(255, 255, 255), width=3)
+        said = next((c for tc, c in reversed(cues) if tc <= t and t - tc < 6), None)
+        if said:
+            d.text((24, PHONE_H - 50), f"Last cue: {said}"[:80], font=small, fill=(231, 233, 238))
+        im.convert("RGB").save(frames / f"{k:05d}.png")
+    out = work / "map.mp4"
+    run(["ffmpeg", "-y", "-framerate", str(fps), "-i", frames / "%05d.png", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+         "-r", str(fps), out])
+    return out
+
+
+def pose_at(poses: list, t: float):
+    # The walker position at video time t, interpolated between the logged poses (None before the first one).
+    if not poses or t < poses[0][0]:
+        return None
+    for (ta, pa, _), (tb, pb, _) in zip(poses, poses[1:]):
+        if ta <= t <= tb:
+            f = (t - ta) / max(tb - ta, 1e-6)
+            return [pa[0] + f * (pb[0] - pa[0]), pa[1] + f * (pb[1] - pa[1])]
+    return poses[-1][1]
 
 
 def mic_time(m: dict, events: list[dict]) -> float:
@@ -226,7 +331,7 @@ def ass_doc(subs, title: str) -> str:
         return f"{int(s // 3600)}:{int(s % 3600 // 60):02d}:{s % 60:05.2f}"
     head = """[Script Info]
 ScriptType: v4.00+
-PlayResX: 720
+PlayResX: 1620
 PlayResY: 1990
 
 [V4+ Styles]
