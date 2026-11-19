@@ -24,6 +24,14 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   past a midpoint. Layer switches under the view (walls, walkable area, rooms, objects, object names, stairs and
   hazards, walking graph, map points) are kept on the phone. A map without a floor plan (404) shows the slices
   only.
+- **Spoken directions** (task #43, for blind and low-vision users): with a floor plan, a panel at the top of the
+  Localize screen: choose a destination by voice or from a list (your points of interest, the nearest room of each
+  kind, all rooms), route style direct / along walls, "Where am I?", "Repeat". The route comes from the
+  map-updater (`POST <mapper>/maps/<map id>/route`); the guidance engine (`lib/guidance.dart`, pure Dart) runs on
+  the phone and speaks clock-face turns, stairs and hazard warnings, doors, room changes, arrival, off-route and
+  wrong-way corrections and "position uncertain" through Android TTS with vibration patterns (`lib/voice.dart`,
+  `Voice.kt`). Offline replay of recorded walks: `dart run tool/guidance_replay.dart` (placeframe-insta360
+  research/spoken_directions).
 - **Capture**: record frames + AR poses + the best GPS fix while walking, then upload (`POST /capture_sessions`),
   build (`POST /reconstructions`), follow the build status and create a map when it succeeds. The capture includes
   `location.json`, so Placeframe places the new map on the globe and **Nearby** finds it.
@@ -39,6 +47,9 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
 | `lib/ar_frames.dart` | Platform channel to the native AR frame streamers |
 | `lib/floorplan.dart` | Floor plan parsing, level choice, drawing |
 | `lib/geo.dart` | GPS → ECEF, poses, ARKit/ARCore → OpenCV camera axes |
+| `lib/guidance.dart` | Spoken directions engine: route progress, cues, speech queue, rooms (pure Dart) |
+| `lib/navigate.dart` | Directions panel, destination screen, route requests |
+| `lib/voice.dart` | TTS, speech recognition, vibration (Android: `Voice.kt`) |
 | `android/.../ArFrameStreamer.kt` | ARCore session without a view (offscreen EGL), CPU image → JPEG |
 | `ios/Runner/AppDelegate.swift` | `ArFramesPlugin`: ARKit session without a view, captured image → JPEG |
 
