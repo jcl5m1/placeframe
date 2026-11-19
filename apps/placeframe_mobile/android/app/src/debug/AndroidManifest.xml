@@ -4,4 +4,7 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Debug builds only: plain HTTP to a local test server (the emulator tests' tool/sim_test/sim_server.py at
+         http://10.0.2.2:8170). Release builds keep Android's default (HTTPS only). -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>

@@ -58,7 +58,9 @@ class Voice(private val activity: Activity) : EventChannel.StreamHandler, TextTo
         val r = t.setLanguage(Locale.getDefault())
         if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) t.setLanguage(Locale.US)
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String?) {}
+            override fun onStart(id: String?) {
+                main.post { sink?.success(mapOf("event" to "start", "id" to id)) }
+            }
             override fun onDone(id: String?) = finished(id)
             @Deprecated("Deprecated in Java")
             override fun onError(id: String?) = finished(id)
@@ -83,6 +85,20 @@ class Voice(private val activity: Activity) : EventChannel.StreamHandler, TextTo
                 val mode = if (call.argument<Boolean>("flush") == true) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
                 val params = Bundle().apply { putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, id) }
                 result.success(t.speak(text, mode, params, id) == TextToSpeech.SUCCESS)
+            }
+            "ttsInfo" -> {
+                // The engine and voice that speak (Settings > Text-to-speech), for the log and the emulator tests.
+                val t = tts
+                if (t == null || !ready) return result.success(mapOf("ready" to false))
+                result.success(mapOf(
+                    "ready" to true,
+                    "engine" to (t.defaultEngine ?: ""),
+                    "engines" to t.engines.map { it.name },
+                    "voice" to (t.voice?.name ?: ""),
+                    "locale" to (t.voice?.locale?.toLanguageTag() ?: ""),
+                    "network" to (t.voice?.isNetworkConnectionRequired ?: false),
+                    "quality" to (t.voice?.quality ?: 0),
+                ))
             }
             "stop" -> {
                 tts?.stop()

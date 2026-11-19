@@ -4,6 +4,7 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
 import 'guidance.dart';
+import 'sim.dart';
 
 // The phone's voice for spoken directions (task #43). On Android: text to speech on the navigation-guidance audio
 // stream (other audio is ducked), the system speech dialog, vibration patterns (android/.../Voice.kt). Elsewhere
@@ -11,7 +12,10 @@ import 'guidance.dart';
 class Voice {
   Voice() {
     _sub = _events.receiveBroadcastStream().listen((e) {
-      if (e is Map && e['event'] == 'done') onDone?.call(e['id'] as String? ?? '');
+      if (e is! Map) return;
+      // The utterance timing as Android reports it (for the tests' check of the spoken audio: tool/sim_test).
+      if (e['event'] == 'start' || e['event'] == 'done') Sim.event({'ev': 'tts_${e['event']}', 'id': e['id']});
+      if (e['event'] == 'done') onDone?.call(e['id'] as String? ?? '');
     }, onError: (Object _) {});
   }
 
@@ -20,6 +24,15 @@ class Voice {
   StreamSubscription<dynamic>? _sub;
   void Function(String id)? onDone;
   bool native = true;
+
+  // The text-to-speech engine and voice in use: {"engine", "voice", "locale", "engines": [...]}; empty when unknown.
+  Future<Map<String, dynamic>> ttsInfo() async {
+    try {
+      return Map<String, dynamic>.from(await _channel.invokeMethod<Map<dynamic, dynamic>>('ttsInfo') ?? const {});
+    } catch (_) {
+      return const {};
+    }
+  }
 
   // Says [text] at once (cuts what is being said). False when the native voice is not available.
   Future<bool> speak(String text, String id, {double rate = 1.0}) async {
@@ -87,7 +100,9 @@ class Voice {
   // speech recognition.
   Future<List<String>> listen({String prompt = 'Where to?'}) async {
     final r = await _channel.invokeMethod<List<dynamic>>('listen', {'prompt': prompt});
-    return [for (final s in r ?? const []) s as String];
+    final said = [for (final s in r ?? const []) s as String];
+    Sim.event({'ev': 'listen_result', 'phrases': said});
+    return said;
   }
 
   void dispose() {
@@ -120,6 +135,8 @@ class Speaker {
   void _start(Cue c) {
     final id = 'cue${_n++}';
     _currentId = id;
+    Sim.event({'ev': 'cue', 'id': id, 't': double.parse(now.toStringAsFixed(2)), 'kind': c.kind.name, 'key': c.key,
+        'priority': c.priority, 'haptic': c.haptic.name, 'text': c.text});
     history.insert(0, c.text);
     if (history.length > 20) history.removeLast();
     voice.haptic(c.haptic);

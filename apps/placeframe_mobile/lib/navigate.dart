@@ -6,6 +6,8 @@ import 'api.dart';
 import 'config.dart';
 import 'geo.dart';
 import 'guidance.dart';
+import 'poi.dart';
+import 'sim.dart';
 import 'voice.dart';
 
 // A place to walk to: a room of the floor plan (task #61) or a point of interest the user dropped by voice (#78).
@@ -39,6 +41,8 @@ class Destination {
 class NavigationController extends ChangeNotifier {
   NavigationController({required this.api, required this.config, Voice? voice}) : voice = voice ?? Voice() {
     speaker = Speaker(this.voice, rate: config.speechRate, progress: () => session?.engine.s);
+    // Which voice speaks (in the log, for device reports and the emulator tests); the engine needs a moment to bind.
+    Timer(const Duration(seconds: 2), () async => Sim.event({'ev': 'tts_info', ...await this.voice.ttsInfo()}));
   }
 
   final PlaceframeApi api;
@@ -49,11 +53,12 @@ class NavigationController extends ChangeNotifier {
   NavPlan? plan;
   GuidanceSession? session;
   Destination? destination;
-  List<Map<String, dynamic>> _pois = const [];
   Map<String, dynamic>? _goal;
   bool busy = false; // a route request in flight
   String? error;
   double _t = 0;
+  bool _certain = false; // for the log: when the position becomes certain or uncertain, and the guidance state
+  String _state = '';
 
   bool get ready => session != null;
   bool get guiding => destination != null && session?.engine.route != null;
@@ -66,35 +71,36 @@ class NavigationController extends ChangeNotifier {
     mapId = id;
     plan = NavPlan.fromJson(json);
     session = GuidanceSession(plan!);
+    Sim.event({'ev': 'plan', 'map_id': id, 'levels': plan!.levels.length});
     loadPois();
     notifyListeners();
   }
 
+  // The user's points of interest (lib/poi.dart): the phone's own list of the map, which also has the points that
+  // are not uploaded yet (a point just added, or added offline), refreshed from the map-updater.
   Future<void> loadPois() async {
     final id = mapId;
     if (id == null) return;
-    final list = await api.pois(id);
+    final store = PoiStore.forMap(id);
+    await store.refresh();
     if (id == mapId) {
-      _pois = list;
+      Sim.event({'ev': 'pois', 'map_id': id, 'names': [for (final p in store.pois) p.name]});
       notifyListeners();
     }
   }
 
   // The user's points of interest as destinations (the route goal is their point on their level).
   List<Destination> poiDestinations() {
-    final p = plan, h = here;
-    if (p == null) return const [];
+    final p = plan, h = here, id = mapId;
+    if (p == null || id == null) return const [];
     final out = <Destination>[];
-    for (final j in _pois) {
-      final name = (j['name'] ?? j['label'] ?? '') as String;
-      final pp = (j['p'] ?? j['position']) as List?;
-      final p3 = (j['p3'] as List?) ?? (j['x'] is num && j['z'] is num ? [j['x'], j['y'] ?? 0, j['z']] : null);
-      if (name.isEmpty || (pp == null && p3 == null)) continue;
-      final q = pp != null ? P2.json(pp) : P2((p3![0] as num).toDouble(), (p3[2] as num).toDouble());
-      final k = (j['level'] as num?)?.toInt() ?? 0;
+    for (final poi in PoiStore.forMap(id).pois) {
+      if (poi.name.isEmpty) continue;
+      final q = P2(poi.x, poi.z);
+      final k = poi.level ?? session?.levelOf(poi.p3) ?? 0;
       out.add(Destination(
-          label: name, spoken: name, level: k, goal: q, kind: 'poi', name: name.toLowerCase(),
-          // The point itself: works with any route service (the POI id would need #78's server support).
+          label: poi.name, spoken: poi.name, level: k, goal: q, kind: 'poi', name: normalizePoiName(poi.name),
+          // The point itself: works with any route service, and with points that are not uploaded yet.
           goalSpec: {'level': k, 'p': [q.x, q.z]},
           distance: h == null ? null : p.distance(h.$1, h.$2, k, q)));
     }
@@ -114,11 +120,24 @@ class NavigationController extends ChangeNotifier {
     _t = t;
     speaker.now = t;
     final cues = s.onPose(t, odomFromCamera, tracking: tracking);
+    if (s.engine.certain != _certain) {
+      _certain = s.engine.certain;
+      final q = s.engine.position;
+      Sim.event({'ev': 'certain', 't': t, 'certain': _certain, 'level': s.engine.level, 'p': q == null ? null : [q.x, q.z]});
+    }
+    final st = s.engine.state.name;
+    if (st != _state) {
+      _state = st;
+      Sim.event({'ev': 'state', 't': t, 'state': st});
+    }
     for (final c in cues) {
       speaker.say(c);
     }
     final rq = s.engine.takeReroute();
-    if (rq != null) _reroute(rq);
+    if (rq != null) {
+      Sim.event({'ev': 'reroute', 't': t, 'reason': rq.reason, 'level': rq.level, 'p': [rq.at.x, rq.at.z]});
+      _reroute(rq);
+    }
     if (cues.isNotEmpty) notifyListeners();
   }
 
@@ -146,6 +165,7 @@ class NavigationController extends ChangeNotifier {
     }
     destination = target;
     _goal = target.goalSpec;
+    Sim.event({'ev': 'destination', 'label': target.label, 'kind': target.kind, 'goal': target.goalSpec});
     voice.keepScreenOn(true);
     await _plan(h.$1, h.$2, 'start');
   }
@@ -158,11 +178,17 @@ class NavigationController extends ChangeNotifier {
     busy = true;
     error = null;
     notifyListeners();
+    final start = {'level': level, 'p': [at.x, at.z]};
+    Sim.event({'ev': 'route_request', 't': _t, 'reason': reason, 'start': start, 'goal': goal, 'style': config.directionsStyle});
     try {
-      final json = await api.route(id, {'level': level, 'p': [at.x, at.z]}, goal, config.directionsStyle);
+      final json = await api.route(id, start, goal, config.directionsStyle);
       if (destination != dest) return; // stopped or changed meanwhile
-      s.engine.setRoute(NavRoute.fromJson(json, p), _t, reason: reason, goal: dest.spoken);
+      final route = NavRoute.fromJson(json, p);
+      Sim.event({'ev': 'route', 't': _t, 'reason': reason, 'length_m': json['length_m'],
+          'stairs': route.stairsPieces.length, 'goal': json['goal']});
+      s.engine.setRoute(route, _t, reason: reason, goal: dest.spoken);
     } on ApiException catch (e) {
+      Sim.event({'ev': 'route_error', 'reason': reason, 'status': e.status, 'detail': e.detail});
       error = e.detail;
       for (final c in s.engine.rerouteFailed(_t, e.detail)) {
         speaker.say(c);
@@ -191,6 +217,7 @@ class NavigationController extends ChangeNotifier {
 
   void whereAmI() {
     final e = engine;
+    Sim.event({'ev': 'where_am_i', 't': _t, 'level': e?.level, 'p': e?.position == null ? null : [e!.position!.x, e.position!.z]});
     if (e == null) {
       speaker.say(Cue(_t, CueKind.position, 'No floor plan for this map.', priority: 3));
       return;
@@ -208,25 +235,32 @@ class NavigationController extends ChangeNotifier {
     }
   }
 
-  // A spoken destination: the user's own points first (their name in the phrase, or the phrase in their name),
-  // then rooms (synonyms, "bathroom" = the nearest); null when nothing matches.
+  // A spoken destination: a point of interest the phrase names ("the fridge", "take me to my desk"), then a room
+  // (synonyms, "bathroom" = the nearest), then a point whose name contains the phrase or sounds alike ("sink" for
+  // "kitchen sink"); null when nothing matches. A room comes before a longer point name, so "kitchen" is the
+  // kitchen, not the point "kitchen sink".
   Destination? match(List<String> phrases) {
-    final p = plan, h = here;
-    if (p == null) return null;
-    String norm(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9 ]'), '').replaceFirst(
-        RegExp(r'^(take me to|go to|guide me to|where is|find|the|my) +'), '').trim();
+    final p = plan, h = here, id = mapId;
+    if (p == null || id == null) return null;
     final pois = poiDestinations();
-    for (final q in phrases.map(norm)) {
-      if (q.isEmpty) continue;
-      final hit = pois.where((d) => d.name == q).firstOrNull ??
-          pois.where((d) => q.contains(d.name) || d.name.contains(q)).firstOrNull;
-      if (hit != null) return hit;
+    Destination? dest(Poi? poi) => poi == null ? null : pois.where((d) => d.label == poi.name).firstOrNull;
+    final named = [for (final d in pois) if (d.name.isNotEmpty) d]..sort((a, b) => b.name.length.compareTo(a.name.length));
+    for (final phrase in phrases) {
+      final q = ' ${normalizePoiName(phrase)} ';
+      final hit = named.where((d) => q.trim() == d.name).firstOrNull ?? named.where((d) => q.contains(' ${d.name} ')).firstOrNull;
+      if (hit != null) return _matched(phrases, hit, 'poi');
     }
     for (final q in phrases) {
       final hits = p.findRooms(q, level: h?.$1, at: h?.$2);
-      if (hits.isNotEmpty) return Destination.room(hits.first);
+      if (hits.isNotEmpty) return _matched(phrases, Destination.room(hits.first), 'room');
     }
-    return null;
+    final near = dest(PoiStore.forMap(id).match(phrases));
+    return near == null ? _matched(phrases, null, 'none') : _matched(phrases, near, 'poi_similar');
+  }
+
+  Destination? _matched(List<String> phrases, Destination? d, String how) {
+    Sim.event({'ev': 'match', 'phrases': phrases, 'how': how, 'label': d?.label, 'kind': d?.kind});
+    return d;
   }
 
   // One line for the screen: the state, then the remaining distance.

@@ -23,6 +23,7 @@ import 'map_picker.dart';
 import 'navigate.dart';
 import 'poi.dart';
 import 'poi_view.dart';
+import 'sim.dart';
 import 'top_down.dart';
 import 'walk_replay.dart';
 
@@ -40,6 +41,7 @@ Future<void> main() async {
   }
   // Points of interest (lib/poi.dart) go to the map-updater, with the same login.
   PoiStore.defaultClient = MapperPoiClient(baseUrl: () => config.mapperUrl, token: auth.token);
+  if (Sim.enabled) Sim.listen(config.serverUrl); // emulator tests (lib/sim.dart): commands from the test server
   runApp(PlaceframeApp(config: config, auth: auth, api: PlaceframeApi(config, auth)));
 }
 
@@ -203,6 +205,11 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
     super.initState();
     final saved = widget.config.floorPlanLayers;
     if (saved != null) _view.layers = FloorPlanLayer.values.where((l) => saved.contains(l.name)).toSet();
+    if (Sim.enabled) {
+      // Emulator tests (lib/sim.dart): the simulated AR session follows the route that the directions use.
+      Sim.plan = () => _nav.plan;
+      Sim.route = () => _nav.session?.engine.route;
+    }
     _loadMaps();
   }
 
@@ -252,7 +259,7 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
 
   Future<void> _start() async {
     if (_selected.isEmpty) return setState(() => _status = 'Select at least one map');
-    if (!await cameraAllowed()) return setState(() => _status = 'Camera permission is needed');
+    if (!Sim.enabled && !await cameraAllowed()) return setState(() => _status = 'Camera permission is needed');
     _attempts = _successes = _poses = 0;
     _last = _lastPose = null;
     _lastReason = _lastOrientation = null;
