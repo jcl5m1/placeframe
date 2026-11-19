@@ -32,6 +32,21 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   wrong-way corrections and "position uncertain" through Android TTS with vibration patterns (`lib/voice.dart`,
   `Voice.kt`). Offline replay of recorded walks: `dart run tool/guidance_replay.dart` (placeframe-insta360
   research/spoken_directions).
+- **Points of interest** (task #78, for blind users): under the directions panel. **Add point** opens the speech
+  dialog for a name, saves the point at the phone's map position (map frame x, y, z and the floor plan level) and
+  says "Saved: kitchen sink, in the kitchen. You have 3 points here." **Points by voice** understands "list points",
+  "delete <name>" and "rename <name> to <new name>". **My points** lists the points with Rename and Delete buttons.
+  Every action and every error is spoken (for example "Not localized yet, so I cannot place the point"). Without
+  speech recognition, a text field asks for the name. The points are kept per map on the phone and uploaded to the
+  map-updater (`GET`/`POST <mapper>/maps/<map id>/pois`, `PATCH`/`DELETE <mapper>/maps/<map id>/pois/<poi id>`,
+  schema `placeframe.pois/1`); changes made offline wait in a queue on the phone and upload in order later. The
+  spoken destination request uses them: `PoiStore.forMap(mapId).pois`, `match(phrases)`, `Poi.routeGoal`. The
+  route endpoint also accepts `{"poi": id}` or `{"poi_name": name}` as start or goal.
+- **Walk replay** (task #79): the walk path uses the camera height smoothed along the walk (median over 1.5 s).
+  Under the top-down view: Play / Pause / Stop, speed 1×, 4×, 16×, and a scrubber; a tap on the path selects a
+  point. While the walk plays or is paused part way, the view follows the yellow marker and shows the slices, map
+  points and floor level within ±1 m of the walk height there. The planned route (magenta) and the points of
+  interest are drawn on the level shown.
 - **Capture**: record frames + AR poses + the best GPS fix while walking, then upload (`POST /capture_sessions`),
   build (`POST /reconstructions`), follow the build status and create a map when it succeeds. The capture includes
   `location.json`, so Placeframe places the new map on the globe and **Nearby** finds it.
@@ -49,6 +64,9 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
 | `lib/geo.dart` | GPS → ECEF, poses, ARKit/ARCore → OpenCV camera axes |
 | `lib/guidance.dart` | Spoken directions engine: route progress, cues, speech queue, rooms (pure Dart) |
 | `lib/navigate.dart` | Directions panel, destination screen, route requests |
+| `lib/poi.dart` | Points of interest: store per map, upload queue, map-updater client, name matching |
+| `lib/poi_view.dart` | Add point, Points by voice, My points |
+| `lib/walk_replay.dart` | Walk replay: smoothed walk height, play head, player controls |
 | `lib/voice.dart` | TTS, speech recognition, vibration (Android: `Voice.kt`) |
 | `android/.../ArFrameStreamer.kt` | ARCore session without a view (offscreen EGL), CPU image → JPEG |
 | `ios/Runner/AppDelegate.swift` | `ArFramesPlugin`: ARKit session without a view, captured image → JPEG |
@@ -91,5 +109,7 @@ ARKit world tracking requires an iPhone/iPad with an A12 chip or newer.
 - Android: compiles (`flutter build apk --debug`); not yet run on a device.
 - Floor plan: unit tests and renders from the Fairhills Ct and lakehouse plans (`test/floorplan_*`); set
   `PF_SCREENSHOT_DIR` to save the renders as PNG. Not yet tested on a device.
+- Points of interest and walk replay: unit and widget tests (`test/poi_*`, `test/walk_replay_test.dart`); not yet
+  tested on a device.
 - iOS: written but not compiled (no macOS build host was available).
 - Not included: an AR view, AR content, map placement editing.
