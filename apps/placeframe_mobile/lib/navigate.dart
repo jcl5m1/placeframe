@@ -482,6 +482,8 @@ class _DestinationScreenState extends State<DestinationScreen> {
       label: text,
       hint: 'Starts directions',
       excludeSemantics: true,
+      // The tile's own tap is excluded with its semantics: without this, TalkBack's double tap did nothing.
+      onTap: () => _choose(t),
       child: ListTile(
         minTileHeight: 56,
         leading: Icon(t.kind == 'poi' ? Icons.push_pin : Icons.meeting_room),

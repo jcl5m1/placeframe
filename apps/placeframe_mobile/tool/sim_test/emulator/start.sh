@@ -8,6 +8,8 @@ set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 SDK=$(readlink -f "${ANDROID_SDK_ROOT:-$HOME/sdk/android}")
 AVD_HOME=${PF_SIM_AVD_HOME:-$HOME/pf_data/sim_test/avd}
+AUDIO=${PF_SIM_AUDIO:-$HOME/pf_data/sim_test/audio}  # out.wav: what the phone plays; in.wav: its microphone
+mkdir -p "$AUDIO"
 PORT=${PF_SIM_PORT:-5580}
 NAME=${PF_SIM_CONTAINER:-pf-sim-emulator}
 ADB="$SDK/platform-tools/adb"
@@ -19,7 +21,7 @@ if ! docker ps --format '{{.Names}}' | grep -qx "$NAME"; then
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   docker run -d --name "$NAME" --network host --device /dev/kvm --group-add "$(getent group kvm | cut -d: -f3)" \
     --user "$(id -u):$(id -g)" -e PORT="$PORT" -e EMU_ARGS="${PF_SIM_EMU_ARGS:-}" \
-    -v "$SDK:/sdk:ro" -v "$AVD_HOME:/avd" -v "$HERE/entrypoint.sh:/entrypoint.sh:ro" -v "$HOME/.android/adbkey.pub:/adbkey.pub:ro" \
+    -v "$SDK:/sdk:ro" -v "$AVD_HOME:/avd" -v "$AUDIO:/audio" -v "$HERE/silence.wav:/silence.wav:ro" -v "$HERE/entrypoint.sh:/entrypoint.sh:ro" -v "$HOME/.android/adbkey.pub:/adbkey.pub:ro" \
     pf-sim-emulator:local /entrypoint.sh >/dev/null
 fi
 SERIAL=emulator-$PORT
