@@ -32,6 +32,11 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   wrong-way corrections and "position uncertain" through Android TTS with vibration patterns (`lib/voice.dart`,
   `Voice.kt`). Offline replay of recorded walks: `dart run tool/guidance_replay.dart` (placeframe-insta360
   research/spoken_directions).
+- **Voice feedback** (task #127): in any voice input (Speak a destination, Points by voice, Rename), a phrase with
+  "feedback" or "report an issue" (also "report issue", "report a problem") is not a destination or a name: what
+  follows the keyword, or the whole phrase when nothing follows, goes out as an issue report with `source` voice
+  (`lib/voice_feedback.dart`, through `IssueReporter`), and the app says "Thank you for giving feedback to help us
+  improve." If it cannot be sent, the app says so and keeps the report on the phone; it is sent before the next one.
 - **Points of interest** (task #78, for blind users): under the directions panel. **Add point** opens the speech
   dialog for a name, saves the point at the phone's map position (map frame x, y, z and the floor plan level) and
   says "Saved: kitchen sink, in the kitchen. You have 3 points here." **Points by voice** understands "list points",
@@ -68,6 +73,7 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
 | `lib/poi_view.dart` | Add point, Points by voice, My points |
 | `lib/walk_replay.dart` | Walk replay: smoothed walk height, play head, player controls |
 | `lib/voice.dart` | TTS, speech recognition, vibration (Android: `Voice.kt`) |
+| `lib/voice_feedback.dart` | Voice feedback: the keyword match, the report, the spoken thanks, reports kept offline |
 | `lib/issue_report.dart` | Report an issue (top bar button, Settings): text, screenshot of the app, screen, map, version, device, last log lines and errors → `<map-updater>/issues` (`source` app or voice) |
 | `android/.../ArFrameStreamer.kt` | ARCore session without a view (offscreen EGL), CPU image → JPEG |
 | `ios/Runner/AppDelegate.swift` | `ArFramesPlugin`: ARKit session without a view, captured image → JPEG |
