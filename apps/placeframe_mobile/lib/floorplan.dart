@@ -238,7 +238,7 @@ void paintFloorPlan(Canvas canvas, Size size, LevelPaths paths, PlanAffine affin
   bool on(FloorPlanLayer l) => layers.contains(l);
 
   if (on(FloorPlanLayer.walkable)) {
-    canvas.drawPath(paths.walkable.transform(m), fill(const Color(0x385EC962)));
+    canvas.drawPath(paths.walkable.transform(m), fill(const Color(0x1A5EC962)));
     canvas.drawPath(paths.passages.transform(m), fill(const Color(0x38E8C547)));
   }
   if (on(FloorPlanLayer.rooms)) canvas.drawPath(paths.rooms.transform(m), stroke(const Color(0xE6FFA050), 1.2));

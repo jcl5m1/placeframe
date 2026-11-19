@@ -1155,7 +1155,7 @@ class GuidanceEngine {
       final text = r.goalMoved
           ? 'You have arrived at ${_goalPhrase(r, where: true)}.'
               '${reqDir == null ? '' : ' ${_cap(goalName)} is ${reqDir == 'straight ahead' ? 'straight ahead' : 'at ${reqDir.substring(3)}'}, ${metres(q.dist(req!))}, with no walkable way on the plan.'}'
-          : 'You have arrived at $goalName. Well done.${dir == null ? '' : ' It is ${dir == 'straight ahead' ? 'straight ahead' : 'at ${dir.substring(3)}'}, ${metres(q.dist(r.goal))}.'}';
+          : 'You have arrived at $goalName.${dir == null ? '' : ' It is ${dir == 'straight ahead' ? 'straight ahead' : 'at ${dir.substring(3)}'}, ${metres(q.dist(r.goal))}.'}';
       out.add(_say(t, CueKind.arrive, text,
           haptic: Haptic.arrive, priority: 2, key: 'arrive', instruction: true, at: r.length));
       return;

@@ -67,7 +67,7 @@ class NavigationController extends ChangeNotifier {
   Map<String, dynamic>? _goal;
   bool busy = false; // a route request in flight
   String? error;
-  double _t = 0;
+  double _t = 0, _lastPoseEvent = -1;
   bool _certain = false; // for the log: when the position becomes certain or uncertain, and the guidance state
   String _state = '';
 
@@ -136,6 +136,12 @@ class NavigationController extends ChangeNotifier {
       final q = s.engine.position;
       Sim.event({'ev': 'certain', 't': t, 'certain': _certain, 'level': s.engine.level, 'p': q == null ? null : [q.x, q.z]});
     }
+    final q = s.engine.position;
+    if (Sim.enabled && q != null && t - _lastPoseEvent >= 0.5) {
+      // Simulation builds only: the position for the demo video's map (tool/sim_test/demo_video.py).
+      _lastPoseEvent = t;
+      Sim.event({'ev': 'pose', 't': t, 'p': [q.x, q.z], 'level': s.engine.level, 'certain': s.engine.certain});
+    }
     final st = s.engine.state.name;
     if (st != _state) {
       _state = st;
@@ -196,7 +202,8 @@ class NavigationController extends ChangeNotifier {
       if (destination != dest) return; // stopped or changed meanwhile
       final route = NavRoute.fromJson(json, p);
       Sim.event({'ev': 'route', 't': _t, 'reason': reason, 'length_m': json['length_m'],
-          'stairs': route.stairsPieces.length, 'goal': json['goal']});
+          'stairs': route.stairsPieces.length, 'goal': json['goal'],
+          if (Sim.enabled) 'polyline': [for (final pt in route.points) [pt.p.x, pt.p.z]]});
       s.engine.setRoute(route, _t, reason: reason, goal: dest.spoken);
     } on ApiException catch (e) {
       Sim.event({'ev': 'route_error', 'reason': reason, 'status': e.status, 'detail': e.detail});
