@@ -446,7 +446,7 @@ class NavRoute {
   static const lowObstacleNearM = 0.7;
 
   NavRoute._(this.json, this.style, this.points, this.pieces, this.turns, this.events, this.goalLevel, this.goal,
-      this.goalRoom);
+      this.goalRoom, {this.requestedRoom, this.requestedGoal, this.goalMoved = false});
 
   // A placeframe.route/1 document (floorplan/route.py) on [plan].
   factory NavRoute.fromJson(Map<String, dynamic> j, NavPlan plan) {
@@ -472,8 +472,15 @@ class NavRoute {
     }
     final goal = j['goal'] as Map<String, dynamic>? ?? const {};
     final goalRoom = plan.roomById(goal['room_id'] as String?);
+    // route.py moves a goal that is not on the walkable area to the nearest reachable point (task #88): then the
+    // route ends in another room, or more than 1 m from the requested point, and the cues must say so.
+    final requestedRoom = plan.roomById(goal['requested_room_id'] as String?);
+    final moved = goal['moved_to_connected_part'] == true ||
+        (requestedRoom != null && goalRoom != null && requestedRoom.id != goalRoom.id);
     final out = NavRoute._(j, (j['style'] as String?) ?? 'direct', points, pieces, [], [], (goal['level'] as num?)?.toInt() ?? 0,
-        goal['p'] == null ? (points.isEmpty ? const P2(0, 0) : points.last.p) : P2.json(goal['p']), goalRoom);
+        goal['p'] == null ? (points.isEmpty ? const P2(0, 0) : points.last.p) : P2.json(goal['p']), goalRoom,
+        requestedRoom: requestedRoom, requestedGoal: goal['requested'] == null ? null : P2.json(goal['requested']),
+        goalMoved: moved);
     out._steps(plan);
     return out;
   }
@@ -487,6 +494,10 @@ class NavRoute {
   final int goalLevel;
   final P2 goal;
   final NavRoom? goalRoom;
+  // The room and point that were asked for, when route.py moved the goal (goalMoved).
+  final NavRoom? requestedRoom;
+  final P2? requestedGoal;
+  final bool goalMoved;
 
   double get length => points.isEmpty ? 0 : points.last.s;
   // Walking length (stairs along their slope), as route.py gives it; the 2-D length without it.
@@ -844,7 +855,7 @@ class GuidanceEngine {
   void setRoute(NavRoute r, double t, {String reason = 'start', String? goal}) {
     route = r;
     if (goal != null) goalName = goal;
-    if (goalName.isEmpty) goalName = r.goalRoom?.spokenName ?? 'your destination';
+    if (goalName.isEmpty) goalName = (r.requestedRoom ?? r.goalRoom)?.spokenName ?? 'your destination';
     state = GuidanceState.guiding;
     s = sMax = 0;
     _fired.clear();
@@ -927,7 +938,7 @@ class GuidanceEngine {
     if (plan.levels.length > 1) parts.add('${_cap(plan.levelName(k))} level.');
     final r = route;
     if (r != null && state == GuidanceState.guiding) parts.add(nextInstruction());
-    if (state == GuidanceState.arrived) parts.add('You are at ${goalName.isEmpty ? 'your destination' : goalName}.');
+    if (state == GuidanceState.arrived) parts.add('You are at ${_goalPhrase(route)}.');
     return [Cue(t, CueKind.position, parts.join(' '), priority: 2, key: 'where')];
   }
 
@@ -937,7 +948,7 @@ class GuidanceEngine {
   String nextInstruction() {
     final r = route;
     if (r == null) return 'No route. Choose a destination.';
-    if (state == GuidanceState.arrived) return 'You have arrived at $goalName.';
+    if (state == GuidanceState.arrived) return 'You have arrived at ${_goalPhrase(route)}.';
     if (!_certain) return 'Position uncertain. Stop, and point the phone forward.';
     final st = r.stairsPieces.where((p) => p.s0 >= s - 0.5).firstOrNull;
     final tp = r.turns.where((x) => x.s > s + 0.3 && x.word != 'jog').firstOrNull;
@@ -947,7 +958,7 @@ class GuidanceEngine {
       return 'Walk ${metres(st.s0 - s)}${dir == null ? '' : ', $dir'}, to the stairs ${st.up ? 'up' : 'down'}.';
     }
     if (tp != null) return 'Walk ${metres(tp.s - s)}${dir == null ? '' : ', $dir'}. Then ${_turnPhrase(tp.word)}.';
-    return 'Walk ${metres(rest)}${dir == null ? '' : ', $dir'}, to $goalName.';
+    return 'Walk ${metres(rest)}${dir == null ? '' : ', $dir'}, to ${_goalPhrase(route)}.';
   }
 
   // ---------------------------------------------------------------- internals
@@ -1041,6 +1052,15 @@ class GuidanceEngine {
     return h == 12 ? 'straight ahead' : 'to $h o\'clock';
   }
 
+  // The end of the route in a sentence: the destination, or, when route.py moved the goal, the nearest point to it
+  // ("the nearest point to kitchen 1, in the living room").
+  String _goalPhrase(NavRoute? r, {bool where = false}) {
+    final name = goalName.isEmpty ? 'your destination' : goalName;
+    if (r == null || !r.goalMoved) return name;
+    final room = r.goalRoom?.spokenName;
+    return 'the nearest point to $name${where && room != null && room != name ? ', in $room' : ''}';
+  }
+
   String _startText(NavRoute r) {
     final total = metres(r.totalM);
     final viaStairs = r.stairsPieces.isEmpty
@@ -1048,7 +1068,11 @@ class GuidanceEngine {
         : r.stairsPieces.length == 1
             ? ', stairs ${r.stairsPieces.first.up ? 'up' : 'down'}'
             : ', ${r.stairsPieces.length} stairs';
-    final head = _startReason == 'start' ? 'To $goalName, $total$viaStairs.' : 'New route, $total$viaStairs.';
+    final head = _startReason != 'start'
+        ? 'New route, $total$viaStairs.'
+        : r.goalMoved
+            ? 'There is no walkable way to $goalName on the plan. To ${_goalPhrase(r, where: true)}, $total$viaStairs.'
+            : 'To $goalName, $total$viaStairs.';
     // A turn within 2 m of the start is part of the first direction: point to the route 3 m ahead.
     final close = r.turns.where((x) => x.s <= s + 2.0).lastOrNull;
     final first = r.turns.where((x) => x.s > s + 2.0).firstOrNull;
@@ -1121,12 +1145,18 @@ class GuidanceEngine {
     final near = level == r.goalLevel && q.dist(r.goal) <= config.arriveM;
     // A room is reached at its doorway: inside the goal room and less than 3 m from the goal point on the route.
     final gr = r.goalRoom;
-    final inRoom = gr != null && level == gr.level && rest < 3.0 && gr.contains(q);
+    // Not for a moved goal (task #88): its room is only where the route ends, not the destination.
+    final inRoom = gr != null && !r.goalMoved && level == gr.level && rest < 3.0 && gr.contains(q);
     if (rest <= config.arriveM || near || inRoom) {
       state = GuidanceState.arrived;
       final dir = !inRoom && q.dist(r.goal) > 1.0 ? _clockFor(headingOf(q, r.goal)) : null;
-      out.add(_say(t, CueKind.arrive,
-          'You have arrived at $goalName. Well done.${dir == null ? '' : ' It is ${dir == 'straight ahead' ? 'straight ahead' : 'at ${dir.substring(3)}'}, ${metres(q.dist(r.goal))}.'}',
+      final req = r.goalMoved ? r.requestedGoal : null;
+      final reqDir = req != null && q.dist(req) > 0.5 ? _clockFor(headingOf(q, req)) : null;
+      final text = r.goalMoved
+          ? 'You have arrived at ${_goalPhrase(r, where: true)}.'
+              '${reqDir == null ? '' : ' ${_cap(goalName)} is ${reqDir == 'straight ahead' ? 'straight ahead' : 'at ${reqDir.substring(3)}'}, ${metres(q.dist(req!))}, with no walkable way on the plan.'}'
+          : 'You have arrived at $goalName. Well done.${dir == null ? '' : ' It is ${dir == 'straight ahead' ? 'straight ahead' : 'at ${dir.substring(3)}'}, ${metres(q.dist(r.goal))}.'}';
+      out.add(_say(t, CueKind.arrive, text,
           haptic: Haptic.arrive, priority: 2, key: 'arrive', instruction: true, at: r.length));
       return;
     }
@@ -1135,7 +1165,7 @@ class GuidanceEngine {
     if (rest <= warn && rest > config.arriveM + 1.0 && r.length - lastTurn >= 8 && !_fired.contains('arrive:pre') &&
         !r.turns.any((x) => x.s > s && x.s < r.length - 0.5)) {
       _fired.add('arrive:pre');
-      out.add(_say(t, CueKind.arrive, 'In ${metres(rest)}, you arrive at $goalName.', key: 'arrive:pre', at: r.length));
+      out.add(_say(t, CueKind.arrive, 'In ${metres(rest)}, you arrive at ${_goalPhrase(r)}.', key: 'arrive:pre', at: r.length));
     }
   }
 
@@ -1242,7 +1272,7 @@ class GuidanceEngine {
     } else if (st != null && st.s0 <= legEnd + 1e-6 && walk < 4.5) {
       text += ' ${_stairsAhead(st, walk)}';
     } else {
-      text += ' ${_cap(metres(walk))}${next == null && st == null ? ' to $goalName' : ''}.';
+      text += ' ${_cap(metres(walk))}${next == null && st == null ? ' to ${_goalPhrase(r)}' : ''}.';
     }
     text += _edgeHint(r, tp.s);
     // A hazard soon after the turn: in the same breath (it would wait behind this cue).

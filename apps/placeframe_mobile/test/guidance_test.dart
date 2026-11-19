@@ -185,6 +185,40 @@ void main() {
     expect(texts.where((t) => t.contains('off the route')), isEmpty);
   });
 
+  test('a goal that route.py moved to another room: the cues say so (task #88)', () {
+    // The kitchen goal (11.5, 4) is not reachable; route.py ends the route in the hallway at (8, 0).
+    final j = {
+      'schema': 'placeframe.route/1', 'style': 'direct', 'length_m': 8.0,
+      'legs': [
+        {'type': 'walk', 'level': 0, 'polyline': [[0, 0], [8, 0]], 'length_m': 8.0},
+      ],
+      'steps': [
+        {'type': 'start', 'level': 0, 'p': [0, 0], 'room_id': 'L0_room_0'},
+        {'type': 'walk', 'level': 0, 'from': [0, 0], 'to': [8, 0], 'distance_m': 8.0, 'heading_deg': 0.0,
+         'turn_deg': null, 'turn': null, 'zone': 'passage', 'edge_side': null, 'hazards': [], 'passes': [],
+         'landmarks': []},
+        {'type': 'arrive', 'level': 0, 'p': [8, 0], 'room_id': 'L0_room_0', 'room_name': 'hallway'},
+      ],
+      'goal': {'level': 0, 'requested': [11.5, 4], 'p': [8, 0], 'snapped_m': 5.3, 'room_id': 'L0_room_0',
+               'room_name': 'hallway', 'requested_room_id': 'L0_room_1', 'moved_to_connected_part': true},
+    };
+    final r = NavRoute.fromJson(j, plan);
+    expect(r.goalMoved, isTrue);
+    final e = GuidanceEngine(plan)..setRoute(r, 0);
+    expect(e.goalName, 'the kitchen'); // the requested room, not the hallway where the route ends
+    final w = Walk(e)..along(const [P2(0, 0), P2(8.2, 0)]);
+    for (final c in w.cues) {
+      printOnFailure('${c.$1.toStringAsFixed(1)} ${c.$2} ${c.$3.text}');
+    }
+    expect(w.texts.first, startsWith('There is no walkable way to the kitchen on the plan. '
+        'To the nearest point to the kitchen, in the hallway, 8 metres.'));
+    final arrive = w.first((c) => c.kind == CueKind.arrive && c.key == 'arrive')!;
+    expect(arrive.$3.text, startsWith('You have arrived at the nearest point to the kitchen, in the hallway. '
+        "The kitchen is at "));
+    expect(arrive.$3.text, endsWith('with no walkable way on the plan.'));
+    expect(w.texts.where((t) => t.contains('arrived at the kitchen')), isEmpty);
+  });
+
   test('the clock direction is relative to where the user faces', () {
     final e = GuidanceEngine(plan)..setRoute(NavRoute.fromJson(lRoute(), plan), 0);
     // Standing at the start, facing +z (the route goes +x, which is then on the right: 3 o'clock).
