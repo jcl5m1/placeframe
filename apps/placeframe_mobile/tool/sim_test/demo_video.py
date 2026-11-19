@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import math
 import os
 import shutil
@@ -38,7 +39,9 @@ PHONE_W, PHONE_H, MAP_W = 720, 1600, 900  # the phone screen and the debug map b
 GUIDE_GAIN, USER_GAIN = 2.0, 0.75
 RUN_GAP_S = 0.2  # a pause in the speaker file's growth longer than this starts a new run
 SPLIT_SIL_S = 0.25  # silence inside a run that separates two spoken parts
-RING, TAP_S = 120, 0.8  # tap marker: diameter (screen pixels) and how long it shows  # loudness of the phone's speech and of the synthetic user voice in the video
+RING, TAP_S = 120, 0.8  # tap marker: diameter (screen pixels) and how long it shows
+SCREEN_TAPS = {"Choose destination", "Change destination"}  # taps that open another screen at once
+TAP_TO_SCREEN_S = 0.25  # loudness of the phone's speech and of the synthetic user voice in the video
 VIEWER_MAPS = Path.home() / "pf_x5" / "viewer" / "maps"  # floorplan.json per map (as the app gets it)
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -137,10 +140,10 @@ def watch_mic(mic: list[dict], done: threading.Event) -> None:
 
 
 def compose(work: Path, segs: list[dict], mic: list[dict], sizes: list, events: list[dict], out: Path, title: str):
-    # screenrecord starts a moment after it is launched and stops when it is stopped: true start = end - length.
-    for sg in segs:
-        sg["start"] = sg["end_wall"] - probe_duration(Path(sg["local"]))
-    t0 = segs[0]["start"]
+    # screenrecord starts a moment after it is launched. Its length does not tell the start: it records frames only
+    # when the screen changes, so a still end is missing. The delay is measured: a tap that opens another screen
+    # gives a scene change about TAP_TO_SCREEN_S later.
+    t0 = segs[0]["wall"] + start_delay(Path(segs[0]["local"]), segs[0]["wall"], events)
     dur = segs[-1]["end_wall"] - t0
     # 1. picture: the segments one after another
     lst = work / "segs.txt"
@@ -361,6 +364,21 @@ def pose_at(poses: list, t: float):
             f = (t - ta) / max(tb - ta, 1e-6)
             return [pa[0] + f * (pb[0] - pa[0]), pa[1] + f * (pb[1] - pa[1])]
     return poses[-1][1]
+
+
+def start_delay(video: Path, launch: float, events: list[dict]) -> float:
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(video), "-vf", "select='gt(scene,0.25)',showinfo", "-f",
+                        "null", "-"], capture_output=True, text=True)
+    scenes = [float(x) for x in re.findall(r"pts_time:([0-9.]+)", r.stderr)]
+    delays = []
+    for e in events:
+        if e.get("ev") != "tap" or e.get("label") not in SCREEN_TAPS:
+            continue
+        rel = e["_wall"] - launch + TAP_TO_SCREEN_S
+        near = [rel - v for v in scenes if -0.5 <= rel - v <= 2.0]
+        if near:
+            delays.append(min(near, key=abs))
+    return float(np.clip(np.median(delays), 0.0, 2.0)) if delays else 0.5
 
 
 def mic_time(m: dict, events: list[dict]) -> float:
