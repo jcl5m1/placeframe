@@ -9,6 +9,7 @@ import 'guidance.dart';
 import 'poi.dart';
 import 'sim.dart';
 import 'voice.dart';
+import 'voice_feedback.dart';
 
 // A place to walk to: a room of the floor plan (task #61) or a point of interest the user dropped by voice (#78).
 class Destination {
@@ -52,6 +53,8 @@ String spokenPoi(String name) {
 class NavigationController extends ChangeNotifier {
   NavigationController({required this.api, required this.config, Voice? voice}) : voice = voice ?? Voice() {
     speaker = Speaker(this.voice, rate: config.speechRate, progress: () => session?.engine.s);
+    feedback = VoiceFeedback(say: (text) => speaker.say(Cue(speaker.now, CueKind.info, text, priority: 3)));
+    this.voice.onFeedback = feedback.handle;
     // Which voice speaks (in the log, for device reports and the emulator tests); the engine needs a moment to bind.
     Timer(const Duration(seconds: 2), () async => Sim.event({'ev': 'tts_info', ...await this.voice.ttsInfo()}));
   }
@@ -60,6 +63,7 @@ class NavigationController extends ChangeNotifier {
   final Config config;
   final Voice voice;
   late final Speaker speaker;
+  late final VoiceFeedback feedback;
   String? mapId;
   NavPlan? plan;
   GuidanceSession? session;

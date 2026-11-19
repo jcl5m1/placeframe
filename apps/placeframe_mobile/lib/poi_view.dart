@@ -19,13 +19,15 @@ class PoiPlace {
 //   My points: the list, with Rename and Delete buttons for each point.
 class PoiPanel extends StatefulWidget {
   const PoiPanel({super.key, required this.mapId, required this.where, required this.listen, required this.say,
-      this.storeFor = PoiStore.forMap, this.onChanged});
+      this.storeFor = PoiStore.forMap, this.onChanged, this.heardFeedback});
 
   final String? Function() mapId; // the map the phone is localized in (null: none yet)
   final PoiPlace? Function() where; // null while the position is not known well enough
   // The speech dialog: what the user said, best first; empty when nothing was heard. Throws without a recognizer.
   final Future<List<String>> Function(String prompt) listen;
   final void Function(String text) say;
+  // True when the last empty listen() result was voice feedback (#127): it was answered already, so no 'no name'.
+  final bool Function()? heardFeedback;
   final PoiStore Function(String mapId) storeFor;
   final VoidCallback? onChanged; // after every change (for example to refresh the destination list)
 
@@ -66,7 +68,7 @@ class _PoiPanelState extends State<PoiPanel> {
       return typePoiName(context, prompt);
     }
     final text = said.map((s) => s.trim()).where((s) => s.isNotEmpty).firstOrNull;
-    if (text == null) _tell(PoiSpeech.noName);
+    if (text == null && !(widget.heardFeedback?.call() ?? false)) _tell(PoiSpeech.noName);
     return text;
   }
 
@@ -116,7 +118,7 @@ class _PoiPanelState extends State<PoiPanel> {
     Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => PoiListScreen(
             store: store, listen: widget.listen, say: widget.say, here: () => widget.where()?.p3,
-            onChanged: widget.onChanged)));
+            onChanged: widget.onChanged, heardFeedback: widget.heardFeedback)));
   }
 
   @override
@@ -192,18 +194,19 @@ class PoiButton extends StatelessWidget {
 // The points of a map: name and distance, with Rename (speech dialog) and Delete (with a confirmation) per point.
 class PoiListScreen extends StatelessWidget {
   const PoiListScreen({super.key, required this.store, required this.listen, required this.say, required this.here,
-      this.onChanged});
+      this.onChanged, this.heardFeedback});
   final PoiStore store;
   final Future<List<String>> Function(String prompt) listen;
   final void Function(String text) say;
   final List<double>? Function() here;
   final VoidCallback? onChanged;
+  final bool Function()? heardFeedback;
 
   Future<void> _rename(BuildContext context, Poi poi) async {
     String? name;
     try {
       name = (await listen('New name for ${poi.name}')).map((s) => s.trim()).where((s) => s.isNotEmpty).firstOrNull;
-      if (name == null) return say(PoiSpeech.noName);
+      if (name == null) return (heardFeedback?.call() ?? false) ? null : say(PoiSpeech.noName);
     } catch (_) {
       say(PoiSpeech.noSpeech);
       if (!context.mounted) return;

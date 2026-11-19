@@ -544,6 +544,35 @@ def t_stt(rn: Runner, name: str, map_id: str, start: dict, phrase: str, expect_l
     ], ev, (a, rn.speaker.offset()))
 
 
+def t_feedback(rn: Runner):
+    """Voice feedback (#127): 'feedback ...' at the destination prompt becomes an issue report, and the app thanks."""
+    phrase = "Feedback, the turn cue came too late."
+    i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}},
+                  {LAKEHOUSE: test_pois(LAKEHOUSE)})
+    a = rn.speaker.offset()
+    rn.wait_certain(i)
+    rn.speak_destination(phrase)
+    heard = rn.log.wait(i, lambda e: e["ev"] == "listen_result", 30)
+    mic_silence()
+    fb = rn.log.wait(i, lambda e: e["ev"] == "voice_feedback", 5)
+    sent = rn.log.wait(i, lambda e: e["ev"] == "voice_feedback_sent", 30)
+    thanks = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith("Thank you for giving feedback"), 10)
+    time.sleep(5)  # the thanks is said
+    ev = rn.log.since(i)
+    issue = next((r["issue"] for r in reversed(server_log()) if r.get("issue")), None)
+    rn.record("voice_feedback", [
+        (f"recognizer heard the synthetic voice ('{phrase}')", bool(heard and heard["phrases"]),
+         " | ".join(heard["phrases"]) if heard else "no result"),
+        ("taken as feedback, not as a destination", bool(fb) and not any(e["ev"] == "match" for e in ev),
+         fb["text"] if fb else "no voice_feedback event"),
+        # The recognizer may write a word differently ('turn q'): the report holds what the app took from the phrase.
+        ("report stored with source=voice", bool(sent and fb and issue and issue["source"] == "voice"
+                                                 and issue["text"] == fb["text"] and "came too late" in issue["text"]),
+         json.dumps(issue) if issue else "no report at the server"),
+        ("thanks spoken", thanks is not None, thanks["text"] if thanks else "no cue"),
+    ], ev, (a, rn.speaker.offset()))
+
+
 def t_walked(rn: Runner, name: str, track: str, map_id: str, t0: float, t1: float, goal: dict, offline: dict,
              stairs: bool = False):
     """A recorded walk (the logged phone queries) to a POI at the walk's goal point."""
@@ -614,6 +643,7 @@ def run_tests(rn: Runner, log: Log, only: set[str] | None):
         ("stt_poi", lambda: t_stt(rn, "stt_poi_sofa", LAKEHOUSE, lh_start, "Take me to the sofa.", "sofa", "poi")),
         ("stt_stairs", lambda: t_stt(rn, "stt_poi_fridge_stairs_fairhills", FAIRHILLS, fh_start, "The fridge.",
                                      "fridge", "poi", stairs=True)),
+        ("feedback", lambda: t_feedback(rn)),
         ("walked_lakehouse", lambda: t_walked(rn, "walked_lakehouse_be1ef2_trip2", "lakehouse_2026-11-18_be1ef2",
                                               LAKEHOUSE, 14.4, 26.8, _goal("lakehouse_2026-11-18_be1ef2", 2),
                                               _offline("lakehouse_2026-11-18_be1ef2", 2))),

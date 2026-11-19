@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'guidance.dart';
 import 'sim.dart';
+import 'voice_feedback.dart';
 
 // The phone's voice for spoken directions (task #43). On Android: text to speech on the navigation-guidance audio
 // stream (other audio is ducked), the system speech dialog, vibration patterns (android/.../Voice.kt). Elsewhere
@@ -26,6 +27,11 @@ class Voice {
   StreamSubscription<dynamic>? _sub;
   void Function(String id)? onDone;
   bool native = true;
+  // Voice feedback (#127, lib/voice_feedback.dart): a phrase with 'feedback' or 'report an issue' goes here instead
+  // of to the screen that asked; listen() then returns nothing, and lastWasFeedback tells the screen not to say
+  // that it heard nothing.
+  Future<void> Function(String text)? onFeedback;
+  bool lastWasFeedback = false;
 
   // The text-to-speech engine and voice in use: {"engine", "voice", "locale", "engines": [...]}; empty when unknown.
   Future<Map<String, dynamic>> ttsInfo() async {
@@ -104,6 +110,12 @@ class Voice {
     final r = await _channel.invokeMethod<List<dynamic>>('listen', {'prompt': prompt});
     final said = [for (final s in r ?? const []) s as String];
     Sim.event({'ev': 'listen_result', 'phrases': said});
+    final feedback = onFeedback == null ? null : VoiceFeedback.fromAlternatives(said);
+    lastWasFeedback = feedback != null;
+    if (feedback != null) {
+      onFeedback!(feedback);
+      return const [];
+    }
     return said;
   }
 

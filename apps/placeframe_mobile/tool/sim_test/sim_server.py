@@ -221,6 +221,11 @@ def make_handler(state: State):
                 time.sleep(delay)
                 self._send(code, body)
                 return code
+            if path == "/mapper/api/issues" and method == "POST":  # issue reports (#126), voice feedback (#127)
+                b = self._json()
+                entry["issue"] = {k: b.get(k) for k in ("text", "source", "page", "map_id", "version")}
+                self._send(200, {"id": f"sim-issue-{len(state.requests)}", "area": "app", "status": "new"})
+                return 200
             m = re.fullmatch(r"/mapper/api/maps(?:/([0-9a-f-]+)(/.*)?)?", path)
             if m is None:
                 self._send(404, {"detail": "not found"})

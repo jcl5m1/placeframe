@@ -644,6 +644,7 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
               mapId: () => _tracked?.mapId,
               where: _poiPlace,
               listen: (prompt) => _nav.voice.listen(prompt: prompt),
+              heardFeedback: () => _nav.voice.lastWasFeedback,
               say: (text) => _nav.speaker.say(Cue(_nav.speaker.now, CueKind.info, text, priority: 3)),
               onChanged: _nav.loadPois,
             ),
