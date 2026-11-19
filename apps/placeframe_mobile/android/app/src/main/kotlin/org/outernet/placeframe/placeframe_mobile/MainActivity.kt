@@ -1,5 +1,6 @@
 package org.outernet.placeframe.placeframe_mobile
 
+import android.content.Intent
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -7,12 +8,23 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private lateinit var ar: ArFrameStreamer
+    private var voice: Voice? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         ar = ArFrameStreamer(this)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         EventChannel(messenger, "placeframe/ar/frames").setStreamHandler(ar)
+        val v = Voice(this)
+        voice = v
+        EventChannel(messenger, "placeframe/voice/events").setStreamHandler(v)
+        MethodChannel(messenger, "placeframe/voice").setMethodCallHandler { call, result ->
+            try {
+                v.handle(call, result)
+            } catch (e: Exception) {
+                result.error("voice", e.message, null)
+            }
+        }
         MethodChannel(messenger, "placeframe/ar").setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
@@ -36,5 +48,15 @@ class MainActivity : FlutterActivity() {
     override fun onPause() {
         ar.stop()
         super.onPause()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (voice?.onActivityResult(requestCode, resultCode, data) != true) super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    override fun onDestroy() {
+        voice?.shutdown()
+        super.onDestroy()
     }
 }

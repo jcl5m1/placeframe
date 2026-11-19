@@ -1,0 +1,160 @@
+package org.outernet.placeframe.placeframe_mobile
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.util.Locale
+
+// Spoken directions (task #43): text to speech on the navigation-guidance audio stream (other audio is ducked while
+// it speaks), speech recognition through the system dialog (RecognizerIntent: works with TalkBack, no microphone
+// permission in this app), vibration patterns, keep-screen-on, and whether a screen reader is on.
+// Dart side: lib/voice.dart. Events to Dart: {"event": "done", "id": utterance id} when an utterance ends or is cut.
+class Voice(private val activity: Activity) : EventChannel.StreamHandler, TextToSpeech.OnInitListener {
+    private var sink: EventChannel.EventSink? = null
+    private val main = Handler(Looper.getMainLooper())
+    private val audio = activity.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val attributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+        .setAudioAttributes(attributes)
+        .build()
+    private var tts: TextToSpeech? = null
+    private var ready = false
+    private var pendingListen: MethodChannel.Result? = null
+
+    companion object {
+        const val LISTEN_REQUEST = 4301
+    }
+
+    init {
+        tts = TextToSpeech(activity, this)
+    }
+
+    override fun onInit(status: Int) {
+        val t = tts ?: return
+        ready = status == TextToSpeech.SUCCESS
+        if (!ready) return
+        t.setAudioAttributes(attributes)
+        val r = t.setLanguage(Locale.getDefault())
+        if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) t.setLanguage(Locale.US)
+        t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String?) {}
+            override fun onDone(id: String?) = finished(id)
+            @Deprecated("Deprecated in Java")
+            override fun onError(id: String?) = finished(id)
+            override fun onStop(id: String?, interrupted: Boolean) = finished(id)
+        })
+    }
+
+    private fun finished(id: String?) {
+        if (tts?.isSpeaking != true) audio.abandonAudioFocusRequest(focus)
+        main.post { sink?.success(mapOf("event" to "done", "id" to id)) }
+    }
+
+    fun handle(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "speak" -> {
+                val t = tts
+                if (t == null || !ready) return result.success(false)
+                val text = call.argument<String>("text") ?: ""
+                val id = call.argument<String>("id") ?: ""
+                t.setSpeechRate((call.argument<Double>("rate") ?: 1.0).toFloat())
+                audio.requestAudioFocus(focus)
+                val mode = if (call.argument<Boolean>("flush") == true) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                val params = Bundle().apply { putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, id) }
+                result.success(t.speak(text, mode, params, id) == TextToSpeech.SUCCESS)
+            }
+            "stop" -> {
+                tts?.stop()
+                audio.abandonAudioFocusRequest(focus)
+                result.success(null)
+            }
+            "vibrate" -> {
+                val pattern = (call.argument<List<Int>>("pattern") ?: listOf(0, 80)).map { it.toLong() }.toLongArray()
+                vibrator()?.vibrate(VibrationEffect.createWaveform(pattern, -1))
+                result.success(null)
+            }
+            "keepScreenOn" -> {
+                if (call.argument<Boolean>("on") == true) {
+                    activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+                result.success(null)
+            }
+            "screenReader" -> {
+                val am = activity.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+                result.success(am.isEnabled && am.isTouchExplorationEnabled)
+            }
+            "listen" -> {
+                // The system speech dialog; the result comes back in onActivityResult.
+                pendingListen?.success(null)
+                pendingListen = result
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, call.argument<String>("prompt") ?: "Where to?")
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                }
+                try {
+                    activity.startActivityForResult(intent, LISTEN_REQUEST)
+                } catch (e: Exception) {
+                    pendingListen = null
+                    result.error("no_recognizer", "No speech recognition on this phone", null)
+                }
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    // All recognized phrases, best first; empty when cancelled.
+    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode != LISTEN_REQUEST) return false
+        val r = pendingListen ?: return true
+        pendingListen = null
+        val texts = if (resultCode == Activity.RESULT_OK) {
+            data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) ?: arrayListOf()
+        } else arrayListOf<String>()
+        r.success(texts)
+        return true
+    }
+
+    private fun vibrator(): Vibrator? = if (Build.VERSION.SDK_INT >= 31) {
+        (activity.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+    } else {
+        @Suppress("DEPRECATION")
+        activity.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+    }
+
+    override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+        sink = events
+    }
+
+    override fun onCancel(arguments: Any?) {
+        sink = null
+    }
+
+    fun shutdown() {
+        tts?.shutdown()
+        tts = null
+    }
+}
