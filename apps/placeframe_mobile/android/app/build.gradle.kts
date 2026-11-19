@@ -27,6 +27,8 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Google/Apple sign-in through Keycloak (flutter_appauth) returns to org.outernet.placeframe:/oauth2redirect.
+        manifestPlaceholders += mapOf("appAuthRedirectScheme" to "org.outernet.placeframe")
     }
 
     buildTypes {

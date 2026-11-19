@@ -33,9 +33,10 @@ Future<void> main() async {
   ClientLog.install(); // the last log lines and errors go with an issue report (#126)
   final config = await Config.load();
   final auth = Auth(config);
-  if (Config.testPassword.isNotEmpty && config.serverUrl.isNotEmpty) {
+  await auth.restore(); // stay signed in between runs (refresh token)
+  if (Sim.enabled && Config.testUser.isNotEmpty && config.serverUrl.isNotEmpty) {
     try {
-      await auth.login(config.username, Config.testPassword);
+      await auth.simSignIn(Config.testUser);
       debugPrint('PF: auto-login ok as ${config.username}');
     } catch (e) {
       debugPrint('PF: auto-login failed: $e');
@@ -107,21 +108,20 @@ class LoginScreen extends StatefulWidget {
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
+// People sign in with Google (or Apple) through the server's Keycloak; there are no Placeframe passwords.
 class _LoginScreenState extends State<LoginScreen> {
   late final _server = TextEditingController(text: widget.config.serverUrl);
-  late final _user = TextEditingController(text: widget.config.username);
-  final _password = TextEditingController();
   String? _error;
   bool _busy = false;
 
-  Future<void> _login() async {
+  Future<void> _login(String idp) async {
     setState(() {
       _busy = true;
       _error = null;
     });
     widget.config.serverUrl = _server.text;
     try {
-      await widget.auth.login(_user.text, _password.text);
+      await widget.auth.signIn(idp);
       widget.onLoggedIn();
     } catch (e) {
       setState(() => _error = '$e');
@@ -138,14 +138,18 @@ class _LoginScreenState extends State<LoginScreen> {
               controller: _server,
               keyboardType: TextInputType.url,
               decoration: const InputDecoration(labelText: 'Server URL', hintText: 'https://your-placeframe-host')),
-          TextField(controller: _user, decoration: const InputDecoration(labelText: 'Username')),
-          TextField(
-              controller: _password,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Password'),
-              onSubmitted: (_) => _login()),
-          const SizedBox(height: 16),
-          FilledButton(onPressed: _busy ? null : _login, child: Text(_busy ? 'Logging in…' : 'Log in')),
+          const SizedBox(height: 20),
+          FilledButton.icon(
+              icon: const Icon(Icons.login),
+              onPressed: _busy ? null : () => _login('google'),
+              label: Text(_busy ? 'Signing in…' : 'Sign in with Google')),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+              icon: const Icon(Icons.apple),
+              onPressed: _busy ? null : () => _login('apple'),
+              label: const Text('Sign in with Apple')),
+          const SizedBox(height: 8),
+          Text('Apple works once it is set up on the server.', style: Theme.of(context).textTheme.bodySmall),
           if (_error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: const TextStyle(color: Colors.redAccent))),
         ]),
       );
@@ -1204,11 +1208,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           onPressed: () => openIssueReport(context, screenName: 'Settings')),
       const SizedBox(height: 8),
       OutlinedButton(
-          onPressed: () {
-            widget.auth.logout();
+          onPressed: () async {
+            await widget.auth.logout();
             widget.onLogout();
           },
-          child: const Text('Log out')),
+          child: Text(widget.config.username.isEmpty ? 'Sign out' : 'Sign out (${widget.config.username})')),
     ]);
   }
 }

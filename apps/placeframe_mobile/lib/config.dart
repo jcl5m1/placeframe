@@ -9,11 +9,10 @@ class Config {
 
   static Future<Config> load() async => Config._(await SharedPreferences.getInstance());
 
-  // Test builds can be made with --dart-define=PF_SERVER=... PF_USER=... PF_PASSWORD=... PF_DEFAULT_MAP=...
-  // (auto-login and a default map for unattended device testing). Release builds leave them empty.
+  // Test builds can be made with --dart-define=PF_SERVER=... PF_USER=... PF_DEFAULT_MAP=... (with PF_SIM: sign-in
+  // at the emulator test server as PF_USER, and a default map, for unattended testing). Release builds leave them empty.
   static const testServer = String.fromEnvironment('PF_SERVER');
   static const testUser = String.fromEnvironment('PF_USER');
-  static const testPassword = String.fromEnvironment('PF_PASSWORD');
   static const defaultMap = String.fromEnvironment('PF_DEFAULT_MAP');
   // Optional: the API of a map-updater service next to Placeframe (same login), e.g. https://host/mapper/api. It
   // lists map folders (GET <url>/maps: [{"id", "folder": "a/b"}, ...]) for the folder tree in the map picker, and
@@ -26,7 +25,14 @@ class Config {
   String get realm => _prefs.getString('realm') ?? 'placeframe-dev';
   set realm(String v) => _prefs.setString('realm', v.trim());
 
-  String get clientId => _prefs.getString('clientId') ?? 'placeframe-api';
+  // The public client for Google/Apple sign-in. 'placeframe-api' (the old password client, no longer for people) and
+  // an empty setting fall back to it.
+  static const defaultClientId = 'placeframe-mobile';
+  String get clientId {
+    final v = _prefs.getString('clientId') ?? '';
+    return v.isEmpty || v == 'placeframe-api' ? defaultClientId : v;
+  }
+
   set clientId(String v) => _prefs.setString('clientId', v.trim());
 
   String get username => _prefs.getString('username') ?? testUser;
@@ -59,4 +65,6 @@ class Config {
   set speechRate(double v) => _prefs.setDouble('speechRate', v);
 
   String get tokenUrl => '$serverUrl/auth/realms/$realm/protocol/openid-connect/token';
+  String get authorizeUrl => '$serverUrl/auth/realms/$realm/protocol/openid-connect/auth';
+  String get logoutUrl => '$serverUrl/auth/realms/$realm/protocol/openid-connect/logout';
 }
