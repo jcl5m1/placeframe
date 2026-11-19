@@ -34,6 +34,17 @@ class Destination {
   bool get unsure => room != null && room!.confidence < 0.4;
 }
 
+// A point's name in a sentence: "To the stove, 11 metres", "You have arrived at the stove" (the user says "stove");
+// names with their own article or an owner stay as they are ("my bed", "the old desk", "Anna's desk").
+String spokenPoi(String name) {
+  final n = name.trim();
+  if (RegExp(r"^(the|my|our|your|a|an|his|her|their)\b", caseSensitive: false).hasMatch(n) ||
+      RegExp(r"'s\b").hasMatch(n)) {
+    return n;
+  }
+  return 'the $n';
+}
+
 // Spoken walking directions on the Localize screen (task #43). The controller gets the same poses and tracked
 // localizations as the top-down view, asks the map-updater for a route to the chosen room, and speaks the
 // engine's cues (lib/guidance.dart). The panel and the destination list are made for TalkBack: every control is a
@@ -99,7 +110,7 @@ class NavigationController extends ChangeNotifier {
       final q = P2(poi.x, poi.z);
       final k = poi.level ?? session?.levelOf(poi.p3) ?? 0;
       out.add(Destination(
-          label: poi.name, spoken: poi.name, level: k, goal: q, kind: 'poi', name: normalizePoiName(poi.name),
+          label: poi.name, spoken: spokenPoi(poi.name), level: k, goal: q, kind: 'poi', name: normalizePoiName(poi.name),
           // The point itself: works with any route service, and with points that are not uploaded yet.
           goalSpec: {'level': k, 'p': [q.x, q.z]},
           distance: h == null ? null : p.distance(h.$1, h.$2, k, q)));

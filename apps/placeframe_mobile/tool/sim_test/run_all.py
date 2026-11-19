@@ -254,11 +254,14 @@ def transcribe(wav: Path) -> list[dict]:
         a = np.frombuffer(w.readframes(n), dtype="<i2").reshape(-1, ch).mean(1) / 32768.0
     if len(a) < rate // 2:
         return []
-    a = a * (0.9 / max(1e-4, float(np.abs(a).max())))  # the emulator's output is quiet: to full scale
+    # The speech is quiet next to the recognizer's beeps: clip the beeps, then to full scale (else Whisper skips
+    # the quiet speech next to them).
+    loud = np.abs(a)[np.abs(a) > 3e-4]  # not the digital silence between utterances
+    p = max(1e-3, float(np.percentile(loud, 99))) if len(loud) else 1.0
+    a = np.clip(a, -p, p) * (0.9 / p)
     m = int(len(a) * 16000 / rate)
     x = np.interp(np.arange(m) * rate / 16000, np.arange(len(a)), a).astype(np.float32)
-    segs, _ = _whisper.transcribe(x, language="en", word_timestamps=True, vad_filter=False,
-                                  initial_prompt="Turn to 3 o'clock, walk 4 metres. You have arrived.")
+    segs, _ = _whisper.transcribe(x, language="en", word_timestamps=True, vad_filter=False)
     return [{"start": round(wd.start, 2), "end": round(wd.end, 2), "word": wd.word} for s in segs for wd in s.words]
 
 
@@ -607,6 +610,10 @@ def run_tests(rn: Runner, log: Log, only: set[str] | None):
     for n, f in steps:
         if not want(n):
             continue
+        if not emulator_running():
+            rn.results.append({"test": n, "ok": False, "checks": [{"check": "ran", "ok": False,
+                               "detail": "the emulator container is not running (out of memory?)"}]})
+            continue
         try:
             f()
         except Exception as e:  # noqa: BLE001 — one test failing must not stop the others
@@ -651,6 +658,12 @@ def write_report(out: Path, results: list[dict], meta: dict) -> None:
     (out / "results.md").write_text("\n".join(lines) + "\n")
 
 
+def emulator_running() -> bool:
+    r = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}} {{.State.OOMKilled}}",
+                        os.environ.get("PF_SIM_CONTAINER", "pf-sim-emulator")], capture_output=True, text=True)
+    return r.stdout.startswith("true")
+
+
 def stop_emulator() -> None:
     subprocess.run(["docker", "rm", "-f", os.environ.get("PF_SIM_CONTAINER", "pf-sim-emulator")], capture_output=True)
 
@@ -679,12 +692,15 @@ def main() -> int:
     subprocess.run([str(HERE / "emulator" / "start.sh")], check=True)
     log = None
     try:
+        time.sleep(20)  # booted, but the system services are still starting (2 GB guest)
         adb("install", "-r", "-g", str(apk), check=True, timeout=300)
-        adb("shell", "settings", "put", "system", "screen_off_timeout", "1800000")
-        adb("shell", "svc", "power", "stayon", "true")
-        adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
-        adb("shell", "wm", "dismiss-keyguard")
-        adb("shell", "cmd", "media_session", "volume", "--stream", "3", "--set", "15")
+        for cmd in (["settings", "put", "system", "screen_off_timeout", "1800000"], ["svc", "power", "stayon", "true"],
+                    ["input", "keyevent", "KEYCODE_WAKEUP"], ["wm", "dismiss-keyguard"],
+                    ["cmd", "media_session", "volume", "--stream", "3", "--set", "15"]):
+            try:
+                adb("shell", *cmd, timeout=90)
+            except subprocess.TimeoutExpired:
+                print("slow: adb shell", *cmd, flush=True)
         log = Log(out / "logcat.txt")
         rn = Runner(out, log)
         run_tests(rn, log, set(a.only.split(",")) if a.only else None)

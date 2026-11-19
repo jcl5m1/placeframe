@@ -1,5 +1,5 @@
 #!/bin/bash
-# Creates the AVD "pfsim" (Pixel-sized phone, Android 14 with Google Play services: Google text to speech and the
+# Creates the AVD "pfsim" (phone of 720x1600 px, Android 14 with Google Play services: Google text to speech and the
 # Google speech recognizer) in $PF_SIM_AVD_HOME (default ~/pf_data/sim_test/avd, on the SSD; the system image stays
 # in the SDK). Paths inside are those the container sees (/sdk, /avd).
 set -eu
@@ -23,10 +23,10 @@ hw.cpu.arch=x86_64
 image.sysdir.1=$IMAGE/
 tag.id=$TAG
 PlayStore.enabled=$([ "$TAG" = google_apis_playstore ] && echo true || echo false)
-hw.lcd.width=1080
-hw.lcd.height=2400
-hw.lcd.density=420
-hw.ramSize=2048
+hw.lcd.width=720
+hw.lcd.height=1600
+hw.lcd.density=320
+hw.ramSize=1536
 hw.audioInput=yes
 hw.audioOutput=yes
 hw.keyboard=yes

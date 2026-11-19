@@ -291,9 +291,14 @@ def make_handler(state: State):
     return H
 
 
+class Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):  # the app was stopped mid-request: not an error here
+        pass
+
+
 def serve(port: int = 8170, log: Path | None = None, router: str = ROUTER) -> ThreadingHTTPServer:
     state = State(log, router)
-    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(state))
+    srv = Server(("127.0.0.1", port), make_handler(state))
     srv.daemon_threads = True
     srv.state = state  # type: ignore[attr-defined]
     return srv

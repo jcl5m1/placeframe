@@ -19,7 +19,7 @@ docker image inspect pf-sim-emulator:local >/dev/null 2>&1 || docker build -t pf
 [ -f "$AVD_HOME/pfsim.ini" ] || "$HERE/create_avd.sh"
 if ! docker ps --format '{{.Names}}' | grep -qx "$NAME"; then
   docker rm -f "$NAME" >/dev/null 2>&1 || true
-  docker run -d --name "$NAME" --memory "${PF_SIM_DOCKER_MEMORY:-3g}" --network host --device /dev/kvm --group-add "$(getent group kvm | cut -d: -f3)" \
+  docker run -d --name "$NAME" --memory "${PF_SIM_DOCKER_MEMORY:-4g}" --network host --device /dev/kvm --group-add "$(getent group kvm | cut -d: -f3)" \
     --user "$(id -u):$(id -g)" -e PORT="$PORT" -e EMU_ARGS="${PF_SIM_EMU_ARGS:-}" \
     -v "$SDK:/sdk:ro" -v "$AVD_HOME:/avd" -v "$AUDIO:/audio" -v "$HERE/silence.wav:/silence.wav:ro" -v "$HERE/entrypoint.sh:/entrypoint.sh:ro" -v "$HOME/.android/adbkey.pub:/adbkey.pub:ro" \
     pf-sim-emulator:local /entrypoint.sh >/dev/null
