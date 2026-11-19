@@ -37,7 +37,8 @@ TOP, BOTTOM = 90, 300  # bands above and below the phone screen: title, captions
 PHONE_W, PHONE_H, MAP_W = 720, 1600, 900  # the phone screen and the debug map beside it
 GUIDE_GAIN, USER_GAIN = 2.0, 0.75
 RUN_GAP_S = 0.2  # a pause in the speaker file's growth longer than this starts a new run
-SPLIT_SIL_S = 0.25  # silence inside a run that separates two spoken parts  # loudness of the phone's speech and of the synthetic user voice in the video
+SPLIT_SIL_S = 0.25  # silence inside a run that separates two spoken parts
+RING, TAP_S = 120, 0.8  # tap marker: diameter (screen pixels) and how long it shows  # loudness of the phone's speech and of the synthetic user voice in the video
 VIEWER_MAPS = Path.home() / "pf_x5" / "viewer" / "maps"  # floorplan.json per map (as the app gets it)
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -49,8 +50,8 @@ def main() -> None:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--title", default="Placeframe spoken directions (emulator test)")
     ap.add_argument("--recompose", action="store_true", help="only build the video again from the last recording")
-    ap.add_argument("--voice", type=Path, default=Path("/mnt/hdd12t/shared/piper_voices/en_US-ryan-medium.onnx"),
-                    help="Piper voice of the synthetic user (male by default)")
+    ap.add_argument("--voice", default="kokoro:am_michael",
+                    help="the synthetic user's voice: kokoro:<voice> (Kokoro-82M) or a Piper .onnx file")
     args = ap.parse_args()
     work = args.out.with_suffix("")
     work.mkdir(parents=True, exist_ok=True)
@@ -63,7 +64,9 @@ def main() -> None:
         return
     runner = subprocess.Popen([sys.executable, "-u", str(ra.HERE / "run_all.py"), "--no-build", "--only", args.test,
                                "--keep-emulator", "--out", str(res_dir)], stdout=open(work / "run.log", "w"),
-                              stderr=subprocess.STDOUT, env=os.environ | {"PF_SIM_PIPER_VOICE": str(args.voice)})
+                              stderr=subprocess.STDOUT,
+                              env=os.environ | ({"PF_SIM_USER_VOICE": args.voice} if args.voice.startswith("kokoro:")
+                                                else {"PF_SIM_USER_VOICE": "piper", "PF_SIM_PIPER_VOICE": args.voice}))
     segs: list[dict] = []
     mic: list[dict] = []
     sizes: list[tuple[float, int]] = []
@@ -194,6 +197,10 @@ def compose(work: Path, segs: list[dict], mic: list[dict], sizes: list, events: 
         res = next((e for e in heard if e["_wall"] >= m["wall"]), None)
         said = f'"{res["phrases"][0]}"' if res and res.get("phrases") else ""
         subs.append((a + on, a + off + 1.5, f"User (synthetic voice): {said}"))
+    taps = [(e["_wall"] - t0, e["xy"], e.get("label") or e.get("want")) for e in events
+            if e.get("ev") == "tap" and e.get("xy") and e["_wall"] >= t0]
+    for a, _, label in taps:
+        subs.append((a, a + 1.5, f"Tap: {label}"))
     ass = work / "captions.ass"
     ass.write_text(ass_doc(sorted(subs), title))
     # The runner may still work (speech check) after the last cue: end 6 s after it.
@@ -201,9 +208,17 @@ def compose(work: Path, segs: list[dict], mic: list[dict], sizes: list, events: 
     # 4. the debug map beside the phone (a blind user does not see it; it shows what the system does)
     map_video = render_map(work, events, t0, t_end)
     w_all = PHONE_W + MAP_W
+    # 5. tap markers: a ring at each tapped control (screen pixels of the phone) for TAP_S seconds
+    ring = tap_ring(work)
     fc = (f"[0:v]scale={PHONE_W}:{PHONE_H},setsar=1[ph];[2:v]setsar=1[mp];[ph][mp]hstack=inputs=2,"
-          f"pad={w_all}:{PHONE_H + TOP + BOTTOM}:0:{TOP}:color=0x0f1115,subtitles={ass}[v]")
-    run(["ffmpeg", "-y", "-i", video, "-i", mix, "-i", map_video, "-t", f"{t_end:.2f}", "-filter_complex", fc,
+          f"pad={w_all}:{PHONE_H + TOP + BOTTOM}:0:{TOP}:color=0x0f1115[b0]")
+    for i, (a, (x, y), _) in enumerate(taps):
+        r = RING // 2
+        fc += (f";[b{i}][3:v]overlay=x={x - r:.0f}:y={y + TOP - r:.0f}:enable='between(t,{a - 0.1:.2f},{a + TAP_S:.2f})'"
+               f"[b{i + 1}]")
+    fc += f";[b{len(taps)}]subtitles={ass}[v]"
+    run(["ffmpeg", "-y", "-i", video, "-i", mix, "-i", map_video, "-loop", "1", "-i", ring, "-t", f"{t_end:.2f}",
+         "-filter_complex", fc,
          "-map", "[v]", "-map", "1:a", "-c:v", "libx264", "-preset", "medium", "-crf", "23", "-pix_fmt", "yuv420p",
          "-c:a", "aac", "-b:a", "160k", out])
 
@@ -245,6 +260,17 @@ def speech_parts(pcm: np.ndarray, rate: int) -> list[tuple[int, int]]:
         parts.append((start, n))
     pad = 5
     return [(max(0, a - pad) * win, min(n, b + pad) * win) for a, b in parts]
+
+
+def tap_ring(work: Path) -> Path:
+    # A ring with a light fill: where the simulated finger touches the screen.
+    im = Image.new("RGBA", (RING, RING), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse((6, 6, RING - 6, RING - 6), fill=(255, 255, 255, 70), outline=(255, 196, 0, 255), width=8)
+    d.ellipse((RING // 2 - 9, RING // 2 - 9, RING // 2 + 9, RING // 2 + 9), fill=(255, 196, 0, 255))
+    out = work / "tap_ring.png"
+    im.save(out)
+    return out
 
 
 def limit(x: np.ndarray) -> np.ndarray:
@@ -389,6 +415,7 @@ PlayResY: 1990
 Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV
 Style: Cue,DejaVu Sans,32,&H00FFFFFF,&H00000000,&H00000000,1,1,0,0,2,30,30,40
 Style: User,DejaVu Sans,32,&H0060E0FF,&H00000000,&H00000000,1,1,0,0,8,30,30,1720
+Style: Tap,DejaVu Sans,30,&H0000C4FF,&H00000000,&H00000000,1,1,0,0,8,30,30,1780
 Style: Title,DejaVu Sans,30,&H00FFFFFF,&H00000000,&H00000000,1,1,0,0,8,20,20,26
 
 [Events]
@@ -396,7 +423,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     lines = [f"Dialogue: 0,{ts(0)},{ts(9999)},Title,,0,0,0,,{title}"]
     for a, b, text in subs:
-        style = "User" if text.startswith("User") else "Cue"
+        style = "User" if text.startswith("User") else "Tap" if text.startswith("Tap") else "Cue"
         lines.append(f"Dialogue: 0,{ts(a)},{ts(b)},{style},,0,0,0,,{text}")
     return head + "\n".join(lines) + "\n"
 

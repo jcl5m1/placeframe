@@ -38,6 +38,9 @@ import time
 import urllib.request
 from pathlib import Path
 
+import soundfile
+from kokoro_onnx import Kokoro
+
 HERE = Path(__file__).resolve().parent
 APP = HERE.parent.parent
 sys.path.insert(0, str(HERE))
@@ -53,6 +56,9 @@ SERVER_PORT = 8170
 SERVER = f"http://127.0.0.1:{SERVER_PORT}"
 AUDIO = Path(os.environ.get("PF_SIM_AUDIO", HOME / "pf_data" / "sim_test" / "audio"))
 PIPER_VOICE = Path(os.environ.get("PF_SIM_PIPER_VOICE", "/mnt/hdd12t/shared/piper_voices/en_US-lessac-medium.onnx"))
+# The synthetic user's voice: "piper" (PIPER_VOICE) or "kokoro:<voice>" (Kokoro-82M, KOKORO_DIR).
+USER_VOICE = os.environ.get("PF_SIM_USER_VOICE", "piper")
+KOKORO_DIR = Path(os.environ.get("PF_SIM_KOKORO_DIR", "/mnt/hdd12t/shared/kokoro"))
 PACKAGE = "org.outernet.placeframe.placeframe_mobile"
 VIEWER = HOME / "pf_x5" / "viewer" / "maps"
 LAKEHOUSE = "913aee92-baec-4cf5-9ce0-2f2a075a858c"
@@ -217,14 +223,23 @@ def say_into_mic(text: str, out_dir: Path) -> Path:
     """The phrase in a synthetic voice (Piper), as the emulator's microphone input (/audio/in.wav, read from the
     start each time the phone opens the microphone)."""
     raw = out_dir / f"voice_{re.sub(r'[^a-z]+', '_', text.lower()).strip('_')}.wav"
-    subprocess.run([sys.executable, "-m", "piper", "-m", str(PIPER_VOICE), "-f", str(raw)], input=text.encode(),
-                   check=True, capture_output=True)
+    if USER_VOICE.startswith("kokoro:"):  # Kokoro-82M (kokoro-onnx), e.g. "kokoro:am_michael": a realistic voice
+        kokoro_say(text, USER_VOICE.split(":", 1)[1], raw)
+    else:
+        subprocess.run([sys.executable, "-m", "piper", "-m", str(PIPER_VOICE), "-f", str(raw)], input=text.encode(),
+                       check=True, capture_output=True)
     mic = out_dir / (raw.stem + "_mic.wav")
     # 0.8 s of silence first (the recognizer starts listening), 3 s after (it ends on silence); 44.1 kHz stereo.
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(raw), "-af", "adelay=800|800,apad=pad_dur=3",
                     "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(mic)], check=True)
     _mic(mic)
     return mic
+
+
+def kokoro_say(text: str, voice: str, out: Path) -> None:
+    k = Kokoro(str(KOKORO_DIR / "kokoro-v1.0.onnx"), str(KOKORO_DIR / "voices-v1.0.bin"))
+    pcm, rate = k.create(text, voice=voice, speed=1.0, lang="en-us")
+    soundfile.write(str(out), pcm, rate)
 
 
 def _mic(wav: Path) -> None:

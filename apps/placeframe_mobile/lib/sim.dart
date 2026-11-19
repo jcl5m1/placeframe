@@ -97,6 +97,17 @@ class Sim {
     return out;
   }
 
+  // A semantics node's rectangle on the screen: its rect through the transforms of it and its parents (the root
+  // transform scales logical pixels to screen pixels).
+  static Rect _screenRect(SemanticsNode node) {
+    var r = node.rect;
+    for (SemanticsNode? n = node; n != null; n = n.parent) {
+      final m = n.transform;
+      if (m != null) r = MatrixUtils.transformRect(m, r);
+    }
+    return r;
+  }
+
   static void _run(Map<String, dynamic> cmd) {
     final nodes = _nodes();
     String label(SemanticsNode n) => n.getSemanticsData().label.replaceAll('\n', ' ');
@@ -111,7 +122,10 @@ class Sim {
         final taps = [for (final e in nodes) if (e.$2.getSemanticsData().hasAction(SemanticsAction.tap)) e];
         final hit = taps.where((e) => label(e.$2).toLowerCase().startsWith(want)).firstOrNull ??
             taps.where((e) => label(e.$2).toLowerCase().contains(want)).firstOrNull;
-        event({'ev': 'tap', 'id': cmd['id'], 'want': cmd['label'], 'label': hit == null ? null : label(hit.$2)});
+        // 'xy': the centre of the tapped control in screen pixels (the demo video marks the tap there).
+        final c = hit == null ? null : _screenRect(hit.$2).center;
+        event({'ev': 'tap', 'id': cmd['id'], 'want': cmd['label'], 'label': hit == null ? null : label(hit.$2),
+            if (c != null) 'xy': [c.dx, c.dy]});
         if (hit != null) hit.$1.performAction(hit.$2.id, SemanticsAction.tap);
     }
   }
