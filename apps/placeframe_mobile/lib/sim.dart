@@ -170,6 +170,7 @@ class _Player {
   double? _hold; // recorded time to wait at until a route is set
   double _heldFor = 0, _lastHoldFrame = -1e9;
   double? _lastTick;
+  bool _holding = false;
   // follow mode
   NavRoute? _route;
   double _routeAt = 0, _s = 0;
@@ -249,6 +250,8 @@ class _Player {
     final hold = _hold;
     if (hold != null && t - _heldFor >= hold) {
       if (Sim.route?.call() == null) {
+        if (!_holding) Sim.event({'ev': 'sim_hold', 't': t});
+        _holding = true;
         _heldFor += dt;
         if (t - _lastHoldFrame >= 2.0 && _nextFrame > 0) {
           _lastHoldFrame = t;

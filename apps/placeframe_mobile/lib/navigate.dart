@@ -371,7 +371,9 @@ class _DestinationScreenState extends State<DestinationScreen> {
     final nav = widget.nav;
     List<String> said;
     try {
-      nav.speaker.say(Cue(nav.speaker.now, CueKind.info, 'Where would you like to go?', priority: 3));
+      // The prompt first, then the dialog: the dialog takes the audio focus (the prompt was ducked and cut on the
+      // emulator), and the microphone must not hear the prompt.
+      await nav.speaker.sayAndWait(Cue(nav.speaker.now, CueKind.info, 'Where would you like to go?', priority: 3));
       said = await nav.voice.listen(prompt: 'Where would you like to go?');
     } catch (_) {
       setState(() => _message = 'Speech recognition is not available on this phone. Choose from the list.');

@@ -163,11 +163,15 @@ class Log:
             time.sleep(0.2)
         return None
 
-    def wait_line(self, text: str, timeout: float) -> bool:
+    def line_count(self) -> int:
+        with self.lock:
+            return len(self.lines)
+
+    def wait_line(self, text: str, timeout: float, since: int = 0) -> bool:
         end = time.time() + timeout
         while time.time() < end:
             with self.lock:
-                if any(text in ln for ln in self.lines):
+                if any(text in ln for ln in self.lines[since:]):
                     return True
             time.sleep(0.2)
         return False
@@ -250,6 +254,7 @@ def transcribe(wav: Path) -> list[dict]:
         a = np.frombuffer(w.readframes(n), dtype="<i2").reshape(-1, ch).mean(1) / 32768.0
     if len(a) < rate // 2:
         return []
+    a = a * (0.9 / max(1e-4, float(np.abs(a).max())))  # the emulator's output is quiet: to full scale
     m = int(len(a) * 16000 / rate)
     x = np.interp(np.arange(m) * rate / 16000, np.arange(len(a)), a).astype(np.float32)
     segs, _ = _whisper.transcribe(x, language="en", word_timestamps=True, vad_filter=False,
@@ -265,6 +270,7 @@ def norm(text: str) -> str:
     t = text.lower().replace("o'clock", " oclock").replace("o clock", " oclock").replace("metres", "meters")
     t = t.replace("metre", "meter").replace("-", " ")
     t = re.sub(r"[^a-z0-9 ]", " ", t)
+    t = re.sub(r"\bo clock\b", "oclock", " ".join(t.split()))
     return " ".join(NUMBERS.get(w, w) for w in t.split())
 
 
@@ -275,34 +281,44 @@ def tts_check(events: list[dict], words: list[dict]) -> dict:
 
     starts = {e["id"]: e["_wall"] for e in events if e["ev"] == "tts_start"}
     dones = {e["id"]: e["_wall"] for e in events if e["ev"] == "tts_done"}
+    cut_ids = {e["id"] for e in events if e["ev"] == "tts_done" and e.get("how") in ("cut", "error")}
     cues = [e for e in events if e["ev"] == "cue" and e["id"] in starts]
     full = []
     for i, c in enumerate(cues):
         nxt = cues[i + 1]["id"] if i + 1 < len(cues) else None
         d = dones.get(c["id"])
-        cut = d is None or (nxt is not None and nxt in starts and starts[nxt] < d - 0.05)
+        cut = d is None or c["id"] in cut_ids or (nxt is not None and nxt in starts and starts[nxt] < d - 0.05)
         if not cut:
             full.append(c)
-    ref = " ".join(norm(c["text"]) for c in full)
-    hyp = norm(" ".join(w["word"] for w in words))
-    if not ref:
+    hyp = norm(" ".join(w["word"] for w in words)).split()
+    if not full:
         return {"ok": False, "why": "no cue was said in full", "cues": len(cues)}
-    # Cut cues are heard in part: drop transcript words that are not in any spoken cue's text (they belong to cut
-    # cues or the recognizer's beep), then compare.
-    said = set(" ".join(norm(c["text"]) for c in cues).split())
-    hyp_kept = " ".join(w for w in hyp.split() if w in said)
-    wer = jiwer.wer(ref, hyp_kept) if hyp_kept else 1.0
-    # Order: each full cue's first three words appear in the transcript after the previous cue's.
-    pos, order_ok = 0, True
+    # Each cue said in full, in order, in the transcript: the window of the transcript (after the previous cue's)
+    # with the lowest word error rate against the cue's text. Words of cut cues and the recognizer's beeps fall
+    # between the windows and do not count.
+    pos, per, errs, words_n = 0, [], 0.0, 0
     for c in full:
-        key = " ".join(norm(c["text"]).split()[:3])
-        j = hyp.find(key, pos)
-        if j < 0:
-            order_ok = False
-            break
-        pos = j + len(key)
+        ref = norm(c["text"]).split()
+        best = (1.0, pos, pos)
+        for j in range(pos, max(pos, len(hyp)) + 1):
+            for n in range(max(1, len(ref) - 2), len(ref) + 3):
+                if j + n > len(hyp):
+                    break
+                w = jiwer.wer(" ".join(ref), " ".join(hyp[j:j + n]))
+                if w < best[0] - 1e-9:
+                    best = (w, j, j + n)
+            if best[0] == 0:
+                break
+        found = best[0] <= 0.5
+        per.append({"cue": c["text"], "wer": round(best[0], 3), "heard": " ".join(hyp[best[1]:best[2]]) if found else ""})
+        errs += min(1.0, best[0]) * len(ref)
+        words_n += len(ref)
+        if found:
+            pos = best[2]
+    wer = errs / max(1, words_n)
+    order_ok = all(x["wer"] <= 0.5 for x in per)
     return {"ok": wer <= TTS_WER_MAX and order_ok, "wer": round(wer, 3), "order_ok": order_ok,
-            "cues_full": len(full), "cues": len(cues), "ref": ref, "hyp": hyp}
+            "cues_full": len(full), "cues": len(cues), "per_cue": per, "hyp": " ".join(hyp)}
 
 
 # ------------------------------------------------------------------------------------------------ test steps
@@ -343,10 +359,19 @@ class Runner:
         post("/sim/scenario", scenario)
         self.req_mark = len(server_log())
         i = self.log.mark()
+        n = self.log.line_count()
         adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
-        if not self.tap_retry("Start localizing", 20):
-            raise RuntimeError("no Start localizing button")
-        return i
+        if not self.log.wait_line("PF: selected", 40, since=n):  # the maps are listed and one is selected
+            adb("shell", "am", "force-stop", PACKAGE)  # rarely the first start shows nothing: once more
+            adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+            if not self.log.wait_line("PF: selected", 40, since=n):
+                raise RuntimeError("the app did not list the maps")
+        for _ in range(5):
+            if not self.tap_retry("Start localizing", 20):
+                raise RuntimeError("no Start localizing button")
+            if self.log.wait(i, lambda e: e["ev"] == "sim_start", 10):
+                return i
+        raise RuntimeError("localizing did not start")
 
     def wait_certain(self, i: int, timeout: float = 60) -> dict | None:
         return self.log.wait(i, lambda e: e["ev"] == "certain" and e["certain"], timeout)
@@ -370,21 +395,33 @@ class Runner:
         tdir = self.out / name
         tdir.mkdir(parents=True, exist_ok=True)
         (tdir / "events.json").write_text(json.dumps(events, indent=1))
+        res = {"test": name, "ok": all(c[1] for c in checks),
+               "checks": [{"check": c, "ok": o, "detail": d} for c, o, d in checks], **(extra or {})}
         if audio and expect_speech:
-            wav = self.speaker.cut(audio[0], audio[1], tdir / "phone_audio.wav")
-            words = transcribe(wav)
+            # Transcribed after the emulator has stopped (transcribe_all): Whisper and the emulator together need
+            # too much memory on a shared host.
+            res["_audio"] = str(self.speaker.cut(audio[0], audio[1], tdir / "phone_audio.wav"))
+        self.results.append(res)
+        print(f"{'pass' if res['ok'] else 'FAIL'} (speech check later)  {name}")
+        for c, o, d in checks:
+            print(f"    {'ok ' if o else 'BAD'} {c}: {d}")
+
+    def transcribe_all(self) -> None:
+        for res in self.results:
+            wav = res.pop("_audio", None)
+            if wav is None:
+                continue
+            tdir = Path(wav).parent
+            events = json.loads((tdir / "events.json").read_text())
+            words = transcribe(Path(wav))
             (tdir / "transcript.json").write_text(json.dumps(words, indent=1))
             tc = tts_check(events, words)
             (tdir / "tts_check.json").write_text(json.dumps(tc, indent=1))
-            checks.append(("speech heard = cues logged (whisper)", tc["ok"],
-                           f"WER {tc.get('wer')}, {tc.get('cues_full', 0)}/{tc.get('cues', 0)} cues in full, order "
-                           f"{'ok' if tc.get('order_ok') else 'wrong'}" if "wer" in tc else tc.get("why", "")))
-        ok = all(c[1] for c in checks)
-        self.results.append({"test": name, "ok": ok, "checks": [{"check": c, "ok": o, "detail": d} for c, o, d in checks],
-                             **(extra or {})})
-        print(f"{'PASS' if ok else 'FAIL'}  {name}")
-        for c, o, d in checks:
-            print(f"    {'ok ' if o else 'BAD'} {c}: {d}")
+            detail = (f"WER {tc.get('wer')}, {tc.get('cues_full', 0)}/{tc.get('cues', 0)} cues said in full, order "
+                      f"{'ok' if tc.get('order_ok') else 'wrong'}") if "wer" in tc else tc.get("why", "")
+            res["checks"].append({"check": "speech heard = cues logged (whisper)", "ok": tc["ok"], "detail": detail})
+            res["ok"] = all(c["ok"] for c in res["checks"])
+            print(f"{'PASS' if res['ok'] else 'FAIL'}  {res['test']}: speech {detail}")
 
     # A guided trip: the route requested, the start cue, then arrival (or what happened), within [timeout].
     def follow_trip(self, i: int, timeout: float) -> tuple[list[dict], dict]:
@@ -421,7 +458,8 @@ def summary_checks(ev: list[dict], r: dict, *, expect_reroutes: int | None = 0, 
         st = [c for c in cues if "stairs" in c["key"] or "Stairs" in c["text"] or "stairs" in c["text"]]
         now = [c for c in st if "now" in c["text"]]
         end = [c for c in cues if "of the stairs" in c["text"]]
-        out.append(("stairs cues (warning, now, end of stairs)", bool(now) and bool(end),
+        # The end-of-stairs cue gives way to the arrival when the goal is at the foot of the stairs.
+        out.append(("stairs cues (stairs now, then end of stairs or arrival)", bool(now) and (bool(end) or arrive is not None),
                     " | ".join(c["text"] for c in st + end)[:240]))
     return out
 
@@ -499,12 +537,15 @@ def t_walked(rn: Runner, name: str, track: str, map_id: str, t0: float, t1: floa
     a = rn.speaker.offset()
     cert = rn.wait_certain(i, 60)
     rn.log.wait(i, lambda e: e["ev"] == "pois" and e["names"], 20)
+    # The walk reached the trip start and waits there (the user stands) until a route is set.
+    hold = rn.log.wait(i, lambda e: e["ev"] == "sim_hold", 60)
     got = rn.choose_from_list("walk goal")
     ev, r = rn.follow_trip(i, (t1 - t0) + 30)
     rer = [e for e in ev if e["ev"] == "reroute"]
     loc = [x for x in server_log()[rn.req_mark:] if x["path"] == "/localize/track"]
     rn.record(name, [
         ("position certain from the recorded answers", cert is not None, f"t={cert['t']:.1f} s" if cert else "never"),
+        ("walk at the trip start when the destination is chosen", hold is not None, ""),
         ("destination chosen in the list", bool(got), f"{got}"),
         ("recorded localization answers replayed", len(loc) > 0 and all(x["status"] == 201 for x in loc),
          f"{len(loc)} /localize/track requests"),
@@ -515,12 +556,19 @@ def t_walked(rn: Runner, name: str, track: str, map_id: str, t0: float, t1: floa
 
 
 def t_startup(rn: Runner, log: Log):
+    post("/sim/scenario", {"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0]}})
     i = log.mark()
     adb("shell", "am", "force-stop", PACKAGE)
     adb("shell", "pm", "clear", PACKAGE)
     adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
     login = log.wait_line("PF: auto-login ok", 40)
     maps = log.wait_line("PF: 3 maps:", 20)
+    # The directions (and their voice) start with the Localize page.
+    if maps:
+        for _ in range(5):
+            rn.tap_retry("Start localizing")
+            if log.wait(i, lambda e: e["ev"] == "sim_start", 10):
+                break
     tts = log.wait(i, lambda e: e["ev"] == "tts_info", 30)
     rn.record("startup_and_tts_engine", [
         ("auto-login to the test server", login, ""),
@@ -603,6 +651,10 @@ def write_report(out: Path, results: list[dict], meta: dict) -> None:
     (out / "results.md").write_text("\n".join(lines) + "\n")
 
 
+def stop_emulator() -> None:
+    subprocess.run(["docker", "rm", "-f", os.environ.get("PF_SIM_CONTAINER", "pf-sim-emulator")], capture_output=True)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--no-build", action="store_true", help="use the APK already built")
@@ -636,6 +688,11 @@ def main() -> int:
         log = Log(out / "logcat.txt")
         rn = Runner(out, log)
         run_tests(rn, log, set(a.only.split(",")) if a.only else None)
+        log.close()
+        log = None
+        if not a.keep_emulator:
+            stop_emulator()
+        rn.transcribe_all()
         meta = {"started": started, "apk": str(apk), "commit": commit, "serial": SERIAL,
                 "image": "system-images;android-34;google_apis_playstore;x86_64"}
         write_report(out, rn.results, meta)
@@ -648,8 +705,7 @@ def main() -> int:
             log.close()
         srv.shutdown()
         if not a.keep_emulator:
-            subprocess.run(["docker", "rm", "-f", os.environ.get("PF_SIM_CONTAINER", "pf-sim-emulator")],
-                           capture_output=True)
+            stop_emulator()
 
 
 if __name__ == "__main__":

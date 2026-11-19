@@ -26,7 +26,7 @@ PlayStore.enabled=$([ "$TAG" = google_apis_playstore ] && echo true || echo fals
 hw.lcd.width=1080
 hw.lcd.height=2400
 hw.lcd.density=420
-hw.ramSize=3072
+hw.ramSize=2048
 hw.audioInput=yes
 hw.audioOutput=yes
 hw.keyboard=yes

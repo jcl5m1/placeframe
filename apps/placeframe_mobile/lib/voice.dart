@@ -14,7 +14,9 @@ class Voice {
     _sub = _events.receiveBroadcastStream().listen((e) {
       if (e is! Map) return;
       // The utterance timing as Android reports it (for the tests' check of the spoken audio: tool/sim_test).
-      if (e['event'] == 'start' || e['event'] == 'done') Sim.event({'ev': 'tts_${e['event']}', 'id': e['id']});
+      if (e['event'] == 'start' || e['event'] == 'done') {
+        Sim.event({'ev': 'tts_${e['event']}', 'id': e['id'], if (e['how'] != null) 'how': e['how']});
+      }
       if (e['event'] == 'done') onDone?.call(e['id'] as String? ?? '');
     }, onError: (Object _) {});
   }
@@ -127,6 +129,21 @@ class Speaker {
   String? _currentId;
   final List<String> history = []; // what was said, newest first (shown on screen)
 
+  Cue? _awaited;
+  String? _awaitedId;
+  Completer<void>? _awaitDone;
+
+  // Says [c] and completes when it has been said (or cut, or dropped, or after [timeout]): for a prompt before the
+  // speech dialog, which takes the audio and the microphone.
+  Future<void> sayAndWait(Cue c, {Duration timeout = const Duration(seconds: 6)}) {
+    _awaitDone?.complete();
+    final done = _awaitDone = Completer<void>();
+    _awaited = c;
+    _awaitedId = null;
+    say(c);
+    return done.future.timeout(timeout, onTimeout: () {});
+  }
+
   void say(Cue c) {
     final start = queue.offer(c, now, progress: progress?.call());
     if (start != null) _start(start);
@@ -135,6 +152,7 @@ class Speaker {
   void _start(Cue c) {
     final id = 'cue${_n++}';
     _currentId = id;
+    if (identical(c, _awaited)) _awaitedId = id;
     Sim.event({'ev': 'cue', 'id': id, 't': double.parse(now.toStringAsFixed(2)), 'kind': c.kind.name, 'key': c.key,
         'priority': c.priority, 'haptic': c.haptic.name, 'text': c.text});
     history.insert(0, c.text);
@@ -144,6 +162,10 @@ class Speaker {
   }
 
   void _done(String id) {
+    if (id == _awaitedId) {
+      _awaitDone?.complete();
+      _awaitDone = _awaited = _awaitedId = null;
+    }
     if (id != _currentId) return; // a cut utterance
     _currentId = null;
     final next = queue.finished(now, progress: progress?.call());

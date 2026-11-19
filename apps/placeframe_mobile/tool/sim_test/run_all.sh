@@ -11,4 +11,5 @@ if [ ! -x "$VENV/bin/python" ]; then
 fi
 [ -f "$VOICES/en_US-lessac-medium.onnx" ] || "$VENV/bin/python" -m piper.download_voices --data-dir "$VOICES" en_US-lessac-medium
 export HF_HUB_CACHE=${HF_HUB_CACHE:-/mnt/hdd12t/shared/huggingface/hub}
+export PYTHONUNBUFFERED=1
 exec "$VENV/bin/python" "$HERE/run_all.py" "$@"

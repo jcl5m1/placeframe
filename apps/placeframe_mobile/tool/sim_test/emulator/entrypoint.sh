@@ -13,5 +13,5 @@ rm -f /avd/*.avd/*.lock  # left by a container that was killed
 export ANDROID_SDK_ROOT=/sdk ANDROID_HOME=/sdk ANDROID_AVD_HOME=/avd
 export QEMU_AUDIO_DRV=wav QEMU_WAV_PATH=/audio/out.wav QEMU_WAV_IN_PATH=/audio/in.wav
 exec /sdk/emulator/emulator -avd "${AVD:-pfsim}" -port "${PORT:-5580}" -no-window -no-boot-anim -no-snapshot \
-  -gpu swiftshader_indirect -memory "${MEMORY:-3072}" -cores "${CORES:-4}" -allow-host-audio \
+  -gpu swiftshader_indirect -memory "${MEMORY:-2048}" -cores "${CORES:-4}" -allow-host-audio \
   -no-metrics ${EMU_ARGS:-}
