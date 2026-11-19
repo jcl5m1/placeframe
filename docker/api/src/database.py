@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import os
 from typing import Any, AsyncGenerator, cast
+from uuid import UUID
 
 from datamodels.auth_tables import User
 from litestar import Request
 from litestar.exceptions import NotAuthorizedException, PermissionDeniedException
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -73,8 +74,24 @@ else:
         async with AuthSessionLocal() as auth_session, auth_session.begin():
             await auth_session.execute(insert(User).values(id=user_id).on_conflict_do_nothing())
 
+        # A token may name a tenant other than the caller's personal one (claim placeframe_tenant, e.g. set by a
+        # Keycloak mapper on a service-account client). It is honored only if the caller is a member of that tenant.
+        tenant_claim = claims.get("placeframe_tenant")
+        try:
+            tenant_id = UUID(tenant_claim) if isinstance(tenant_claim, str) and tenant_claim else None
+        except ValueError:
+            raise NotAuthorizedException("Malformed placeframe_tenant claim")
+
         async with ApiSessionLocal() as api_session, api_session.begin():
             await api_session.execute(func.set_config("app.user_id", user_id, True))
+            if tenant_id:
+                is_member = await api_session.scalar(
+                    text("SELECT count(*) FROM auth.memberships WHERE user_id = :user_id AND tenant_id = :tenant_id"),
+                    {"user_id": user_id, "tenant_id": str(tenant_id)},
+                )
+                if not is_member:
+                    raise PermissionDeniedException("Not a member of the tenant named in the token")
+                await api_session.execute(func.set_config("app.tenant_id", str(tenant_id), True))
             yield api_session
 
     async def get_worker_session(request: Request[str, dict[str, Any], Any]) -> AsyncGenerator[AsyncSession]:
