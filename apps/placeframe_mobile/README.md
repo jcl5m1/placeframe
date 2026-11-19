@@ -17,6 +17,13 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   aligns each match to the AR odometry itself. Shows a top-down view: the map's points near the phone's height
   (`GET /reconstructions/{id}/points`), the phone's path registered to the map, and the localizations; the pose
   updates at 10 Hz from AR odometry between localizations.
+- **Floor plan**: with a map-updater (`PF_MAPPER_URL`, or the setting), the app gets the map's vector floor plan
+  (`GET <mapper>/maps/<map id>/floorplan`, schema `placeframe.floorplan/1`) with the same token and draws it over
+  the slices. It shows the level the phone is on: the phone's height along the plan's `gravity_up`, minus a 1.4 m
+  holding height, is compared to the midpoints between the level floors. On stairs, the level changes only 0.35 m
+  past a midpoint. Layer switches under the view (walls, walkable area, rooms, objects, object names, stairs and
+  hazards, walking graph, map points) are kept on the phone. A map without a floor plan (404) shows the slices
+  only.
 - **Capture**: record frames + AR poses + the best GPS fix while walking, then upload (`POST /capture_sessions`),
   build (`POST /reconstructions`), follow the build status and create a map when it succeeds. The capture includes
   `location.json`, so Placeframe places the new map on the globe and **Nearby** finds it.
@@ -30,6 +37,7 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
 | `lib/auth.dart` | Keycloak login and token refresh |
 | `lib/capture.dart` | Capture recording in Placeframe's capture format, tar packaging |
 | `lib/ar_frames.dart` | Platform channel to the native AR frame streamers |
+| `lib/floorplan.dart` | Floor plan parsing, level choice, drawing |
 | `lib/geo.dart` | GPS → ECEF, poses, ARKit/ARCore → OpenCV camera axes |
 | `android/.../ArFrameStreamer.kt` | ARCore session without a view (offscreen EGL), CPU image → JPEG |
 | `ios/Runner/AppDelegate.swift` | `ArFramesPlugin`: ARKit session without a view, captured image → JPEG |
@@ -61,11 +69,16 @@ flutter build apk --debug          # Android (ARCore device; installs Google Pla
 flutter run                        # with a device attached
 ```
 
+Gradle uses a 2 GB heap and no daemon (`android/gradle.properties`). On a shared host, cap the build's memory,
+for example `systemd-run --user -p MemoryMax=6G --working-directory=$PWD flutter build apk --debug`.
+
 iOS needs a Mac with Xcode (or a cloud build service) and an Apple developer account to install on a device;
 ARKit world tracking requires an iPhone/iPad with an A12 chip or newer.
 
 ## Status
 
 - Android: compiles (`flutter build apk --debug`); not yet run on a device.
+- Floor plan: unit tests and renders from the Fairhills Ct and lakehouse plans (`test/floorplan_*`); set
+  `PF_SCREENSHOT_DIR` to save the renders as PNG. Not yet tested on a device.
 - iOS: written but not compiled (no macOS build host was available).
 - Not included: an AR view, AR content, map placement editing.
