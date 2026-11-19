@@ -68,6 +68,7 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
 | `lib/poi_view.dart` | Add point, Points by voice, My points |
 | `lib/walk_replay.dart` | Walk replay: smoothed walk height, play head, player controls |
 | `lib/voice.dart` | TTS, speech recognition, vibration (Android: `Voice.kt`) |
+| `lib/issue_report.dart` | Report an issue (top bar button, Settings): text, screenshot of the app, screen, map, version, device, last log lines and errors → `<map-updater>/issues` (`source` app or voice) |
 | `android/.../ArFrameStreamer.kt` | ARCore session without a view (offscreen EGL), CPU image → JPEG |
 | `ios/Runner/AppDelegate.swift` | `ArFramesPlugin`: ARKit session without a view, captured image → JPEG |
 
@@ -97,6 +98,8 @@ flutter pub get
 flutter build apk --debug          # Android (ARCore device; installs Google Play Services for AR if missing)
 flutter run                        # with a device attached
 ```
+
+Issue reports carry the app's git commit when the build passes it: `--dart-define=PF_GIT_COMMIT=$(git rev-parse --short=8 HEAD)`.
 
 Gradle uses a 2 GB heap and no daemon (`android/gradle.properties`). On a shared host, cap the build's memory,
 for example `systemd-run --user -p MemoryMax=6G --working-directory=$PWD flutter build apk --debug`.

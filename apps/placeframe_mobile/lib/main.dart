@@ -18,6 +18,7 @@ import 'config.dart';
 import 'floorplan.dart';
 import 'geo.dart';
 import 'guidance.dart';
+import 'issue_report.dart';
 import 'capture_view.dart';
 import 'map_picker.dart';
 import 'navigate.dart';
@@ -29,6 +30,7 @@ import 'walk_replay.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  ClientLog.install(); // the last log lines and errors go with an issue report (#126)
   final config = await Config.load();
   final auth = Auth(config);
   if (Config.testPassword.isNotEmpty && config.serverUrl.isNotEmpty) {
@@ -41,6 +43,8 @@ Future<void> main() async {
   }
   // Points of interest (lib/poi.dart) go to the map-updater, with the same login.
   PoiStore.defaultClient = MapperPoiClient(baseUrl: () => config.mapperUrl, token: auth.token);
+  // Issue reports (#126) too.
+  IssueReporter.instance = IssueReporter(baseUrl: () => config.mapperUrl, token: auth.token);
   if (Sim.enabled) Sim.listen(config.serverUrl); // emulator tests (lib/sim.dart): commands from the test server
   runApp(PlaceframeApp(config: config, auth: auth, api: PlaceframeApi(config, auth)));
 }
@@ -62,11 +66,13 @@ class _PlaceframeAppState extends State<PlaceframeApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Placeframe',
+      // The app's screen as a picture for issue reports (IssueReporter.screenshot).
+      builder: (context, child) => RepaintBoundary(key: IssueReporter.boundaryKey, child: child),
       theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF4CC2FF), brightness: Brightness.dark)),
       home: !widget.auth.loggedIn
           ? LoginScreen(config: widget.config, auth: widget.auth, onLoggedIn: () => setState(() {}))
           : Scaffold(
-              appBar: AppBar(title: Text(['Localize', 'Capture', 'Settings'][_tab])),
+              appBar: AppBar(title: Text(['Localize', 'Capture', 'Settings'][_tab]), actions: const [ReportIssueButton()]),
               body: IndexedStack(index: _tab, children: [
                 LocalizeScreen(config: widget.config, api: widget.api),
                 CaptureScreen(config: widget.config, api: widget.api),
@@ -74,7 +80,10 @@ class _PlaceframeAppState extends State<PlaceframeApp> {
               ]),
               bottomNavigationBar: NavigationBar(
                 selectedIndex: _tab,
-                onDestinationSelected: (i) => setState(() => _tab = i),
+                onDestinationSelected: (i) => setState(() {
+                  _tab = i;
+                  IssueReporter.maybe?.screen = ['Localize', 'Capture', 'Settings'][i];
+                }),
                 destinations: const [
                   NavigationDestination(icon: Icon(Icons.my_location), label: 'Localize'),
                   NavigationDestination(icon: Icon(Icons.videocam), label: 'Capture'),
@@ -288,7 +297,9 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
     });
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     if (!mounted) return;
+    IssueReporter.maybe?.screen = 'Localizing';
     await Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog: true, builder: _runPage));
+    IssueReporter.maybe?.screen = 'Localize';
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     await _stop(); // the page was closed (stop button or back)
   }
@@ -392,6 +403,7 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
 
   void _onTracked(ArFrame f, TrackedLocalization tr) {
     _tracked = tr;
+    if (tr.mapId != null) IssueReporter.maybe?.mapId = tr.mapId; // sent with an issue report
     final align = tr.odomFromMap;
     _nav.onTracked(f.timestamp,
         probability: tr.probability, sigmaM: tr.sigmaM, frameAgreed: tr.frameAgreed, odomFromMap: align);
@@ -596,6 +608,7 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
           },
         ),
         actions: [
+          const ReportIssueButton(screenName: 'Localizing'),
           TextButton.icon(icon: const Icon(Icons.stop), label: const Text('Stop'), onPressed: () => Navigator.of(context).pop()),
         ],
       ),
@@ -1183,6 +1196,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           'disagreement or an odometry jump.',
           style: Theme.of(context).textTheme.bodySmall),
       const SizedBox(height: 16),
+      // Help: report an issue (#126); the same as the top bar button.
+      OutlinedButton.icon(
+          icon: const Icon(Icons.feedback_outlined),
+          label: const Text('Report an issue'),
+          onPressed: () => openIssueReport(context, screenName: 'Settings')),
+      const SizedBox(height: 8),
       OutlinedButton(
           onPressed: () {
             widget.auth.logout();
