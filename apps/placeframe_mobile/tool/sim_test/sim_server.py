@@ -1,0 +1,319 @@
+"""Test server for the emulator tests of the mobile app (tool/sim_test/run_all.py).
+
+The app (debug build with PF_SIM=true, PF_SERVER=http://10.0.2.2:8170) talks to this server as it would to Placeframe
+and the map-updater; no real account or token is involved:
+
+  POST /auth/realms/<realm>/protocol/openid-connect/token   a test token (any user and password)
+  GET  /localization-maps                                   the test maps (lakehouse, Fairhills)
+  POST /localize/track                                      the logged answer of the recorded frame named in the image
+                                                            ("PFSIM <index>", lib/sim.dart), after its recorded latency;
+                                                            in follow mode an identity alignment
+  GET  /mapper/api/maps                                     no folders
+  GET  /mapper/api/maps/<id>/floorplan                      the viewer's floor plan (~/pf_x5/viewer/maps/<plan id>)
+  GET  /mapper/api/maps/<id>/slices                         404 (no slices: the tests do not need the picture)
+  GET/POST/PATCH/DELETE /mapper/api/maps/<id>/pois[/<poi>]  points of interest, in memory (seeded by the tests)
+  POST /mapper/api/maps/<id>/route                          the real map-updater's route planner (its visualizer
+                                                            endpoint on this host, no sign-in), on the same plan
+
+Control (from the test runner on the host):
+  POST /sim/scenario   {"mode": "track", "track": name, "t0", "t1"} | {"mode": "follow", "map_id", "start": {...}}
+  GET  /sim/scenario   what the app plays (lib/sim.dart): poses and frame times of the track part, or the follow start
+  POST /sim/pois       {"map_id", "pois": [...]}: replace the map's points
+  POST /sim/command    {"op": "tap", "label"} | {"op": "labels"}: the app polls GET /sim/command (lib/sim.dart)
+  GET  /sim/log        the requests so far (JSON lines also in --log)
+
+  python3 tool/sim_test/sim_server.py [--port 8170] [--log FILE]
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import re
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HOME = Path.home()
+TRACKS = HOME / "github" / "placeframe-insta360" / "research" / "spoken_directions" / "tracks"
+VIEWER = HOME / "pf_x5" / "viewer" / "maps"
+ROUTER = "http://127.0.0.1:8150/api/visualizer/maps/{}/route"
+# Map id (as the app localizes in it) -> (name, the map whose floor plan and route planner it uses: same frame).
+MAPS = {
+    "913aee92-baec-4cf5-9ce0-2f2a075a858c": ("lakehouse", "913aee92-baec-4cf5-9ce0-2f2a075a858c"),
+    "a981e274-5f05-42c2-9bef-8a41480a021d": ("Fairhills Ct", "a981e274-5f05-42c2-9bef-8a41480a021d"),
+    "e45a5b33-6b33-4860-a1f0-eb7b3187dcb9": ("Fairhills Ct merged", "a981e274-5f05-42c2-9bef-8a41480a021d"),
+}
+IDENTITY = {"translation": {"x": 0.0, "y": 0.0, "z": 0.0}, "rotation": {"x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0}}
+
+
+def transform(pose: dict) -> dict:
+    q, t = pose["q"], pose["t"]
+    return {"translation": dict(zip("xyz", t)), "rotation": dict(zip("xyzw", q))}
+
+
+class State:
+    def __init__(self, log: Path | None, router: str):
+        self.lock = threading.Lock()
+        self.scenario: dict = {}
+        self.track: dict | None = None
+        self.pois: dict[str, list] = {}
+        self.requests: list[dict] = []
+        self.log = log.open("a") if log else None
+        self.router = router
+        self.follow_fixes = 0
+        self.commands: list[dict] = []
+
+    def record(self, entry: dict) -> None:
+        entry = {"time": dt.datetime.now().isoformat(timespec="milliseconds")} | entry
+        with self.lock:
+            self.requests.append(entry)
+            if self.log:
+                self.log.write(json.dumps(entry) + "\n")
+                self.log.flush()
+
+    def set_scenario(self, sc: dict) -> dict:
+        if sc.get("mode") == "track":
+            tr = json.loads((TRACKS / f"{sc['track']}.json").read_text())
+            t0 = float(sc.get("t0", 0))
+            t1 = float(sc.get("t1", tr["poses"][-1]["t"]))
+            warm = float(sc.get("warmup_s", 0))  # odometry before t0 is played too: the walk's history
+            poses = [p for p in tr["poses"] if t0 - warm - 1 <= p["t"] <= t1 + 1]
+            self.track = tr
+            app = {"mode": "track", "name": sc.get("name", sc["track"]), "t0": t0 - warm, "t1": t1, "poses": poses,
+                   "hold": t0 if sc.get("hold", True) else None,
+                   "frames": [r["t"] for r in tr["responses"]], "map_id": tr["map_id"]}
+        else:
+            plan = json.loads((VIEWER / MAPS[sc["map_id"]][1] / "floorplan.json").read_text())
+            self.track = None
+            self.follow_fixes = 0
+            app = sc | {"up": plan["frame"]["gravity_up"],
+                        "floor_heights": [lv["floor_height"] for lv in plan["levels"]]}
+        with self.lock:
+            self.scenario = sc
+            self.app_scenario = app
+        return {"ok": True, "mode": app["mode"]}
+
+    def answer(self, image: bytes) -> tuple[int, dict, float]:
+        """The /localize/track answer for a simulated frame: (status, body, delay seconds)."""
+        m = re.search(rb"PFSIM (\d+|follow)", image)
+        sc = self.scenario
+        if m is None:
+            return 400, {"detail": "not a simulated frame"}, 0.0
+        if m.group(1) == b"follow":
+            self.follow_fixes += 1
+            return 201, {"map_id": sc["map_id"], "probability": 0.99, "sigma_m": 0.15, "fixes": self.follow_fixes,
+                         "hypotheses": 1, "unknown": 0.01, "odometry_from_map_transform": IDENTITY,
+                         "frame_candidates": 1, "frame_agreed": True, "frame_confidence": 0.9, "frame_inliers": 300,
+                         "frame_source": "sim follow"}, float(sc.get("latency_s", 0.3))
+        tr = self.track
+        i = int(m.group(1))
+        if tr is None or i >= len(tr["responses"]):
+            return 404, {"detail": "no such recorded frame"}, 0.0
+        r = tr["responses"][i]
+        delay = max(0.0, r["avail"] - r["t"])
+        if r["status"] >= 400:
+            return r["status"], {"detail": "recorded error"}, delay
+        p = r["probability"]
+        body = {"map_id": tr["map_id"], "probability": p, "sigma_m": r["sigma_m"], "fixes": r["fixes"] or 0,
+                "hypotheses": 1, "unknown": round(1 - p, 4), "frame_candidates": 1 if r["frame_agreed"] else 0,
+                "frame_agreed": r["frame_agreed"], "frame_source": "recorded"}
+        if r["align"] is not None:
+            body["odometry_from_map_transform"] = transform(r["align"])
+        if r["frame_agreed"]:
+            body |= {"frame_confidence": 0.8, "frame_inliers": 200}
+        return 201, body, delay
+
+
+def make_handler(state: State):
+    class H(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *a):  # the request log is state.record
+            pass
+
+        def _send(self, code: int, body, ctype="application/json"):
+            data = body if isinstance(body, bytes) else json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _body(self) -> bytes:
+            n = int(self.headers.get("Content-Length") or 0)
+            return self.rfile.read(n) if n else b""
+
+        def _json(self) -> dict:
+            b = self._body()
+            return json.loads(b) if b else {}
+
+        def do_GET(self):
+            self._route("GET")
+
+        def do_POST(self):
+            self._route("POST")
+
+        def do_PATCH(self):
+            self._route("PATCH")
+
+        def do_DELETE(self):
+            self._route("DELETE")
+
+        def _route(self, method: str):
+            path = self.path.split("?")[0]
+            entry = {"method": method, "path": path}
+            try:
+                code = self._handle(method, path, entry)
+            except Exception as e:  # noqa: BLE001 — a test server: report, do not die
+                code = 500
+                entry["error"] = repr(e)
+                self._send(500, {"detail": repr(e)})
+            entry["status"] = code
+            if not path.startswith("/sim/log") and not (path == "/sim/command" and code == 204):
+                state.record(entry)
+
+        def _handle(self, method: str, path: str, entry: dict) -> int:
+            if method == "POST" and path.endswith("/protocol/openid-connect/token"):
+                self._body()
+                self._send(200, {"access_token": "sim-token", "refresh_token": "sim-refresh", "expires_in": 36000,
+                                 "refresh_expires_in": 360000, "token_type": "Bearer"})
+                return 200
+            if path == "/sim/scenario":
+                if method == "POST":
+                    self._send(200, state.set_scenario(self._json()))
+                    return 200
+                self._send(200, getattr(state, "app_scenario", {}) or {"mode": "none"})
+                return 200
+            if path == "/sim/command":
+                if method == "POST":
+                    with state.lock:
+                        state.commands.append(self._json())
+                    self._send(200, {"ok": True})
+                    return 200
+                with state.lock:
+                    cmd = state.commands.pop(0) if state.commands else None
+                if cmd is None:
+                    self._send(204, b"")
+                    return 204
+                entry["command"] = cmd
+                self._send(200, cmd)
+                return 200
+            if path == "/sim/pois" and method == "POST":
+                b = self._json()
+                state.pois[b["map_id"]] = b["pois"]
+                self._send(200, {"ok": True, "n": len(b["pois"])})
+                return 200
+            if path == "/sim/log":
+                self._send(200, state.requests)
+                return 200
+            if path == "/localization-maps":
+                self._send(200, [{"id": k, "name": v[0], "active": True, "created_at": "2026-11-18T00:00:00Z",
+                                  "reconstruction_id": k, "position_x": 0, "position_y": 0, "position_z": 0}
+                                 for k, v in MAPS.items()])
+                return 200
+            if path == "/localize/track" and method == "POST":
+                code, body, delay = state.answer(self._body())
+                entry |= {"answer": {k: body.get(k) for k in ("probability", "frame_agreed")}, "delay": delay}
+                time.sleep(delay)
+                self._send(code, body)
+                return code
+            m = re.fullmatch(r"/mapper/api/maps(?:/([0-9a-f-]+)(/.*)?)?", path)
+            if m is None:
+                self._send(404, {"detail": "not found"})
+                return 404
+            mid, rest = m.group(1), m.group(2) or ""
+            if mid is None:
+                self._send(200, [])
+                return 200
+            plan_id = MAPS.get(mid, (None, mid))[1]
+            if rest == "/floorplan":
+                f = VIEWER / plan_id / "floorplan.json"
+                if not f.is_file():
+                    self._send(404, {"detail": "no floor plan"})
+                    return 404
+                self._send(200, f.read_bytes())
+                return 200
+            if rest.startswith("/slices"):
+                self._send(404, {"detail": "no slices in the simulation"})
+                return 404
+            if rest == "/route" and method == "POST":
+                body = self._body()
+                entry["request"] = json.loads(body)
+                req = urllib.request.Request(state.router.format(plan_id), data=body,
+                                             headers={"Content-Type": "application/json"})
+                try:
+                    with urllib.request.urlopen(req, timeout=60) as r:
+                        data, code = r.read(), r.status
+                except urllib.error.HTTPError as e:
+                    data, code = e.read(), e.code
+                if code == 200:
+                    j = json.loads(data)
+                    entry["route"] = {"length_m": j.get("length_m"), "goal": j.get("goal", {}).get("room_name")}
+                self._send(code, data)
+                return code
+            if rest.startswith("/pois"):
+                pois = state.pois.setdefault(mid, [])
+                pid = rest[len("/pois/"):] if rest.startswith("/pois/") else None
+                if method == "GET":
+                    self._send(200, {"schema": "placeframe.pois/1", "map_id": mid, "pois": pois})
+                    return 200
+                if method == "POST":
+                    b = self._json()
+                    old = next((p for p in pois if p["id"] == b.get("id")), None)
+                    if old:
+                        self._send(200, old)
+                        return 200
+                    poi = {"id": b.get("id") or f"sim{len(pois)}", "name": b["name"], "p3": b["p3"],
+                           "level": b.get("level"), "created": dt.datetime.now(dt.UTC).isoformat()}
+                    pois.append(poi)
+                    entry["poi"] = poi
+                    self._send(201, poi)
+                    return 201
+                poi = next((p for p in pois if p["id"] == pid), None)
+                if poi is None:
+                    self._send(404, {"detail": "no such point"})
+                    return 404
+                if method == "PATCH":
+                    poi["name"] = self._json()["name"]
+                    self._send(200, poi)
+                    return 200
+                if method == "DELETE":
+                    pois.remove(poi)
+                    self._send(204, b"")
+                    return 204
+            self._send(404, {"detail": "not found"})
+            return 404
+
+    return H
+
+
+class Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):  # the app was stopped mid-request: not an error here
+        pass
+
+
+def serve(port: int = 8170, log: Path | None = None, router: str = ROUTER) -> ThreadingHTTPServer:
+    state = State(log, router)
+    srv = Server(("127.0.0.1", port), make_handler(state))
+    srv.daemon_threads = True
+    srv.state = state  # type: ignore[attr-defined]
+    return srv
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--port", type=int, default=8170)
+    ap.add_argument("--log", type=Path)
+    ap.add_argument("--router", default=ROUTER)
+    a = ap.parse_args()
+    srv = serve(a.port, a.log, a.router)
+    print(f"sim server on http://127.0.0.1:{a.port}", flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

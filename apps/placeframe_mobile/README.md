@@ -104,9 +104,62 @@ for example `systemd-run --user -p MemoryMax=6G --working-directory=$PWD flutter
 iOS needs a Mac with Xcode (or a cloud build service) and an Apple developer account to install on a device;
 ARKit world tracking requires an iPhone/iPad with an A12 chip or newer.
 
+## Emulator tests (spoken directions)
+
+One command builds the app, runs it in an Android emulator on this host and prints a pass/fail table:
+
+```bash
+tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only stt_room,walked_lakehouse; --keep-emulator
+```
+
+- **The app under test** is the real debug APK, built with `--dart-define=PF_SIM=true` (and the test server as
+  `PF_SERVER` / `PF_MAPPER_URL`). `PF_SIM` exists only in debug builds (`kDebugMode`); release builds are unchanged.
+  With it, `lib/sim.dart` replaces ARCore (an emulator has none): at "Start localizing" it plays a scenario from
+  the test server, either a **recorded phone walk** (placeframe-insta360 `research/spoken_directions/tracks`: the
+  odometry at 10 Hz, and a frame at each recorded frame time, which the test server answers with the logged
+  `/localize/track` answer after the logged latency), or a **walker who follows the planned route** at 1 m/s (also
+  after re-routes). The app's own query logic, network code, guidance engine, speech queue and Android TTS run as
+  on the phone.
+- **Test server** (`tool/sim_test/sim_server.py`, port 8170, reached from the emulator as `10.0.2.2`): a test login
+  and map list, the recorded answers, the floor plans of `~/pf_x5/viewer/maps`, points of interest in memory, and
+  routes from the real map-updater (its visualizer route planner on `127.0.0.1:8150`). No account or token is
+  used. Debug builds allow plain HTTP for this (`android/app/src/debug/AndroidManifest.xml`).
+- **Test points of interest** come from the floor plans' object labels: at the lakehouse "stove", "sofa", "toilet",
+  "my bed"; at Fairhills "fridge" (the refrigerator, main level), "toilet", "my bed" (`TEST_POIS` in `run_all.py`).
+- **Controls** are pressed through the accessibility tree, as TalkBack does (the app polls `GET /sim/command` in
+  `PF_SIM` builds and performs the semantics tap action on the node with that label). `uiautomator` cannot read
+  this screen: it redraws at 10 Hz and never becomes idle.
+- **Speech to text**: the phrase is said by a synthetic voice (Piper `en_US-lessac-medium`, CPU) into the
+  emulator's microphone (the emulator's `wav` audio driver reads `~/pf_data/sim_test/audio/in.wav` each time the
+  phone opens the microphone), and the phone's own recognizer (the Google speech dialog of the
+  `RecognizerIntent`) turns it into text; the test checks the phrases and the destination the app chose. Needs
+  internet access from the emulator (Google's recognizer); no Google account is needed.
+- **Text to speech**: everything the phone plays goes to `~/pf_data/sim_test/audio/out.wav`; after the emulator
+  has stopped, faster-whisper ("small", CPU) transcribes each test's part, and each cue that Android reports as
+  said in full (`UtteranceProgressListener.onDone`, not cut) must be found in the transcript in order, with a word
+  error rate of at most 0.25 over all of them. The engine and voice are checked too (Speech Services by Google).
+- **What is checked** comes from the app's `PF:EV {json}` log lines (cues with text, kind and priority; TTS start
+  and end; route requests, routes, re-routes, errors; speech results and the matched destination; certainty and
+  guidance state). They are also useful in device logs (`adb logcat | grep PF:EV`).
+- **Emulator**: `tool/sim_test/emulator/start.sh` runs it headless in Docker (`pf-sim-emulator`, KVM through the
+  container's kvm group, 1.5 GB guest RAM and a 720x1600 screen, container capped at 4 GB; the speech check runs
+  only after the emulator has stopped, so the emulator, the build and Whisper never use memory at the same time), Android 14 with Google Play services
+  (`system-images;android-34;google_apis_playstore;x86_64`); the AVD is in `~/pf_data/sim_test/avd`. The host's adb
+  sees it as `emulator-5580`. `run_all.sh` stops it at the end (`docker rm -f pf-sim-emulator`).
+- **Results**: `~/pf_data/sim_test/results/<time>/`: `results.md` (the table), `results.json`, `logcat.txt`,
+  `requests.jsonl` (every request of the app), and per test `events.json`, `phone_audio.wav`, `transcript.json`,
+  `tts_check.json`.
+- Python: `run_all.sh` makes the venv `/mnt/hdd12t/shared/venvs/pf_sim_test` (faster-whisper, piper-tts, jiwer)
+  and the Piper voice in `/mnt/hdd12t/shared/piper_voices` on first use.
+
+Not covered: the camera, ARCore and the real localizer (replaced by the recorded answers), vibration (logged
+only), TalkBack itself (the tests use the same accessibility actions, but no screen reader runs), and the voice
+quality as a listener would judge it.
+
 ## Status
 
-- Android: compiles (`flutter build apk --debug`); not yet run on a device.
+- Android: compiles (`flutter build apk --debug`); runs in the emulator tests above (all pass); not yet run on a
+  device.
 - Floor plan: unit tests and renders from the Fairhills Ct and lakehouse plans (`test/floorplan_*`); set
   `PF_SCREENSHOT_DIR` to save the renders as PNG. Not yet tested on a device.
 - Points of interest and walk replay: unit and widget tests (`test/poi_*`, `test/walk_replay_test.dart`); not yet

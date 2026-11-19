@@ -1,0 +1,728 @@
+"""Emulator tests of the spoken directions (task #43) with the real app: one command, a pass/fail table.
+
+  tool/sim_test/run_all.sh [--no-build] [--keep-emulator] [--only NAME[,NAME]] [--out DIR]
+
+1. Builds the debug APK with the simulation input (lib/sim.dart: --dart-define=PF_SIM=true) and the test server
+   address (http://10.0.2.2:8170: the host, seen from the emulator).
+2. Starts the test server (sim_server.py, in this process) and the Android emulator (emulator/start.sh: Docker,
+   KVM, Android 14 with Google Play services; the phone's speaker and microphone are WAV files).
+3. Installs the APK and runs the tests. Each test clears the app, sets the scenario (a recorded walk, or a walker
+   who follows the route), seeds test points of interest from the floor plan's object labels, presses the app's
+   controls through the accessibility tree, and checks the app's "PF:EV" log lines. Spoken destinations are
+   said by a synthetic voice (Piper) into the emulator's microphone and recognized by the phone's own recognizer
+   (the Google speech dialog). What the phone says is recorded and transcribed (faster-whisper, CPU) and compared
+   with the cues the app logged.
+4. Writes everything to DIR (default ~/pf_data/sim_test/results/<time>): results.json, results.md (the table),
+   logcat.txt, requests.jsonl (what the app asked the server), audio per test and its transcript.
+5. Stops the emulator (unless --keep-emulator).
+
+Needs: Docker with /dev/kvm, the Android SDK (~/sdk/android) with "emulator" and
+"system-images;android-34;google_apis_playstore;x86_64", Flutter (~/sdk/flutter), the map-updater on
+http://127.0.0.1:8150 (route planner), the floor plans in ~/pf_x5/viewer/maps, the recorded walks of
+placeframe-insta360 research/spoken_directions/tracks, internet access for the Google recognizer, and the Python
+venv of run_all.sh (faster-whisper, piper-tts, jiwer).
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import math
+import os
+import re
+import struct
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+APP = HERE.parent.parent
+sys.path.insert(0, str(HERE))
+import sim_server  # noqa: E402
+
+HOME = Path.home()
+SDK = Path(os.environ.get("ANDROID_SDK_ROOT", HOME / "sdk" / "android"))
+ADB = str(SDK / "platform-tools" / "adb")
+FLUTTER = str(Path(os.environ.get("FLUTTER", HOME / "sdk" / "flutter" / "bin" / "flutter")))
+PORT = int(os.environ.get("PF_SIM_PORT", 5580))
+SERIAL = f"emulator-{PORT}"
+SERVER_PORT = 8170
+SERVER = f"http://127.0.0.1:{SERVER_PORT}"
+AUDIO = Path(os.environ.get("PF_SIM_AUDIO", HOME / "pf_data" / "sim_test" / "audio"))
+PIPER_VOICE = Path(os.environ.get("PF_SIM_PIPER_VOICE", "/mnt/hdd12t/shared/piper_voices/en_US-lessac-medium.onnx"))
+PACKAGE = "org.outernet.placeframe.placeframe_mobile"
+VIEWER = HOME / "pf_x5" / "viewer" / "maps"
+LAKEHOUSE = "913aee92-baec-4cf5-9ce0-2f2a075a858c"
+FAIRHILLS = "a981e274-5f05-42c2-9bef-8a41480a021d"
+DEFINES = {"PF_SIM": "true", "PF_SERVER": "http://10.0.2.2:8170", "PF_USER": "sim", "PF_PASSWORD": "sim",
+           "PF_MAPPER_URL": "http://10.0.2.2:8170/mapper/api", "PF_DEFAULT_MAP": "lakehouse"}
+# Test points of interest: the object of this label with the highest confidence (the first of equals), named as a
+# user would. Map -> [(object label, level, POI name)].
+TEST_POIS = {
+    LAKEHOUSE: [("stove", 0, "stove"), ("sofa", 0, "sofa"), ("toilet", 0, "toilet"), ("bed", 0, "my bed")],
+    FAIRHILLS: [("refrigerator", 1, "fridge"), ("toilet", 0, "toilet"), ("bed", 2, "my bed")],
+}
+TTS_WER_MAX = 0.25  # per test: word error rate of the transcript against the cues that were said in full
+
+
+def adb(*args: str, check: bool = False, timeout: float = 60) -> str:
+    r = subprocess.run([ADB, "-s", SERIAL, *args], capture_output=True, text=True, timeout=timeout)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"adb {' '.join(args)}: {r.stderr.strip()}")
+    return r.stdout
+
+
+def post(path: str, body: dict) -> dict:
+    req = urllib.request.Request(SERVER + path, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read() or b"{}")
+
+
+def server_log() -> list[dict]:
+    with urllib.request.urlopen(SERVER + "/sim/log", timeout=10) as r:
+        return json.loads(r.read())
+
+
+def plan(map_id: str) -> dict:
+    return json.loads((VIEWER / map_id / "floorplan.json").read_text())
+
+
+def p3_on(doc: dict, level: int, p: list[float], height: float = 1.3) -> list[float]:
+    """The map point [x, y, z] at plan point p of level, [height] above its floor (along gravity_up)."""
+    up = doc["frame"]["gravity_up"]
+    h = doc["levels"][level]["floor_height"] + height
+    return [p[0], (h - up[0] * p[0] - up[2] * p[1]) / up[1], p[1]]
+
+
+def test_pois(map_id: str) -> list[dict]:
+    doc = plan(map_id)
+    out = []
+    for label, k, name in TEST_POIS[map_id]:
+        objs = [o for o in doc["levels"][k]["objects"] if o["label"] == label]
+        o = max(objs, key=lambda o: o.get("confidence") or 0)
+        out.append({"id": f"test-{map_id[:4]}-{name.replace(' ', '-')}", "name": name, "level": k,
+                    "p3": [round(v, 3) for v in p3_on(doc, k, o["center"])], "object": o["id"]})
+    return out
+
+
+def room_goal(map_id: str, label: str) -> tuple[int, list[float]]:
+    for k, lv in enumerate(plan(map_id)["levels"]):
+        for r in lv["rooms"]:
+            if r.get("label") == label:
+                return k, r["goal"]
+    raise KeyError(label)
+
+
+# ------------------------------------------------------------------------------------------------ the app's log
+
+class Log:
+    """adb logcat (flutter tag) into a file; the PF:EV lines parsed as they come."""
+
+    def __init__(self, path: Path):
+        adb("logcat", "-c")
+        self.f = path.open("w")
+        self.proc = subprocess.Popen([ADB, "-s", SERIAL, "logcat", "-v", "epoch", "flutter:I", "*:S"],
+                                     stdout=subprocess.PIPE, text=True)
+        self.events: list[dict] = []
+        self.lines: list[str] = []
+        self.lock = threading.Lock()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in self.proc.stdout:  # type: ignore[union-attr]
+            self.f.write(line)
+            self.f.flush()
+            m = re.match(r"\s*(\d+\.\d+).*?PF:EV (\{.*\})\s*$", line)
+            with self.lock:
+                self.lines.append(line)
+                if m:
+                    try:
+                        e = json.loads(m.group(2))
+                    except ValueError:
+                        continue
+                    e["_wall"] = float(m.group(1))
+                    self.events.append(e)
+
+    def mark(self) -> int:
+        with self.lock:
+            return len(self.events)
+
+    def since(self, i: int) -> list[dict]:
+        with self.lock:
+            return list(self.events[i:])
+
+    def wait(self, i: int, pred, timeout: float) -> dict | None:
+        end = time.time() + timeout
+        while time.time() < end:
+            for e in self.since(i):
+                if pred(e):
+                    return e
+            time.sleep(0.2)
+        return None
+
+    def line_count(self) -> int:
+        with self.lock:
+            return len(self.lines)
+
+    def wait_line(self, text: str, timeout: float, since: int = 0) -> bool:
+        end = time.time() + timeout
+        while time.time() < end:
+            with self.lock:
+                if any(text in ln for ln in self.lines[since:]):
+                    return True
+            time.sleep(0.2)
+        return False
+
+    def close(self):
+        self.proc.terminate()
+        self.f.close()
+
+
+# ------------------------------------------------------------------------------------------------ audio
+
+class Speaker:
+    """The phone's audio output: /audio/out.wav of the emulator (44-byte header, then PCM as the header says)."""
+
+    path = AUDIO / "out.wav"
+
+    def __init__(self):
+        self.rate, self.channels = 44100, 2
+
+    def offset(self) -> int:
+        return self.path.stat().st_size if self.path.exists() else 0
+
+    def cut(self, a: int, b: int, out: Path) -> Path:
+        hdr = self.path.open("rb").read(44)
+        if hdr[:4] == b"RIFF":
+            self.channels, self.rate = struct.unpack("<HI", hdr[22:28])
+        a = max(a, 44)
+        frame = 2 * self.channels
+        with self.path.open("rb") as f:
+            f.seek(a - (a - 44) % frame)
+            data = f.read(max(0, b - a))
+        data = data[: len(data) // frame * frame]
+        import wave
+        with wave.open(str(out), "wb") as w:
+            w.setnchannels(self.channels)
+            w.setsampwidth(2)
+            w.setframerate(self.rate)
+            w.writeframes(data)
+        return out
+
+
+def say_into_mic(text: str, out_dir: Path) -> Path:
+    """The phrase in a synthetic voice (Piper), as the emulator's microphone input (/audio/in.wav, read from the
+    start each time the phone opens the microphone)."""
+    raw = out_dir / f"voice_{re.sub(r'[^a-z]+', '_', text.lower()).strip('_')}.wav"
+    subprocess.run([sys.executable, "-m", "piper", "-m", str(PIPER_VOICE), "-f", str(raw)], input=text.encode(),
+                   check=True, capture_output=True)
+    mic = out_dir / (raw.stem + "_mic.wav")
+    # 0.8 s of silence first (the recognizer starts listening), 3 s after (it ends on silence); 44.1 kHz stereo.
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(raw), "-af", "adelay=800|800,apad=pad_dur=3",
+                    "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(mic)], check=True)
+    _mic(mic)
+    return mic
+
+
+def _mic(wav: Path) -> None:
+    # Write into the same file (same inode): the emulator opens it when the phone opens the microphone.
+    (AUDIO / "in.wav").write_bytes(wav.read_bytes())
+
+
+def mic_silence() -> None:
+    _mic(HERE / "emulator" / "silence.wav")
+
+
+_whisper = None
+
+
+def transcribe(wav: Path) -> list[dict]:
+    """Words with times (faster-whisper "small", CPU, int8)."""
+    global _whisper
+    import numpy as np
+    import wave
+    from faster_whisper import WhisperModel
+
+    if _whisper is None:
+        _whisper = WhisperModel(os.environ.get("PF_SIM_WHISPER", "small"), device="cpu", compute_type="int8",
+                                cpu_threads=8)
+    with wave.open(str(wav)) as w:
+        n, ch, rate = w.getnframes(), w.getnchannels(), w.getframerate()
+        a = np.frombuffer(w.readframes(n), dtype="<i2").reshape(-1, ch).mean(1) / 32768.0
+    if len(a) < rate // 2:
+        return []
+    # The speech is quiet next to the recognizer's beeps: clip the beeps, then to full scale (else Whisper skips
+    # the quiet speech next to them).
+    loud = np.abs(a)[np.abs(a) > 3e-4]  # not the digital silence between utterances
+    p = max(1e-3, float(np.percentile(loud, 99))) if len(loud) else 1.0
+    a = np.clip(a, -p, p) * (0.9 / p)
+    m = int(len(a) * 16000 / rate)
+    x = np.interp(np.arange(m) * rate / 16000, np.arange(len(a)), a).astype(np.float32)
+    segs, _ = _whisper.transcribe(x, language="en", word_timestamps=True, vad_filter=False)
+    return [{"start": round(wd.start, 2), "end": round(wd.end, 2), "word": wd.word} for s in segs for wd in s.words]
+
+
+NUMBERS = {w: str(i) for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve "
+                                          "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split())}
+
+
+def norm(text: str) -> str:
+    t = text.lower().replace("o'clock", " oclock").replace("o clock", " oclock").replace("metres", "meters")
+    t = t.replace("metre", "meter").replace("-", " ")
+    t = re.sub(r"[^a-z0-9 ]", " ", t)
+    t = re.sub(r"\bo clock\b", "oclock", " ".join(t.split()))
+    return " ".join(NUMBERS.get(w, w) for w in t.split())
+
+
+def tts_check(events: list[dict], words: list[dict]) -> dict:
+    """The cues said in full (tts_done before the next tts_start) against the transcript: word error rate of their
+    text in order, and their order in the transcript."""
+    import jiwer
+
+    starts = {e["id"]: e["_wall"] for e in events if e["ev"] == "tts_start"}
+    dones = {e["id"]: e["_wall"] for e in events if e["ev"] == "tts_done"}
+    cut_ids = {e["id"] for e in events if e["ev"] == "tts_done" and e.get("how") in ("cut", "error")}
+    cues = [e for e in events if e["ev"] == "cue" and e["id"] in starts]
+    full = []
+    for i, c in enumerate(cues):
+        nxt = cues[i + 1]["id"] if i + 1 < len(cues) else None
+        d = dones.get(c["id"])
+        cut = d is None or c["id"] in cut_ids or (nxt is not None and nxt in starts and starts[nxt] < d - 0.05)
+        if not cut:
+            full.append(c)
+    hyp = norm(" ".join(w["word"] for w in words)).split()
+    if not full:
+        return {"ok": False, "why": "no cue was said in full", "cues": len(cues)}
+    # Each cue said in full, in order, in the transcript: the window of the transcript (after the previous cue's)
+    # with the lowest word error rate against the cue's text. Words of cut cues and the recognizer's beeps fall
+    # between the windows and do not count.
+    pos, per, errs, words_n = 0, [], 0.0, 0
+    for c in full:
+        ref = norm(c["text"]).split()
+        best = (1.0, pos, pos)
+        for j in range(pos, max(pos, len(hyp)) + 1):
+            for n in range(max(1, len(ref) - 2), len(ref) + 3):
+                if j + n > len(hyp):
+                    break
+                w = jiwer.wer(" ".join(ref), " ".join(hyp[j:j + n]))
+                if w < best[0] - 1e-9:
+                    best = (w, j, j + n)
+            if best[0] == 0:
+                break
+        found = best[0] <= 0.5
+        per.append({"cue": c["text"], "wer": round(best[0], 3), "heard": " ".join(hyp[best[1]:best[2]]) if found else ""})
+        errs += min(1.0, best[0]) * len(ref)
+        words_n += len(ref)
+        if found:
+            pos = best[2]
+    wer = errs / max(1, words_n)
+    order_ok = all(x["wer"] <= 0.5 for x in per)
+    return {"ok": wer <= TTS_WER_MAX and order_ok, "wer": round(wer, 3), "order_ok": order_ok,
+            "cues_full": len(full), "cues": len(cues), "per_cue": per, "hyp": " ".join(hyp)}
+
+
+# ------------------------------------------------------------------------------------------------ test steps
+
+class Runner:
+    def __init__(self, out: Path, log: Log):
+        self.out, self.log = out, log
+        self.speaker = Speaker()
+        self.results: list[dict] = []
+
+    def tap(self, label: str, timeout: float = 15) -> str | None:
+        i = self.log.mark()
+        post("/sim/command", {"op": "tap", "label": label})
+        e = self.log.wait(i, lambda e: e["ev"] == "tap" and e.get("want") == label, timeout)
+        return e.get("label") if e else None
+
+    def labels(self) -> list[str]:
+        i = self.log.mark()
+        post("/sim/command", {"op": "labels"})
+        e = self.log.wait(i, lambda e: e["ev"] == "labels", 15)
+        return [x["label"] for x in (e or {}).get("labels", [])]
+
+    def tap_retry(self, label: str, tries: int = 10) -> str | None:
+        for _ in range(tries):
+            got = self.tap(label)
+            if got:
+                return got
+            time.sleep(1)
+        return None
+
+    def launch(self, scenario: dict, pois: dict[str, list] | None = None) -> int:
+        """Clears the app, sets the scenario and points, starts the app and localizing; returns the log mark."""
+        adb("shell", "am", "force-stop", PACKAGE)
+        adb("shell", "pm", "clear", PACKAGE)
+        mic_silence()
+        for mid in (LAKEHOUSE, FAIRHILLS, "e45a5b33-6b33-4860-a1f0-eb7b3187dcb9"):
+            post("/sim/pois", {"map_id": mid, "pois": (pois or {}).get(mid, [])})
+        post("/sim/scenario", scenario)
+        self.req_mark = len(server_log())
+        i = self.log.mark()
+        n = self.log.line_count()
+        adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+        if not self.log.wait_line("PF: selected", 40, since=n):  # the maps are listed and one is selected
+            adb("shell", "am", "force-stop", PACKAGE)  # rarely the first start shows nothing: once more
+            adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+            if not self.log.wait_line("PF: selected", 40, since=n):
+                raise RuntimeError("the app did not list the maps")
+        for _ in range(5):
+            if not self.tap_retry("Start localizing", 20):
+                raise RuntimeError("no Start localizing button")
+            if self.log.wait(i, lambda e: e["ev"] == "sim_start", 10):
+                return i
+        raise RuntimeError("localizing did not start")
+
+    def wait_certain(self, i: int, timeout: float = 60) -> dict | None:
+        return self.log.wait(i, lambda e: e["ev"] == "certain" and e["certain"], timeout)
+
+    def speak_destination(self, phrase: str) -> None:
+        if not self.tap_retry("Choose destination"):
+            raise RuntimeError("no Choose destination button")
+        time.sleep(1.0)
+        say_into_mic(phrase, self.out)
+        if not self.tap_retry("Speak a destination"):
+            raise RuntimeError("no Speak a destination button")
+
+    def choose_from_list(self, label: str) -> str | None:
+        if not self.tap_retry("Choose destination"):
+            raise RuntimeError("no Choose destination button")
+        time.sleep(1.0)
+        return self.tap_retry(label)
+
+    def record(self, name: str, checks: list[tuple[str, bool, str]], events: list[dict], audio: tuple[int, int] | None,
+               expect_speech: bool = True, extra: dict | None = None) -> None:
+        tdir = self.out / name
+        tdir.mkdir(parents=True, exist_ok=True)
+        (tdir / "events.json").write_text(json.dumps(events, indent=1))
+        res = {"test": name, "ok": all(c[1] for c in checks),
+               "checks": [{"check": c, "ok": o, "detail": d} for c, o, d in checks], **(extra or {})}
+        if audio and expect_speech:
+            # Transcribed after the emulator has stopped (transcribe_all): Whisper and the emulator together need
+            # too much memory on a shared host.
+            res["_audio"] = str(self.speaker.cut(audio[0], audio[1], tdir / "phone_audio.wav"))
+        self.results.append(res)
+        print(f"{'pass' if res['ok'] else 'FAIL'} (speech check later)  {name}")
+        for c, o, d in checks:
+            print(f"    {'ok ' if o else 'BAD'} {c}: {d}")
+
+    def transcribe_all(self) -> None:
+        for res in self.results:
+            wav = res.pop("_audio", None)
+            if wav is None:
+                continue
+            tdir = Path(wav).parent
+            events = json.loads((tdir / "events.json").read_text())
+            words = transcribe(Path(wav))
+            (tdir / "transcript.json").write_text(json.dumps(words, indent=1))
+            tc = tts_check(events, words)
+            (tdir / "tts_check.json").write_text(json.dumps(tc, indent=1))
+            detail = (f"WER {tc.get('wer')}, {tc.get('cues_full', 0)}/{tc.get('cues', 0)} cues said in full, order "
+                      f"{'ok' if tc.get('order_ok') else 'wrong'}") if "wer" in tc else tc.get("why", "")
+            res["checks"].append({"check": "speech heard = cues logged (whisper)", "ok": tc["ok"], "detail": detail})
+            res["ok"] = all(c["ok"] for c in res["checks"])
+            print(f"{'PASS' if res['ok'] else 'FAIL'}  {res['test']}: speech {detail}")
+
+    # A guided trip: the route requested, the start cue, then arrival (or what happened), within [timeout].
+    def follow_trip(self, i: int, timeout: float) -> tuple[list[dict], dict]:
+        route = self.log.wait(i, lambda e: e["ev"] in ("route", "route_error"), 30)
+        arrive = None
+        if route and route["ev"] == "route":
+            limit = timeout + float(route.get("length_m") or 0) * 1.5
+            arrive = self.log.wait(i, lambda e: e["ev"] == "cue" and e["kind"] == "arrive", limit)
+            if arrive:
+                self.log.wait(i, lambda e: e["ev"] == "tts_done" and e["id"] == arrive["id"], 15)
+        time.sleep(1.5)
+        ev = self.log.since(i)
+        return ev, {"route": route, "arrive": arrive}
+
+
+def summary_checks(ev: list[dict], r: dict, *, expect_reroutes: int | None = 0, stairs: bool = False) -> list[tuple]:
+    route, arrive = r["route"], r["arrive"]
+    cues = [e for e in ev if e["ev"] == "cue"]
+    starts = [c for c in cues if c["key"] == "start"]
+    rer = [e for e in ev if e["ev"] == "reroute"]
+    routes = [e for e in ev if e["ev"] == "route"]
+    errs = [e for e in ev if e["ev"] == "route_error"]
+    out = [
+        ("route from the map-updater", bool(route and route["ev"] == "route"),
+         f"{route.get('length_m')} m" if route and route["ev"] == "route" else f"{route}"),
+        ("start cue spoken", bool(starts), starts[0]["text"] if starts else "none"),
+        ("arrival announced", arrive is not None, arrive["text"] if arrive else "no arrival cue"),
+        ("every re-route got a new route", len(errs) == 0 and len(routes) == 1 + len(rer),
+         f"{len(rer)} re-routes, {len(routes)} routes, {len(errs)} errors"),
+    ]
+    if expect_reroutes is not None:
+        out.append((f"re-routes = {expect_reroutes}", len(rer) == expect_reroutes, f"{len(rer)}"))
+    if stairs:
+        st = [c for c in cues if "stairs" in c["key"] or "Stairs" in c["text"] or "stairs" in c["text"]]
+        now = [c for c in st if "now" in c["text"]]
+        end = [c for c in cues if "of the stairs" in c["text"]]
+        # The end-of-stairs cue gives way to the arrival when the goal is at the foot of the stairs.
+        out.append(("stairs cues (stairs now, then end of stairs or arrival)", bool(now) and (bool(end) or arrive is not None),
+                    " | ".join(c["text"] for c in st + end)[:240]))
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ the tests
+
+def t_where_am_i(rn: Runner):
+    k, p = room_goal(LAKEHOUSE, "bathroom")
+    i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": k, "p": p, "heading_deg": 0}})
+    a = rn.speaker.offset()
+    cert = rn.wait_certain(i)
+    rn.tap_retry("Where am I?")
+    cue = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["kind"] == "position", 15)
+    if cue:
+        rn.log.wait(i, lambda e: e["ev"] == "tts_done" and e["id"] == cue["id"], 15)
+    time.sleep(1)
+    ev = rn.log.since(i)
+    rn.record("where_am_i", [
+        ("position certain after the first fixes", cert is not None, f"t={cert['t']:.1f} s" if cert else "never"),
+        ("'Where am I?' says the room (start in the bathroom)", bool(cue and "bathroom" in cue["text"]),
+         cue["text"] if cue else "no cue"),
+    ], ev, (a, rn.speaker.offset()))
+
+
+def t_poi_list(rn: Runner):
+    pois = {LAKEHOUSE: test_pois(LAKEHOUSE)}
+    i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}},
+                  pois)
+    a = rn.speaker.offset()
+    rn.wait_certain(i)
+    loaded = rn.log.wait(i, lambda e: e["ev"] == "pois" and e["names"], 20)
+    got = rn.choose_from_list("stove")
+    ev, r = rn.follow_trip(i, 40)
+    dest = next((e for e in ev if e["ev"] == "destination"), None)
+    rn.record("poi_from_list_follow", [
+        ("test POIs from floor plan labels loaded", bool(loaded), ", ".join(loaded["names"]) if loaded else "none"),
+        ("POI chosen in the destination list (TalkBack tap)", bool(got and dest and dest["kind"] == "poi"),
+         f"{got} -> {dest and dest['label']}"),
+        *summary_checks(ev, r),
+    ], ev, (a, rn.speaker.offset()), extra={"pois": pois[LAKEHOUSE]})
+
+
+def t_stt(rn: Runner, name: str, map_id: str, start: dict, phrase: str, expect_label: str, expect_kind: str,
+          stairs: bool = False):
+    pois = {map_id: test_pois(map_id)}
+    i = rn.launch({"mode": "follow", "map_id": map_id, "start": start}, pois)
+    a = rn.speaker.offset()
+    rn.wait_certain(i)
+    rn.log.wait(i, lambda e: e["ev"] == "pois" and e["names"], 20)
+    rn.speak_destination(phrase)
+    heard = rn.log.wait(i, lambda e: e["ev"] == "listen_result", 30)
+    mic_silence()
+    match = rn.log.wait(i, lambda e: e["ev"] == "match", 5)
+    prompt = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"] == "Where would you like to go?", 1)
+    ev, r = rn.follow_trip(i, 60 if stairs else 40) if match and match.get("label") else (rn.log.since(i), {"route": None, "arrive": None})
+    rn.record(name, [
+        ("app asks 'Where would you like to go?'", prompt is not None, ""),
+        (f"recognizer heard the synthetic voice ('{phrase}')", bool(heard and heard["phrases"]),
+         " | ".join(heard["phrases"]) if heard else "no result"),
+        (f"destination = {expect_kind} '{expect_label}'",
+         bool(match and match.get("label") == expect_label and match.get("kind") == expect_kind),
+         f"{match and match.get('how')}: {match and match.get('label')}"),
+        *summary_checks(ev, r, stairs=stairs),
+    ], ev, (a, rn.speaker.offset()))
+
+
+def t_walked(rn: Runner, name: str, track: str, map_id: str, t0: float, t1: float, goal: dict, offline: dict,
+             stairs: bool = False):
+    """A recorded walk (the logged phone queries) to a POI at the walk's goal point."""
+    doc = plan(map_id)
+    poi = {"id": "test-walk-goal", "name": "walk goal", "level": goal["level"],
+           "p3": [round(v, 3) for v in p3_on(doc, goal["level"], goal["p"])]}
+    i = rn.launch({"mode": "track", "track": track, "t0": t0, "t1": t1 + 20, "warmup_s": min(t0, 15.0), "hold": True},
+                  {map_id: [poi], "e45a5b33-6b33-4860-a1f0-eb7b3187dcb9": [poi]})
+    a = rn.speaker.offset()
+    cert = rn.wait_certain(i, 60)
+    rn.log.wait(i, lambda e: e["ev"] == "pois" and e["names"], 20)
+    # The walk reached the trip start and waits there (the user stands) until a route is set.
+    hold = rn.log.wait(i, lambda e: e["ev"] == "sim_hold", 60)
+    got = rn.choose_from_list("walk goal")
+    ev, r = rn.follow_trip(i, (t1 - t0) + 30)
+    rer = [e for e in ev if e["ev"] == "reroute"]
+    loc = [x for x in server_log()[rn.req_mark:] if x["path"] == "/localize/track"]
+    rn.record(name, [
+        ("position certain from the recorded answers", cert is not None, f"t={cert['t']:.1f} s" if cert else "never"),
+        ("walk at the trip start when the destination is chosen", hold is not None, ""),
+        ("destination chosen in the list", bool(got), f"{got}"),
+        ("recorded localization answers replayed", len(loc) > 0 and all(x["status"] == 201 for x in loc),
+         f"{len(loc)} /localize/track requests"),
+        *summary_checks(ev, r, expect_reroutes=None, stairs=stairs),
+        ("re-routes as the offline replay (+-1)", abs(len(rer) - offline["reroutes"]) <= 1,
+         f"app {len(rer)}, offline replay {offline['reroutes']}"),
+    ], ev, (a, rn.speaker.offset()))
+
+
+def t_startup(rn: Runner, log: Log):
+    post("/sim/scenario", {"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0]}})
+    i = log.mark()
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "pm", "clear", PACKAGE)
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    login = log.wait_line("PF: auto-login ok", 40)
+    maps = log.wait_line("PF: 3 maps:", 20)
+    # The directions (and their voice) start with the Localize page.
+    if maps:
+        for _ in range(5):
+            rn.tap_retry("Start localizing")
+            if log.wait(i, lambda e: e["ev"] == "sim_start", 10):
+                break
+    tts = log.wait(i, lambda e: e["ev"] == "tts_info", 30)
+    rn.record("startup_and_tts_engine", [
+        ("auto-login to the test server", login, ""),
+        ("maps listed", maps, ""),
+        ("Android TTS ready, Google engine", bool(tts and tts.get("ready") and tts.get("engine") == "com.google.android.tts"),
+         json.dumps({k: tts.get(k) for k in ("engine", "voice", "locale", "quality", "network")}) if tts else "no info"),
+    ], log.since(i), None)
+
+
+TESTS = ["startup", "where_am_i", "poi_list", "stt_room", "stt_poi", "stt_stairs", "walked_lakehouse",
+         "walked_fairhills_stairs"]
+
+
+def run_tests(rn: Runner, log: Log, only: set[str] | None):
+    def want(n):
+        return only is None or n in only
+
+    fh_start = {"level": 0, "p": [1.097, 3.778], "heading_deg": 0}  # Fairhills basement (recorded walk bc5550)
+    lh_start = {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}  # lakehouse living room
+    steps = [
+        ("startup", lambda: t_startup(rn, log)),
+        ("where_am_i", lambda: t_where_am_i(rn)),
+        ("poi_list", lambda: t_poi_list(rn)),
+        ("stt_room", lambda: t_stt(rn, "stt_room_bathroom", LAKEHOUSE, lh_start, "bathroom", "bathroom", "room")),
+        ("stt_poi", lambda: t_stt(rn, "stt_poi_sofa", LAKEHOUSE, lh_start, "Take me to the sofa.", "sofa", "poi")),
+        ("stt_stairs", lambda: t_stt(rn, "stt_poi_fridge_stairs_fairhills", FAIRHILLS, fh_start, "The fridge.",
+                                     "fridge", "poi", stairs=True)),
+        ("walked_lakehouse", lambda: t_walked(rn, "walked_lakehouse_be1ef2_trip2", "lakehouse_2026-11-18_be1ef2",
+                                              LAKEHOUSE, 14.4, 26.8, _goal("lakehouse_2026-11-18_be1ef2", 2),
+                                              _offline("lakehouse_2026-11-18_be1ef2", 2))),
+        ("walked_fairhills_stairs", lambda: t_walked(rn, "walked_fairhills_bc5550_trip2_stairs",
+                                                     "fairhills_2026-11-17_bc5550", FAIRHILLS, 31.0, 48.6,
+                                                     _goal("fairhills_2026-11-17_bc5550", 2),
+                                                     _offline("fairhills_2026-11-17_bc5550", 2), stairs=True)),
+    ]
+    for n, f in steps:
+        if not want(n):
+            continue
+        if not emulator_running():
+            rn.results.append({"test": n, "ok": False, "checks": [{"check": "ran", "ok": False,
+                               "detail": "the emulator container is not running (out of memory?)"}]})
+            continue
+        try:
+            f()
+        except Exception as e:  # noqa: BLE001 — one test failing must not stop the others
+            rn.results.append({"test": n, "ok": False, "checks": [{"check": "ran", "ok": False, "detail": repr(e)}]})
+            print(f"FAIL  {n}: {e!r}")
+
+
+TRANSCRIPTS = HOME / "github" / "placeframe-insta360" / "research" / "spoken_directions" / "transcripts"
+
+
+def _trip(track: str, n: int) -> dict:
+    for t in json.loads((TRANSCRIPTS / f"{track}.json").read_text()):
+        if t["trip"]["mode"] == "walked" and t["trip"]["name"].endswith(f"_trip{n}"):
+            return t
+    raise KeyError(f"{track} trip {n}")
+
+
+def _goal(track: str, n: int) -> dict:
+    return _trip(track, n)["trip"]["goal"]
+
+
+def _offline(track: str, n: int) -> dict:
+    return _trip(track, n)["summary"]
+
+
+# ------------------------------------------------------------------------------------------------ main
+
+def write_report(out: Path, results: list[dict], meta: dict) -> None:
+    (out / "results.json").write_text(json.dumps({"meta": meta, "results": results}, indent=1))
+    lines = [f"# Emulator tests {meta['started']}", "", f"APK: {meta['apk']} (commit {meta['commit']})", "",
+             "| Test | Result | Checks |", "|---|---|---|"]
+    for r in results:
+        bad = [c for c in r["checks"] if not c["ok"]]
+        lines.append(f"| {r['test']} | {'PASS' if r['ok'] else 'FAIL'} | "
+                     f"{len(r['checks']) - len(bad)}/{len(r['checks'])}"
+                     f"{'; failed: ' + '; '.join(c['check'] + ' (' + str(c['detail'])[:80] + ')' for c in bad) if bad else ''} |")
+    lines += ["", "## Checks", ""]
+    for r in results:
+        lines.append(f"- **{r['test']}**: {'PASS' if r['ok'] else 'FAIL'}")
+        for c in r["checks"]:
+            lines.append(f"  - {'ok' if c['ok'] else 'FAILED'}: {c['check']}: {str(c['detail'])[:300]}")
+    (out / "results.md").write_text("\n".join(lines) + "\n")
+
+
+def emulator_running() -> bool:
+    r = subprocess.run(["docker", "inspect", "-f", "{{.State.Running}} {{.State.OOMKilled}}",
+                        os.environ.get("PF_SIM_CONTAINER", "pf-sim-emulator")], capture_output=True, text=True)
+    return r.stdout.startswith("true")
+
+
+def stop_emulator() -> None:
+    subprocess.run(["docker", "rm", "-f", os.environ.get("PF_SIM_CONTAINER", "pf-sim-emulator")], capture_output=True)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--no-build", action="store_true", help="use the APK already built")
+    ap.add_argument("--keep-emulator", action="store_true", help="leave the emulator running at the end")
+    ap.add_argument("--only", help="comma-separated: " + ",".join(TESTS))
+    ap.add_argument("--out", type=Path)
+    a = ap.parse_args()
+    started = dt.datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    out = a.out or HOME / "pf_data" / "sim_test" / "results" / started
+    out.mkdir(parents=True, exist_ok=True)
+    apk = APP / "build" / "app" / "outputs" / "flutter-apk" / "app-debug.apk"
+    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=APP, capture_output=True, text=True).stdout.strip()
+    env = dict(os.environ, JAVA_HOME=str(HOME / "sdk" / "jdk"), ANDROID_HOME=str(SDK))
+    if not a.no_build:
+        print("building the debug APK with the simulation input ...", flush=True)
+        defs = [f"--dart-define={k}={v}" for k, v in DEFINES.items()]
+        subprocess.run([FLUTTER, "build", "apk", "--debug", *defs], cwd=APP, check=True, env=env,
+                       stdout=(out / "build.log").open("w"), stderr=subprocess.STDOUT)
+    srv = sim_server.serve(SERVER_PORT, out / "requests.jsonl")
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    print("starting the emulator ...", flush=True)
+    subprocess.run([str(HERE / "emulator" / "start.sh")], check=True)
+    log = None
+    try:
+        time.sleep(20)  # booted, but the system services are still starting (2 GB guest)
+        adb("install", "-r", "-g", str(apk), check=True, timeout=300)
+        for cmd in (["settings", "put", "system", "screen_off_timeout", "1800000"], ["svc", "power", "stayon", "true"],
+                    ["input", "keyevent", "KEYCODE_WAKEUP"], ["wm", "dismiss-keyguard"],
+                    ["cmd", "media_session", "volume", "--stream", "3", "--set", "15"]):
+            try:
+                adb("shell", *cmd, timeout=90)
+            except subprocess.TimeoutExpired:
+                print("slow: adb shell", *cmd, flush=True)
+        log = Log(out / "logcat.txt")
+        rn = Runner(out, log)
+        run_tests(rn, log, set(a.only.split(",")) if a.only else None)
+        log.close()
+        log = None
+        if not a.keep_emulator:
+            stop_emulator()
+        rn.transcribe_all()
+        meta = {"started": started, "apk": str(apk), "commit": commit, "serial": SERIAL,
+                "image": "system-images;android-34;google_apis_playstore;x86_64"}
+        write_report(out, rn.results, meta)
+        print()
+        print((out / "results.md").read_text().split("## Checks")[0])
+        print(f"results: {out}")
+        return 0 if all(r["ok"] for r in rn.results) else 1
+    finally:
+        if log:
+            log.close()
+        srv.shutdown()
+        if not a.keep_emulator:
+            stop_emulator()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

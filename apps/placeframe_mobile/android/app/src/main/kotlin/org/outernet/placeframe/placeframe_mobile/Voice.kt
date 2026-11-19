@@ -26,7 +26,8 @@ import java.util.Locale
 // Spoken directions (task #43): text to speech on the navigation-guidance audio stream (other audio is ducked while
 // it speaks), speech recognition through the system dialog (RecognizerIntent: works with TalkBack, no microphone
 // permission in this app), vibration patterns, keep-screen-on, and whether a screen reader is on.
-// Dart side: lib/voice.dart. Events to Dart: {"event": "done", "id": utterance id} when an utterance ends or is cut.
+// Dart side: lib/voice.dart. Events to Dart: {"event": "start", "id": utterance id} when an utterance starts,
+// {"event": "done", "id", "how": "done" | "cut" | "error"} when it ends or is cut.
 class Voice(private val activity: Activity) : EventChannel.StreamHandler, TextToSpeech.OnInitListener {
     private var sink: EventChannel.EventSink? = null
     private val main = Handler(Looper.getMainLooper())
@@ -58,17 +59,20 @@ class Voice(private val activity: Activity) : EventChannel.StreamHandler, TextTo
         val r = t.setLanguage(Locale.getDefault())
         if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) t.setLanguage(Locale.US)
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String?) {}
-            override fun onDone(id: String?) = finished(id)
+            override fun onStart(id: String?) {
+                main.post { sink?.success(mapOf("event" to "start", "id" to id)) }
+            }
+            override fun onDone(id: String?) = finished(id, "done")
             @Deprecated("Deprecated in Java")
-            override fun onError(id: String?) = finished(id)
-            override fun onStop(id: String?, interrupted: Boolean) = finished(id)
+            override fun onError(id: String?) = finished(id, "error")
+            override fun onStop(id: String?, interrupted: Boolean) = finished(id, "cut")
         })
     }
 
-    private fun finished(id: String?) {
+    // how: "done" (said in full), "cut" (stopped by a newer utterance or stop), "error".
+    private fun finished(id: String?, how: String) {
         if (tts?.isSpeaking != true) audio.abandonAudioFocusRequest(focus)
-        main.post { sink?.success(mapOf("event" to "done", "id" to id)) }
+        main.post { sink?.success(mapOf("event" to "done", "id" to id, "how" to how)) }
     }
 
     fun handle(call: MethodCall, result: MethodChannel.Result) {
@@ -83,6 +87,20 @@ class Voice(private val activity: Activity) : EventChannel.StreamHandler, TextTo
                 val mode = if (call.argument<Boolean>("flush") == true) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
                 val params = Bundle().apply { putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, id) }
                 result.success(t.speak(text, mode, params, id) == TextToSpeech.SUCCESS)
+            }
+            "ttsInfo" -> {
+                // The engine and voice that speak (Settings > Text-to-speech), for the log and the emulator tests.
+                val t = tts
+                if (t == null || !ready) return result.success(mapOf("ready" to false))
+                result.success(mapOf(
+                    "ready" to true,
+                    "engine" to (t.defaultEngine ?: ""),
+                    "engines" to t.engines.map { it.name },
+                    "voice" to (t.voice?.name ?: ""),
+                    "locale" to (t.voice?.locale?.toLanguageTag() ?: ""),
+                    "network" to (t.voice?.isNetworkConnectionRequired ?: false),
+                    "quality" to (t.voice?.quality ?: 0),
+                ))
             }
             "stop" -> {
                 tts?.stop()

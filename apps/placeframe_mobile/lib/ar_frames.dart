@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 
 import 'geo.dart';
+import 'sim.dart';
 
 // One camera frame from the platform's AR tracking (ARKit on iOS, ARCore on Android), no AR view involved.
 class ArFrame {
@@ -87,10 +88,12 @@ class ArFrames {
 
   static Stream<Map<dynamic, dynamic>>? _eventMaps;
 
-  static Future<void> start({required double intervalSeconds, int jpegQuality = 90}) =>
-      _methods.invokeMethod('start', {'interval': intervalSeconds, 'quality': jpegQuality});
+  // Debug builds with PF_SIM (emulator tests): the simulated session of lib/sim.dart instead of ARCore/ARKit.
+  static Future<void> start({required double intervalSeconds, int jpegQuality = 90}) => Sim.enabled
+      ? Sim.start()
+      : _methods.invokeMethod('start', {'interval': intervalSeconds, 'quality': jpegQuality});
 
-  static Future<void> stop() => _methods.invokeMethod('stop');
+  static Future<void> stop() => Sim.enabled ? Sim.stop() : _methods.invokeMethod('stop');
 
   static Future<bool> available() async => (await _methods.invokeMethod<bool>('available')) ?? false;
 
@@ -98,8 +101,8 @@ class ArFrames {
       _eventMaps ??= _events.receiveBroadcastStream().map((e) => e as Map<dynamic, dynamic>);
 
   // Camera images with their pose, at most every intervalSeconds.
-  static Stream<ArFrame> get frames => _all.where((m) => m['jpeg'] != null).map(ArFrame.fromMap);
+  static Stream<ArFrame> get frames => Sim.enabled ? Sim.frames : _all.where((m) => m['jpeg'] != null).map(ArFrame.fromMap);
 
   // Every pose the platform reports: with each image, and pose-only events in between (Android: 10 Hz).
-  static Stream<ArPose> get poses => _all.map(ArPose.fromMap);
+  static Stream<ArPose> get poses => Sim.enabled ? Sim.poses : _all.map(ArPose.fromMap);
 }
