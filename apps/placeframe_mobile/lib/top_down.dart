@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'floorplan.dart';
 import 'geo.dart';
+import 'walk_replay.dart';
 
 // What the localize screen draws from above. Until the first confident localization: the raw odometry path (AR
 // world, y up). After it, everything is drawn in a display frame fixed to the map (the map seen with the odometry's
@@ -44,6 +45,58 @@ class TopDownModel {
     final level = plan.levels[k];
     if (!identical(_levelPaths?.level, level)) _levelPaths = LevelPaths(plan, level);
     return _levelPaths;
+  }
+
+  // Replay of the walk (lib/walk_replay.dart): the play head on the AR clock; null: the live view around the phone.
+  double? playTime;
+  // The planned walking route (placeframe.route/1 legs, plan points [x, z] per level), drawn on its level.
+  Map<String, dynamic>? route;
+  // Points of interest to mark on the plan: (level, map point [x, y, z], name).
+  List<(int?, List<double>, String)> pois = const [];
+  List<List<double>>? _walk;
+  (int, int)? _walkKey;
+
+  // The walk in the display frame at the smoothed camera height (smoothHeights): a person at eye height, without
+  // the frame-to-frame jitter of the poses.
+  List<List<double>> get walkPath {
+    final key = (path.length, _displayFromOdom.length);
+    if (_walk != null && _walkKey == key) return _walk!;
+    final pts = displayPath.toList();
+    final h = smoothHeights([for (final p in pts) p[1]], pathTimes, breaks: pathBreaks);
+    _walkKey = key;
+    return _walk = [for (final (i, p) in pts.indexed) [p[0], h[i], p[2]]];
+  }
+
+  // The play head on the walk path (display x, smoothed height, z), or null in the live view.
+  List<double>? get playDisplay {
+    final t = playTime;
+    if (t == null) return null;
+    final w = walkAt(walkPath, pathTimes, t, breaks: pathBreaks);
+    return w == null ? null : [w.x, w.y, w.z];
+  }
+
+  // What the view centres on and slices around: the play head while the walk replays, else the phone.
+  List<double>? get focusDisplay => playDisplay ?? currentDisplay?.t;
+
+  // The same in the map frame.
+  List<double>? get focusMapPosition {
+    final f = displayFromMap, p = playDisplay;
+    if (p == null) return mapPosition;
+    return f == null ? null : (f.inverse() * Pose(Pose.identity.q, p)).t;
+  }
+
+  // The walk point nearest to display (x, z) within [maxDist] metres (for selecting a point on the view).
+  int? nearestWalkIndex(double x, double z, double maxDist) {
+    int? best;
+    var bd = maxDist;
+    for (final (i, p) in walkPath.indexed) {
+      final d = math.sqrt(math.pow(p[0] - x, 2) + math.pow(p[2] - z, 2));
+      if (d < bd) {
+        bd = d;
+        best = i;
+      }
+    }
+    return best;
   }
 
   // The phone's position in the map frame (needs the display frame, i.e. a confident localization).
@@ -149,6 +202,10 @@ class TopDownModel {
     floorPlan = null;
     floorLevel = null;
     _levelPaths = null;
+    playTime = null;
+    route = null;
+    _walk = null;
+    _walkKey = null;
   }
 
   // Map points (x, y, z in the map frame) in the display frame; only the slice around [height] (display y) is kept.
@@ -171,20 +228,36 @@ class TopDownModel {
 }
 
 class TopDownView extends StatelessWidget {
-  const TopDownView({super.key, required this.model, required this.revision, this.span = 14, this.fontFamily});
+  const TopDownView({super.key, required this.model, required this.revision, this.span = 14, this.fontFamily,
+      this.onSelectTime});
   final TopDownModel model;
   final int revision; // changes whenever the model does, so the painter repaints
   final double span; // metres across the view
   final String? fontFamily; // of the labels; null: the platform's font
+  final ValueChanged<double>? onSelectTime; // a tap near the walk: the time of the walk point there
 
   @override
   Widget build(BuildContext context) => ClipRRect(
         borderRadius: BorderRadius.circular(12),
         child: AspectRatio(
           aspectRatio: 1,
-          child: CustomPaint(painter: _TopDownPainter(model, revision, span, fontFamily), child: const SizedBox.expand()),
+          child: LayoutBuilder(
+            builder: (context, box) => GestureDetector(
+              onTapUp: onSelectTime == null ? null : (d) => _select(d.localPosition, box.biggest),
+              child: CustomPaint(painter: _TopDownPainter(model, revision, span, fontFamily), child: const SizedBox.expand()),
+            ),
+          ),
         ),
       );
+
+  void _select(Offset at, Size size) {
+    final c = model.focusDisplay;
+    if (c == null) return;
+    final scale = size.shortestSide / span;
+    final i = model.nearestWalkIndex(
+        c[0] + (at.dx - size.width / 2) / scale, c[2] + (at.dy - size.height / 2) / scale, 24 / scale);
+    if (i != null) onSelectTime!(model.pathTimes[i]);
+  }
 }
 
 class _TopDownPainter extends CustomPainter {
@@ -202,11 +275,14 @@ class _TopDownPainter extends CustomPainter {
       _label(canvas, size, 'Waiting for AR tracking…');
       return;
     }
-    // Centred on the phone at a fixed scale: the map only translates as the phone moves.
-    bool inSlice(List<double> p) => (p[1] - cur.t[1]).abs() <= TopDownModel.sliceHalfHeight;
-    final path3 = m.displayPath.toList();
+    // Centred on the phone (or on the play head of a replayed walk) at a fixed scale: the map only translates.
+    // Only what lies within ±sliceHalfHeight of the phone's height, or of the walk height at the play head, shows.
+    final focus = m.focusDisplay!, playT = m.playTime, playing = playT != null;
+    bool inSlice(List<double> p) => (p[1] - focus[1]).abs() <= TopDownModel.sliceHalfHeight;
+    final path3 = m.walkPath;
+    final shown = playing ? indexAt(m.pathTimes, playT) + 1 : path3.length;
     final scale = size.shortestSide / span;
-    final cx = cur.t[0], cz = cur.t[2];
+    final cx = focus[0], cz = focus[2];
     Offset s(double x, double z) => Offset(size.width / 2 + (x - cx) * scale, size.height / 2 + (z - cz) * scale);
 
     final plan = m.levelPaths, showPoints = plan == null || m.layers.contains(FloorPlanLayer.slices);
@@ -230,14 +306,17 @@ class _TopDownPainter extends CustomPainter {
       canvas.drawRRect(RRect.fromLTRBR(6, 5, 150, 25, const Radius.circular(4)), Paint()..color = const Color(0xC015191E));
       _text(canvas, 'Floor: ${plan.level.name} (${m.floorLevel! + 1} of ${m.floorPlan!.levels.length})',
           const Offset(12, 8));
+      _drawRoute(canvas, m.floorLevel!, m.floorPlan!, f, s);
+      _drawPois(canvas, s);
     }
     _scaleBar(canvas, size, scale);
 
     // The path, broken wherever it leaves the height slice (stairs to another floor).
     final path = Path();
     var drawing = false;
-    for (final (i, p) in path3.indexed) {
-      if (!inSlice(p) || m.pathBreaks.contains(i)) {
+    for (final (i, p) in path3.take(shown).indexed) {
+      final gap = i > 0 && m.pathTimes[i] - m.pathTimes[i - 1] > 1.0;
+      if (!inSlice(p) || m.pathBreaks.contains(i) || gap) {
         drawing = false;
       }
       if (!inSlice(p)) {
@@ -254,8 +333,24 @@ class _TopDownPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2.5);
     }
-    for (final p in m.displayFixes.where(inSlice)) {
-      canvas.drawCircle(s(p[0], p[2]), 5, Paint()..color = const Color(0xFF66BB6A));
+    if (!playing) {
+      for (final p in m.displayFixes.where(inSlice)) {
+        canvas.drawCircle(s(p[0], p[2]), 5, Paint()..color = const Color(0xFF66BB6A));
+      }
+    }
+    if (playing) {
+      // The play head: a yellow dot with a ring; the phone stays drawn, dimmer, where it is now.
+      final q = s(focus[0], focus[2]);
+      canvas.drawCircle(q, 8, Paint()..color = const Color(0xFFFDE725));
+      canvas.drawCircle(q, 14, Paint()
+        ..color = const Color(0xFFFDE725)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2);
+      canvas.drawRRect(RRect.fromLTRBR(6, 29, 250, 49, const Radius.circular(4)), Paint()..color = const Color(0xC015191E));
+      _text(canvas, 'Replay: the map within ±1 m of the walk height', const Offset(12, 32));
+      final here = s(cur.t[0], cur.t[2]);
+      canvas.drawCircle(here, 5, Paint()..color = Colors.white38);
+      return;
     }
     // The phone: a dot with its viewing direction (the camera's +z axis, projected onto the floor).
     final here = s(cur.t[0], cur.t[2]);
@@ -267,6 +362,48 @@ class _TopDownPainter extends CustomPainter {
         ..strokeWidth = 3);
     }
     canvas.drawCircle(here, 6, Paint()..color = Colors.white);
+  }
+
+  // The planned route's walk legs on the level shown. A level's plan point is on its floor; the route is at eye
+  // height above it, so on the view it is drawn on the level it belongs to (other levels are outside the ±1 m band).
+  void _drawRoute(Canvas canvas, int level, FloorPlan plan, Pose f, Offset Function(double, double) s) {
+    final legs = m.route?['legs'];
+    if (legs is! List) return;
+    final a = plan.displayAffine(plan.levels[level], f.rotationMatrix, f.t);
+    final path = Path();
+    for (final leg in legs) {
+      if (leg is! Map || leg['type'] != 'walk' || (leg['level'] as num?)?.toInt() != level) continue;
+      final pts = [for (final q in (leg['polyline'] as List? ?? const [])) a.apply((q[0] as num).toDouble(), (q[1] as num).toDouble())];
+      for (final (i, d) in pts.indexed) {
+        final o = s(d[0], d[1]);
+        i == 0 ? path.moveTo(o.dx, o.dy) : path.lineTo(o.dx, o.dy);
+      }
+    }
+    canvas.drawPath(path, Paint()
+      ..color = const Color(0x99000000)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 6);
+    canvas.drawPath(path, Paint()
+      ..color = const Color(0xFFFF4FD8)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.5);
+  }
+
+  // Points of interest on the level shown: a pin with the name.
+  void _drawPois(Canvas canvas, Offset Function(double, double) s) {
+    final f = m.displayFromMap, k = m.floorLevel;
+    if (f == null) return;
+    for (final (level, p3, name) in m.pois) {
+      if (level != null && k != null && level != k) continue;
+      final d = (f * Pose(Pose.identity.q, p3)).t;
+      final o = s(d[0], d[2]);
+      canvas.drawCircle(o, 6, Paint()..color = const Color(0xFFFF7043));
+      canvas.drawCircle(o, 6, Paint()
+        ..color = Colors.black
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5);
+      _text(canvas, name, o + const Offset(8, -8));
+    }
   }
 
   // The two map slices around the phone's height, blended. A slice pixel (u, v) is the map cell at

@@ -24,6 +24,7 @@ import 'navigate.dart';
 import 'poi.dart';
 import 'poi_view.dart';
 import 'top_down.dart';
+import 'walk_replay.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -315,9 +316,12 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
     _nav.onPose(p.timestamp, p.worldFromCamera, p.trackingOk);
     if (p.tracking != 'normal') return _changed();
     _view.addPose(p.worldFromCamera, p.timestamp);
+    _view.route = _nav.session?.engine.route?.json;
+    final mapId = _tracked?.mapId;
+    _view.pois = mapId == null ? const [] : [for (final p in PoiStore.forMap(mapId).pois) (p.level, p.p3, p.name)];
     _updateSlices();
     _updateFloorLevel();
-    final h = _view.currentDisplay!.t[1];
+    final h = _view.focusDisplay![1];
     if (_view.registered && (_sliceHeight == null || (h - _sliceHeight!).abs() > 0.25)) _cutMapSlice();
     _viewRevision++;
     _changed(); // the map pose shown is the server's alignment applied to this odometry pose: updated at 10 Hz
@@ -459,7 +463,7 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
 
   void _updateSlices() {
     final mapId = _tracked?.mapId, meta = mapId == null ? null : _slicesMeta[mapId];
-    final here = _view.mapPosition;
+    final here = _view.focusMapPosition; // the phone, or the play head of a replayed walk
     if (meta == null || here == null) return;
     final levels = (meta['levels'] as num).toInt();
     final level = ((here[1] - (meta['y0'] as num)) / (meta['step'] as num)).clamp(0.0, levels - 1.0);
@@ -490,7 +494,7 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
   // The floor plan of the localized map, at the level the phone is on (from its height in the map).
   void _updateFloorLevel() {
     final mapId = _tracked?.mapId, plan = mapId == null ? null : _floorPlans[mapId];
-    final here = _view.mapPosition;
+    final here = _view.focusMapPosition;
     if (!identical(_view.floorPlan, plan)) {
       _view.floorPlan = plan;
       _levels.reset();
@@ -551,14 +555,14 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
 
   // The map points of the localized map, in the view's map-fixed display frame, cut at the phone's height.
   void _cutMapSlice() {
-    final cur = _view.currentDisplay, mapId = _tracked?.mapId;
+    final cur = _view.focusDisplay, mapId = _tracked?.mapId;
     final pts = !_view.registered || mapId == null ? null : _mapPoints[mapId];
     if (pts == null || cur == null) {
       _view.mapPointsXZ = null;
       _view.mapPointCount = 0;
       return;
     }
-    _sliceHeight = cur.t[1];
+    _sliceHeight = cur[1];
     _view.setMapPoints(pts, _sliceHeight!);
     _viewRevision++;
   }
@@ -630,7 +634,11 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
                 : 'Map pose: ${v3(mapPose.t)} m · heading ${_heading(mapPose).toStringAsFixed(0)}°',
                 style: const TextStyle(fontFamily: 'monospace', fontSize: 15)),
             const SizedBox(height: 8),
-            TopDownView(model: _view, revision: _viewRevision),
+            TopDownView(model: _view, revision: _viewRevision, onSelectTime: (t) {
+              _view.playTime = t; // a selected walk point: the map around the walk height there
+              _replayMoved();
+            }),
+            WalkPlayer(model: _view, onChanged: _replayMoved),
             Text('Blue: path (AR odometry) · green: frames that agreed with the place · grey: map points · '
                 'all within ±1 m of the phone height',
                 style: Theme.of(context).textTheme.bodySmall),
@@ -662,6 +670,16 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
         },
       ),
     );
+  }
+
+  // The play head of the walk replay moved (or the replay stopped): the slices, the floor level and the map points
+  // follow the walk height there.
+  void _replayMoved() {
+    _updateSlices();
+    _updateFloorLevel();
+    if (_view.registered) _cutMapSlice();
+    _viewRevision++;
+    _changed();
   }
 
   // Where a new point of interest goes: the phone's map position (confident localizations only), the floor plan
