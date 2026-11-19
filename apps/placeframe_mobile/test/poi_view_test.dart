@@ -91,7 +91,7 @@ void main() {
     final h = _Harness();
     await tester.binding.setSurfaceSize(const Size(400, 400));
     await tester.pumpWidget(h.panel());
-    for (final label in ['Add point', 'Points by voice', 'My points (0)']) {
+    for (final label in ['Add point', 'Points by voice', 'My points']) {
       expect(find.bySemanticsLabel(label), findsOneWidget);
       expect(tester.getSize(find.bySemanticsLabel(label)).height, greaterThanOrEqualTo(48));
     }
@@ -110,7 +110,7 @@ void main() {
     expect(h.changes, 3);
     expect(h.server.pois.length, 3); // uploaded
     expect(find.text('Saved: coffee machine, in the kitchen. You have 3 points here.'), findsOneWidget);
-    expect(find.bySemanticsLabel('My points (3)'), findsOneWidget);
+    expect(find.bySemanticsLabel('My points'), findsOneWidget);
     await _shot(tester, 'poi_panel');
   });
 
@@ -167,7 +167,7 @@ void main() {
     await h.store.add('front door', [4, -1.4, 6], level: 0);
     await tester.binding.setSurfaceSize(const Size(400, 640));
     await tester.pumpWidget(h.panel());
-    await _tap(tester, 'My points (2)');
+    await _tap(tester, 'My points');
     expect(find.text('kitchen sink, 1 metre away'), findsOneWidget);
     expect(find.text('front door, 5 metres away'), findsOneWidget);
     await _shot(tester, 'poi_list');

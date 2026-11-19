@@ -325,10 +325,10 @@ class NavigationPanel extends StatelessWidget {
         Widget big(IconData icon, String label, String hint, VoidCallback? onPressed) => Semantics(
               hint: hint,
               child: FilledButton.tonalIcon(
-                style: FilledButton.styleFrom(minimumSize: const Size(0, 56), textStyle: theme.textTheme.titleMedium),
+                style: FilledButton.styleFrom(minimumSize: const Size(0, 56), textStyle: theme.textTheme.titleMedium?.copyWith(fontSize: 14.5), padding: const EdgeInsets.symmetric(horizontal: 14)),
                 onPressed: onPressed,
                 icon: Icon(icon),
-                label: Text(label),
+                label: Text(label, maxLines: 1, softWrap: false, overflow: TextOverflow.fade),
               ),
             );
         return Card(

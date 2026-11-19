@@ -151,8 +151,8 @@ class _PoiPanelState extends State<PoiPanel> {
                 Expanded(child: PoiButton(icon: Icons.record_voice_over, label: 'Points by voice',
                     hint: 'Say list points, delete a name, or rename a name to a new name', onPressed: _command)),
                 const SizedBox(width: 8),
-                Expanded(child: PoiButton(icon: Icons.list, label: 'My points ($n)',
-                    hint: 'Opens the list of your points, to rename or delete them', onPressed: _openList)),
+                Expanded(child: PoiButton(icon: Icons.list, label: 'My points',
+                    hint: 'Opens the list of your $n points, to rename or delete them', onPressed: _openList)),
               ]),
             ]),
           ),
@@ -182,8 +182,8 @@ class PoiButton extends StatelessWidget {
           height: large ? 88 : 64,
           child: FilledButton.icon(
             onPressed: onPressed,
-            icon: Icon(icon, size: large ? 36 : 26),
-            label: Text(label, style: TextStyle(fontSize: large ? 24 : 18), textAlign: TextAlign.center),
+            icon: Icon(icon, size: large ? 34 : 24),
+            label: Text(label, style: TextStyle(fontSize: large ? 22 : 16), textAlign: TextAlign.center),
           ),
         ),
       );
