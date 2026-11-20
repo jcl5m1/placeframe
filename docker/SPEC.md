@@ -44,7 +44,7 @@ phone --[query img]--> localizer --[lookup]-------------------------------------
 
 ### Authentication
 
-Every API endpoint requires an OAuth2 Bearer token from Keycloak. Dev credentials are `user` / `password` (configured in `keycloak/realm-export/placeframe.json`). The `reconstructor` worker uses the OAuth2 client-credentials flow for service-to-service calls against the lease endpoints.
+Every API endpoint requires an OAuth2 Bearer token from Keycloak. Dev credentials are `user` / `password` (configured in `keycloak/realm-export/placeframe.json`). The `reconstructor` worker uses the OAuth2 client-credentials flow for service-to-service calls against the lease endpoints. A token may carry the claim `placeframe_tenant`: the API then acts in that tenant (sets `app.tenant_id`) if the token's user is a member of it in `auth.memberships`, and refuses the request (403) otherwise. A deployment uses this to let a service-account client (client-credentials flow) work in a person's tenant.
 
 The `gateway` is the only public ingress. It also fronts `/loki/` for the Unity log relay (clients push directly to Loki via the gateway with their existing Keycloak token).
 

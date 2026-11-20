@@ -8,8 +8,11 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
 
 ## What it does
 
-- **Log in** to a Placeframe server (Keycloak password grant, client `placeframe-api`, realm `placeframe-dev`; the
-  same flow as the Unity client).
+- **Sign in with Google** (or Apple) through the server's Keycloak: authorization code flow with PKCE in the system
+  browser (`flutter_appauth`), public client `placeframe-mobile`, realm `placeframe-dev`, `kc_idp_hint` for the
+  provider, redirect `org.outernet.placeframe:/oauth2redirect` (Android `appAuthRedirectScheme`, iOS URL type). There
+  are no passwords. The refresh token is kept on the device, so the app stays signed in; "Sign out" in Settings ends
+  the Keycloak session. Debug builds with `PF_SIM` sign in at the emulator test server as `PF_USER` instead.
 - **Localize**: choose maps near your GPS position (`GET /localization-maps` with position + radius) or from all
   maps, then localize live, one request in flight at a time. With a server that offers tracked localization
   (`POST /localize/track`, frames sent with their AR odometry pose and a session id), the server keeps the
@@ -60,9 +63,9 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
 
 | Path | What |
 |---|---|
-| `lib/main.dart` | UI: login, Localize, Capture, Settings |
+| `lib/main.dart` | UI: sign-in, Localize, Capture, Settings |
 | `lib/api.dart` | Placeframe API calls |
-| `lib/auth.dart` | Keycloak login and token refresh |
+| `lib/auth.dart` | Google/Apple sign-in through Keycloak, token refresh, sign-out |
 | `lib/capture.dart` | Capture recording in Placeframe's capture format, tar packaging |
 | `lib/ar_frames.dart` | Platform channel to the native AR frame streamers |
 | `lib/floorplan.dart` | Floor plan parsing, level choice, drawing |
