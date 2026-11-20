@@ -144,8 +144,10 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
   `PF_SIM` builds and performs the semantics tap action on the node with that label). `uiautomator` cannot read
   this screen: it redraws at 10 Hz and never becomes idle.
 - **Speech to text**: the phrase is said by a synthetic voice (Piper `en_US-lessac-medium`, CPU) into the
-  emulator's microphone (the emulator's `wav` audio driver reads `~/pf_data/sim_test/audio/in.wav` each time the
-  phone opens the microphone), and the phone's own recognizer (the Google speech dialog of the
+  emulator's microphone (the emulator's `wav` audio driver reads `~/pf_data/sim_test/audio/in.wav`; it keeps the
+  file open and goes on where the last recording stopped, starting over only at the file's end, so the tests
+  empty the file, wait until the phone has opened the microphone (the recognizer's log line
+  `#audio# open audio source`) and then write the phrase: task #136), and the phone's own recognizer (the Google speech dialog of the
   `RecognizerIntent`) turns it into text; the test checks the phrases and the destination the app chose. Needs
   internet access from the emulator (Google's recognizer); no Google account is needed.
 - **Text to speech**: everything the phone plays goes to `~/pf_data/sim_test/audio/out.wav`; after the emulator

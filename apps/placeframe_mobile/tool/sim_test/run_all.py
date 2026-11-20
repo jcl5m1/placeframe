@@ -37,6 +37,7 @@ import sys
 import threading
 import time
 import urllib.request
+import wave
 from pathlib import Path
 
 import soundfile
@@ -256,9 +257,9 @@ class Speaker:
         return out
 
 
-def say_into_mic(text: str, out_dir: Path) -> Path:
-    """The phrase in a synthetic voice (Piper), as the emulator's microphone input (/audio/in.wav, read from the
-    start each time the phone opens the microphone)."""
+def say_into_mic(text: str, out_dir: Path, write: bool = True) -> Path:
+    """The phrase in a synthetic voice (Piper or Kokoro) as a WAV for the emulator's microphone (/audio/in.wav);
+    with write=False only made (speak_destination writes it once the phone has opened the microphone)."""
     raw = out_dir / f"voice_{re.sub(r'[^a-z]+', '_', text.lower()).strip('_')}.wav"
     if USER_VOICE.startswith("kokoro:"):  # Kokoro-82M (kokoro-onnx), e.g. "kokoro:am_michael": a realistic voice
         kokoro_say(text, USER_VOICE.split(":", 1)[1], raw)
@@ -269,7 +270,8 @@ def say_into_mic(text: str, out_dir: Path) -> Path:
     # 0.8 s of silence first (the recognizer starts listening), 3 s after (it ends on silence); 44.1 kHz stereo.
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(raw), "-af", "adelay=800|800,apad=pad_dur=3",
                     "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(mic)], check=True)
-    _mic(mic)
+    if write:
+        _mic(mic)
     return mic
 
 
@@ -286,6 +288,47 @@ def _mic(wav: Path) -> None:
 
 def mic_silence() -> None:
     _mic(HERE / "emulator" / "silence.wav")
+
+
+def mic_empty() -> None:
+    """A WAV without samples. The emulator keeps in.wav open from the first recording on and goes on reading where
+    the last recording stopped; only at the end of the file does it start again from the beginning (task #136: after
+    a shorter phrase, 'I have feedback: ...' was heard from the middle, 'message came too late'). An empty file
+    puts it at the end, so the phrase written after the phone opened the microphone is read from its start."""
+    with wave.open(str(AUDIO / "in.wav.tmp"), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(44100)
+    _mic(AUDIO / "in.wav.tmp")
+    (AUDIO / "in.wav.tmp").unlink()
+
+
+class MicOpen:
+    """Tells when the phone opens its microphone: the Google recognizer logs '#audio# open audio source'
+    (tag ALT.AudioRecordSource)."""
+
+    def __init__(self):
+        self.opened = threading.Event()
+        self.proc = subprocess.Popen([ADB, "-s", SERIAL, "logcat", "-T", "1", "-v", "epoch", "ALT.AudioRecordSource:I",
+                                      "*:S"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.armed = 0.0
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in self.proc.stdout:
+            try:
+                t = float(line.split()[0])
+            except (ValueError, IndexError):
+                continue
+            if "open audio source" in line and self.armed and t >= self.armed - 1:
+                self.opened.set()
+
+    def arm(self):
+        self.opened.clear()
+        self.armed = time.time()
+
+    def close(self):
+        self.proc.kill()
 
 
 _whisper = None
@@ -386,6 +429,7 @@ def tts_check(events: list[dict], words: list[dict]) -> dict:
 class Runner:
     def __init__(self, out: Path, log: Log):
         self.out, self.log = out, log
+        self.mic_open = MicOpen()
         self.speaker = Speaker()
         self.results: list[dict] = []
 
@@ -440,9 +484,16 @@ class Runner:
         if not self.tap_retry("Choose destination"):
             raise RuntimeError("no Choose destination button")
         time.sleep(1.0)
-        say_into_mic(phrase, self.out)
+        mic = say_into_mic(phrase, self.out, write=False)
+        mic_empty()  # see mic_empty: the phrase is written once the microphone is open
+        self.mic_open.arm()
         if not self.tap_retry("Speak a destination"):
             raise RuntimeError("no Speak a destination button")
+        if self.mic_open.opened.wait(15):
+            time.sleep(0.3)
+        else:
+            print("no 'open audio source' in the log: the phrase is written anyway", flush=True)
+        _mic(mic)
 
     def choose_from_list(self, label: str) -> str | None:
         if not self.tap_retry("Choose destination"):

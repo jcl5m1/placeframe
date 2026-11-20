@@ -2,8 +2,10 @@
 # Inside the pf-sim-emulator container (started by start.sh): the emulator, headless, with the "wav" audio driver:
 #   /audio/out.wav   everything the phone plays (44.1 kHz, 16 bit, stereo; the header is finished only at exit,
 #                    so readers take the samples after the 44-byte header)
-#   /audio/in.wav    the phone's microphone (with -allow-host-audio): the tests write a phrase into it, then rewind
-#                    the input (adb emu avd rewindaudio)
+#   /audio/in.wav    the phone's microphone (with -allow-host-audio): kept open from the first recording on and read
+#                    on from where the last recording stopped, from the start again only at the file's end; the
+#                    tests empty it and write the phrase once the phone has opened the microphone (run_all.py
+#                    mic_empty)
 set -eu
 export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/xdg
 mkdir -p $HOME/.android $XDG_RUNTIME_DIR
