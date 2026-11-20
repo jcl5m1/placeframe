@@ -17,9 +17,10 @@ class VoiceFeedback {
   static const thanks = 'Thank you for giving feedback to help us improve.';
   static const notSent = 'Your feedback could not be sent now. It is saved on the phone and will be sent later.';
 
-  // 'feedback', 'report issue', 'report an issue', 'reporting a problem', 'report a bug'.
-  static final _keyword =
-      RegExp(r'\b(?:feedback|report(?:ing)?\s+(?:an?\s+)?(?:issue|problem|bug))\b', caseSensitive: false);
+  // 'feedback' (also 'feed back', 'feed-back': recognizers write it apart), 'report issue', 'report an issue',
+  // 'reporting a problem', 'report a bug'.
+  static final _keyword = RegExp(r'\b(?:feed[\s-]?back|report(?:ing)?\s+(?:an?\s+)?(?:issue|problem|bug))\b',
+      caseSensitive: false);
   static final _lead = RegExp(r'^[\s,.:;!-]*(?:(?:is|that|about|on|for)\b[\s,:]*)?', caseSensitive: false);
 
   // The report text when [phrase] is feedback, else null.

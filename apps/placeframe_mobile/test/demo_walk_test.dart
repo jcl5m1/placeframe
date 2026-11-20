@@ -276,6 +276,9 @@ class DemoWalk {
   Future<Map<String, dynamic>> _route(Map<String, dynamic> start, Map<String, dynamic> goal) async {
     final req = await http.postUrl(Uri.parse(sc['router'] as String));
     req.headers.contentType = ContentType.json;
+    // The route API needs a sign-in (task #132): demo_video.py passes an agents' service account token.
+    final token = Platform.environment['PF_ROUTER_TOKEN'];
+    if (token != null && token.isNotEmpty) req.headers.set('Authorization', 'Bearer $token');
     req.write(jsonEncode({'start': start, 'goal': goal, 'style': 'direct'}));
     final res = await req.close();
     final body = await res.transform(utf8.decoder).join();

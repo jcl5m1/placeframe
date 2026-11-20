@@ -33,6 +33,7 @@ import re
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -47,6 +48,31 @@ MAPS = {
     "a981e274-5f05-42c2-9bef-8a41480a021d": ("Fairhills Ct", "a981e274-5f05-42c2-9bef-8a41480a021d"),
     "e45a5b33-6b33-4860-a1f0-eb7b3187dcb9": ("Fairhills Ct merged", "a981e274-5f05-42c2-9bef-8a41480a021d"),
 }
+AGENTS_ENV = HOME / ".config" / "placeframe" / "agents_client.env"
+CREDENTIALS = HOME / "github" / "placeframe" / ".credentials"
+_token: dict = {}
+
+
+def router_token() -> str | None:
+    """The route API needs a sign-in (task #132): a token of the agents' service account (client credentials),
+    cached until shortly before it expires. None when the client is not set up (the route call then gets 401)."""
+    if _token.get("exp", 0) - time.time() > 60:
+        return _token["t"]
+    env: dict[str, str] = {}
+    for f in (CREDENTIALS, AGENTS_ENV):
+        if f.exists():
+            env |= dict(ln.split("=", 1) for ln in f.read_text().splitlines() if "=" in ln and not ln.startswith("#"))
+    if not env.get("PLACEFRAME_CLIENT_SECRET") or not env.get("PLACEFRAME_URL"):
+        return None
+    url = env["PLACEFRAME_URL"].rstrip("/") + "/auth/realms/placeframe-dev/protocol/openid-connect/token"
+    form = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": env.get("PLACEFRAME_CLIENT_ID",
+                                   "placeframe-agents"), "client_secret": env["PLACEFRAME_CLIENT_SECRET"]}).encode()
+    with urllib.request.urlopen(urllib.request.Request(url, data=form), timeout=30) as r:
+        j = json.loads(r.read())
+    _token.update(t=j["access_token"], exp=time.time() + j.get("expires_in", 300))
+    return _token["t"]
+
+
 IDENTITY = {"translation": {"x": 0.0, "y": 0.0, "z": 0.0}, "rotation": {"x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0}}
 
 
@@ -248,8 +274,10 @@ def make_handler(state: State):
             if rest == "/route" and method == "POST":
                 body = self._body()
                 entry["request"] = json.loads(body)
-                req = urllib.request.Request(state.router.format(plan_id), data=body,
-                                             headers={"Content-Type": "application/json"})
+                headers = {"Content-Type": "application/json"}
+                if token := router_token():
+                    headers["Authorization"] = f"Bearer {token}"
+                req = urllib.request.Request(state.router.format(plan_id), data=body, headers=headers)
                 try:
                     with urllib.request.urlopen(req, timeout=60) as r:
                         data, code = r.read(), r.status

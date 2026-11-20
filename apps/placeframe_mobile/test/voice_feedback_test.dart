@@ -14,6 +14,11 @@ void main() {
     test('the text after the keyword is the report', () {
       expect(VoiceFeedback.extract('feedback the turn cue came too late'), 'the turn cue came too late');
       expect(VoiceFeedback.extract('Feedback: the voice is too fast'), 'the voice is too fast');
+      expect(VoiceFeedback.extract('Feed back, the arrival message came too late'), 'the arrival message came too late');
+      expect(VoiceFeedback.extract('I have feed-back: the arrival message came too late'),
+          'the arrival message came too late');
+      expect(VoiceFeedback.extract('I have feedback: the arrival message came too late'),
+          'the arrival message came too late');
       expect(VoiceFeedback.extract('report issue the map is wrong'), 'the map is wrong');
       expect(VoiceFeedback.extract('report an issue about the stairs warning'), 'the stairs warning');
       expect(VoiceFeedback.extract('I want to report a problem that it said left'), 'it said left');
