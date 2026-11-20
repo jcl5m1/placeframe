@@ -149,7 +149,7 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
   `RecognizerIntent`) turns it into text; the test checks the phrases and the destination the app chose. Needs
   internet access from the emulator (Google's recognizer); no Google account is needed.
 - **Text to speech**: everything the phone plays goes to `~/pf_data/sim_test/audio/out.wav`; after the emulator
-  has stopped, faster-whisper ("small", CPU) transcribes each test's part, and each cue that Android reports as
+  has stopped, faster-whisper ("small", CPU, with its voice activity filter) transcribes each test's part, and each cue that Android reports as
   said in full (`UtteranceProgressListener.onDone`, not cut) must be found in the transcript in order, with a word
   error rate of at most 0.25 over all of them. The engine and voice are checked too (Speech Services by Google).
 - **What is checked** comes from the app's `PF:EV {json}` log lines (cues with text, kind and priority; TTS start
