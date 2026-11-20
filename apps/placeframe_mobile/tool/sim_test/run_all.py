@@ -254,6 +254,11 @@ def mic_silence() -> None:
 _whisper = None
 
 
+# Whisper's voice activity filter (#132): without it, Whisper missed a short first cue after seconds of silence
+# ('Where would you like to go?' in 2 of 5 voice_feedback runs); with it, 13 saved runs pass (WER equal or lower).
+VAD = True
+
+
 def transcribe(wav: Path) -> list[dict]:
     """Words with times (faster-whisper "small", CPU, int8)."""
     global _whisper
@@ -276,7 +281,7 @@ def transcribe(wav: Path) -> list[dict]:
     a = np.clip(a, -p, p) * (0.9 / p)
     m = int(len(a) * 16000 / rate)
     x = np.interp(np.arange(m) * rate / 16000, np.arange(len(a)), a).astype(np.float32)
-    segs, _ = _whisper.transcribe(x, language="en", word_timestamps=True, vad_filter=False)
+    segs, _ = _whisper.transcribe(x, language="en", word_timestamps=True, vad_filter=VAD)
     return [{"start": round(wd.start, 2), "end": round(wd.end, 2), "word": wd.word} for s in segs for wd in s.words]
 
 
