@@ -66,7 +66,8 @@ def router_token() -> str | None:
         return None
     url = env["PLACEFRAME_URL"].rstrip("/") + "/auth/realms/placeframe-dev/protocol/openid-connect/token"
     form = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": env.get("PLACEFRAME_CLIENT_ID",
-                                   "placeframe-agents"), "client_secret": env["PLACEFRAME_CLIENT_SECRET"]}).encode()
+                                   "placeframe-agents"), "client_secret": env["PLACEFRAME_CLIENT_SECRET"],
+                                   "scope": "openid"}).encode()  # userinfo (the mapper's token check) needs openid
     with urllib.request.urlopen(urllib.request.Request(url, data=form), timeout=30) as r:
         j = json.loads(r.read())
     _token.update(t=j["access_token"], exp=time.time() + j.get("expires_in", 300))
