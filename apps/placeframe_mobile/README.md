@@ -156,10 +156,24 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
   and end; route requests, routes, re-routes, errors; speech results and the matched destination; certainty and
   guidance state). They are also useful in device logs (`adb logcat | grep PF:EV`).
 - **Emulator**: `tool/sim_test/emulator/start.sh` runs it headless in Docker (`pf-sim-emulator`, KVM through the
-  container's kvm group, 1.5 GB guest RAM and a 720x1600 screen, container capped at 4 GB; the speech check runs
+  container's kvm group, 2.5 GB guest RAM (the emulator's minimum for this image) and a 720x1600 screen, container capped at 5 GB without swap; the speech check runs
   only after the emulator has stopped, so the emulator, the build and Whisper never use memory at the same time), Android 14 with Google Play services
   (`system-images;android-34;google_apis_playstore;x86_64`); the AVD is in `~/pf_data/sim_test/avd`. The host's adb
   sees it as `emulator-5580`. `run_all.sh` stops it at the end (`docker rm -f pf-sim-emulator`).
+- **Through bin/heavy, few disk writes** (task #135): `run_all.py` (and `demo_video.py`) start themselves under
+  `bin/heavy --class android-emulator --mem 6G` (one such job at a time; it waits while the machine is loaded and
+  shows in the job report; `PF_SIM_NO_HEAVY=1` runs directly), and `start.sh` labels the container
+  `heavy.unit=$HEAVY_UNIT`, so heavy counts it and stops it with the job. A full run wrote 1.6-2.1 GB and read
+  4.4-7 GB (11-19: "128 GB" in the job report, read+written and counted twice by LVM; really ~55 GB read, ~9 GB
+  written in 16 emulator starts): `pm clear` before each test made the debug app
+  extract its 118 MB of Flutter assets again at every start, the 207 MB APK was installed on every run, and the
+  container at its 4 GB cap swapped and re-read `system.img` from the HDD. Now the tests clear the app's data but
+  keep `app_flutter/flutter_assets` (`clear_app()`), the APK is installed only when its SHA-1 changed (marker
+  `/data/local/tmp/pf_sim_apk.sha1`), the container has 5 GB without swap and `/tmp` on a tmpfs, and the demo
+  video deletes its screen recordings from the phone after pulling them. Now a full run writes 0.15 GB (0.46 GB
+  when the APK changed) and reads 2.1-3.9 GB, mostly one pass over `system.img` at the cold boot. The emulator
+  already ran with `-no-snapshot` (cold boot, no snapshot save) and reuses its userdata without wiping. Measure a run with the
+  container's `io.stat` (cgroup `system.slice/docker-<id>.scope`).
 - **Results**: `~/pf_data/sim_test/results/<time>/`: `results.md` (the table), `results.json`, `logcat.txt`,
   `requests.jsonl` (every request of the app), and per test `events.json`, `phone_audio.wav`, `transcript.json`,
   `tts_check.json`.

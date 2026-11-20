@@ -56,6 +56,8 @@ def main() -> None:
     ap.add_argument("--voice", default="kokoro:am_michael",
                     help="the synthetic user's voice: kokoro:<voice> (Kokoro-82M) or a Piper .onnx file")
     args = ap.parse_args()
+    if not args.recompose:
+        ra.under_heavy([str(Path(__file__).resolve()), *sys.argv[1:]])  # the emulator job runs through bin/heavy
     work = args.out.with_suffix("")
     work.mkdir(parents=True, exist_ok=True)
     res_dir = work / "results"
@@ -100,6 +102,7 @@ def main() -> None:
         for i, s in enumerate(segs):
             s["local"] = str(work / f"seg_{i}.mp4")
             ra.adb("pull", s["file"], s["local"], timeout=120)
+            ra.adb("shell", "rm", "-f", s["file"])  # not left on the emulator's data partition
     finally:
         done.set()
         ra.stop_emulator()

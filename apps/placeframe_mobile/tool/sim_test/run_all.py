@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import math
 import os
@@ -79,6 +80,42 @@ def adb(*args: str, check: bool = False, timeout: float = 60) -> str:
     if check and r.returncode != 0:
         raise RuntimeError(f"adb {' '.join(args)}: {r.stderr.strip()}")
     return r.stdout
+
+
+def clear_app() -> None:
+    """Clears the app's data like `pm clear`, but keeps the Flutter assets that a debug app extracts on its first
+    start (app_flutter/flutter_assets, 118 MB, and its res_timestamp marker): `pm clear` before every test made the
+    app write them again each time (task #135). Falls back to `pm clear` if run-as fails."""
+    script = (f"cd /data/data/{PACKAGE} && for f in * .[!.]*; do [ -e \"$f\" ] || continue; "
+              "[ \"$f\" = app_flutter ] || rm -rf \"$f\"; done; cd app_flutter 2>/dev/null && for f in * .[!.]*; do "
+              "[ -e \"$f\" ] || continue; case \"$f\" in flutter_assets|res_timestamp-*) ;; *) rm -rf \"$f\";; esac; "
+              "done; echo cleared")
+    if "cleared" not in adb("shell", f"run-as {PACKAGE} sh -c '{script}'"):
+        adb("shell", "pm", "clear", PACKAGE)
+        return
+    adb("shell", "rm", "-rf", f"/sdcard/Android/data/{PACKAGE}", f"/sdcard/Android/media/{PACKAGE}")
+
+
+def install_apk(apk: Path) -> None:
+    """Installs the APK unless the same one (by SHA-1) is installed already: an install writes its 200 MB again."""
+    sha = hashlib.sha1(apk.read_bytes()).hexdigest()
+    mark = "/data/local/tmp/pf_sim_apk.sha1"
+    if adb("shell", "pm", "path", PACKAGE).strip() and adb("shell", "cat", mark).strip() == sha:
+        print("APK already installed (same SHA-1)", flush=True)
+        return
+    adb("install", "-r", "-g", str(apk), check=True, timeout=300)
+    adb("shell", f"echo {sha} > {mark}")
+
+
+def under_heavy(argv: list[str]) -> None:
+    """Re-runs this command through bin/heavy (class android-emulator, one job at a time; a memory cap; waits while
+    the machine is loaded; shows in the job report) unless it runs there already. emulator/start.sh labels the
+    container with the job, so heavy stops it with the job. PF_SIM_NO_HEAVY=1: run directly."""
+    heavy = os.environ.get("PF_SIM_HEAVY", str(HOME / "github" / "jcl5m1" / "discord_agent" / "bin" / "heavy"))
+    if os.environ.get("HEAVY_UNIT") or os.environ.get("PF_SIM_NO_HEAVY") or not os.access(heavy, os.X_OK):
+        return
+    os.execv(heavy, [heavy, "--class", "android-emulator", "--mem", os.environ.get("PF_SIM_HEAVY_MEM", "6G"),
+                     "--name", "sim-test " + Path(argv[0]).stem, "--", sys.executable, "-u", *argv])
 
 
 def post(path: str, body: dict) -> dict:
@@ -375,7 +412,7 @@ class Runner:
     def launch(self, scenario: dict, pois: dict[str, list] | None = None) -> int:
         """Clears the app, sets the scenario and points, starts the app and localizing; returns the log mark."""
         adb("shell", "am", "force-stop", PACKAGE)
-        adb("shell", "pm", "clear", PACKAGE)
+        clear_app()
         mic_silence()
         for mid in (LAKEHOUSE, FAIRHILLS, "e45a5b33-6b33-4860-a1f0-eb7b3187dcb9"):
             post("/sim/pois", {"map_id": mid, "pois": (pois or {}).get(mid, [])})
@@ -615,7 +652,7 @@ def t_startup(rn: Runner, log: Log):
     post("/sim/scenario", {"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0]}})
     i = log.mark()
     adb("shell", "am", "force-stop", PACKAGE)
-    adb("shell", "pm", "clear", PACKAGE)
+    clear_app()
     adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
     login = log.wait_line("PF: auto-login ok", 40)
     maps = log.wait_line("PF: 3 maps:", 20)
@@ -729,6 +766,7 @@ def main() -> int:
     ap.add_argument("--only", help="comma-separated: " + ",".join(TESTS))
     ap.add_argument("--out", type=Path)
     a = ap.parse_args()
+    under_heavy([str(Path(__file__).resolve()), *sys.argv[1:]])
     started = dt.datetime.now().strftime("%Y-%m-%d_%H%M%S")
     out = a.out or HOME / "pf_data" / "sim_test" / "results" / started
     out.mkdir(parents=True, exist_ok=True)
@@ -747,7 +785,7 @@ def main() -> int:
     log = None
     try:
         time.sleep(20)  # booted, but the system services are still starting (2 GB guest)
-        adb("install", "-r", "-g", str(apk), check=True, timeout=300)
+        install_apk(apk)
         for cmd in (["settings", "put", "system", "screen_off_timeout", "1800000"], ["svc", "power", "stayon", "true"],
                     ["input", "keyevent", "KEYCODE_WAKEUP"], ["wm", "dismiss-keyguard"],
                     ["cmd", "media_session", "volume", "--stream", "3", "--set", "15"]):

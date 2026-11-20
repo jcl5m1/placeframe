@@ -19,7 +19,14 @@ docker image inspect pf-sim-emulator:local >/dev/null 2>&1 || docker build -t pf
 [ -f "$AVD_HOME/pfsim.ini" ] || "$HERE/create_avd.sh"
 if ! docker ps --format '{{.Names}}' | grep -qx "$NAME"; then
   docker rm -f "$NAME" >/dev/null 2>&1 || true
-  docker run -d --name "$NAME" --memory "${PF_SIM_DOCKER_MEMORY:-4g}" --network host --device /dev/kvm --group-add "$(getent group kvm | cut -d: -f3)" \
+  # Memory: the guest has 2.5 GB (the emulator's minimum for this image) and qemu ~1.3 GB; 5g leaves ~1 GB of file
+  # cache for system.img (with 4g it was re-read from the HDD several times per run). No swap for the container
+  # (--memory-swap = --memory): its pages went to the host swap file on the SSD. /tmp (netsim, crash db) is a
+  # small tmpfs instead of the container layer. Under bin/heavy (run_all.py starts itself there) the container
+  # carries the job's label: heavy counts it and stops it with the job.
+  MEM=${PF_SIM_DOCKER_MEMORY:-5g}
+  docker run -d --name "$NAME" --memory "$MEM" --memory-swap "$MEM" ${HEAVY_UNIT:+--label heavy.unit=$HEAVY_UNIT} \
+    --tmpfs /tmp:size=128m --network host --device /dev/kvm --group-add "$(getent group kvm | cut -d: -f3)" \
     --user "$(id -u):$(id -g)" -e PORT="$PORT" -e EMU_ARGS="${PF_SIM_EMU_ARGS:-}" \
     -v "$SDK:/sdk:ro" -v "$AVD_HOME:/avd" -v "$AUDIO:/audio" -v "$HERE/silence.wav:/silence.wav:ro" -v "$HERE/entrypoint.sh:/entrypoint.sh:ro" -v "$HOME/.android/adbkey.pub:/adbkey.pub:ro" \
     pf-sim-emulator:local /entrypoint.sh >/dev/null
