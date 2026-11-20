@@ -34,9 +34,9 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   the phone and speaks clock-face turns, stairs and hazard warnings, doors, room changes, arrival, off-route and
   wrong-way corrections and "position uncertain" through Android TTS with vibration patterns (`lib/voice.dart`,
   `Voice.kt`). Offline replay of recorded walks: `dart run tool/guidance_replay.dart` (placeframe-insta360
-  research/spoken_directions).
+  research/spoken_directions). The route API needs a sign-in: the tool sends the token in `PF_ROUTER_TOKEN`.
 - **Voice feedback** (task #127): in any voice input (Speak a destination, Points by voice, Rename), a phrase with
-  "feedback" or "report an issue" (also "report issue", "report a problem") is not a destination or a name: what
+  "feedback" or "report an issue" (also "feed back", "report issue", "report a problem") is not a destination or a name: what
   follows the keyword, or the whole phrase when nothing follows, goes out as an issue report with `source` voice
   (`lib/voice_feedback.dart`, through `IssueReporter`), and the app says "Thank you for giving feedback to help us
   improve." If it cannot be sent, the app says so and keeps the report on the phone; it is sent before the next one.
@@ -134,8 +134,10 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
   on the phone.
 - **Test server** (`tool/sim_test/sim_server.py`, port 8170, reached from the emulator as `10.0.2.2`): a test login
   and map list, the recorded answers, the floor plans of `~/pf_x5/viewer/maps`, points of interest in memory, and
-  routes from the real map-updater (its visualizer route planner on `127.0.0.1:8150`). No account or token is
-  used. Debug builds allow plain HTTP for this (`android/app/src/debug/AndroidManifest.xml`).
+  routes from the real map-updater (its visualizer route planner on `127.0.0.1:8150`). The app uses no account or
+  token here. The test server asks for the routes with a token of the agents' service account
+  (`~/.config/placeframe/agents_client.env`): the route planner needs a sign-in (task #132). Debug builds allow
+  plain HTTP for this (`android/app/src/debug/AndroidManifest.xml`).
 - **Test points of interest** come from the floor plans' object labels: at the lakehouse "stove", "sofa", "toilet",
   "my bed"; at Fairhills "fridge" (the refrigerator, main level), "toilet", "my bed" (`TEST_POIS` in `run_all.py`).
 - **Controls** are pressed through the accessibility tree, as TalkBack does (the app polls `GET /sim/command` in
