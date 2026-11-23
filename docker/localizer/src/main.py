@@ -29,7 +29,7 @@ from litestar.exceptions import HTTPException
 from litestar.openapi.config import OpenAPIConfig
 from litestar.openapi.spec import Server
 from litestar.params import Body
-from litestar.status_codes import HTTP_422_UNPROCESSABLE_ENTITY
+from litestar.status_codes import HTTP_409_CONFLICT, HTTP_422_UNPROCESSABLE_ENTITY
 from PIL import Image as PILImage, UnidentifiedImageError
 from core.transform import Float3, Float4, Transform
 from pydantic import BeforeValidator, Json
@@ -83,6 +83,17 @@ class LocalizationRequest(MultipartRequestModel):
     image: UploadFile
 
 
+def checked_load_map(id: UUID, metrics):
+    # A map whose files differ from the sha256 manifest of its build is refused (task #163; map.verify_map_files).
+    from .map import MapChanged
+
+    try:
+        return load_map(id, s3_client, settings.reconstructions_bucket, RECONSTRUCTIONS_DIR, metrics)
+    except MapChanged as e:
+        print(f"REFUSED: {e}")
+        raise HTTPException(status_code=HTTP_409_CONFLICT, detail=str(e)) from e
+
+
 # Query images come from any signed-in user. Phones send JPEG, at most 1920 x 1080 so far (2,484 recorded queries,
 # 2026-11-16 to 11-18, largest 367 KB); larger or other formats are refused before any decoder parses them (task #162).
 QUERY_FORMATS = {"JPEG", "PNG"}
@@ -124,7 +135,7 @@ async def localize_image(
 
     for id in data.reconstruction_ids:
         if id not in _maps:
-            _maps[id] = load_map(id, s3_client, settings.reconstructions_bucket, RECONSTRUCTIONS_DIR, data.metrics[id])
+            _maps[id] = checked_load_map(id, data.metrics[id])
 
         try:
             assert calibration is not None  # CODEGEN-guarded; runtime always has it
@@ -181,7 +192,7 @@ async def localize_tracked(
     results: list[tuple[UUID, Tracker, FrameResult, int]] = []
     for id in data.reconstruction_ids:
         if id not in _maps:
-            _maps[id] = load_map(id, s3_client, settings.reconstructions_bucket, RECONSTRUCTIONS_DIR, data.metrics[id])
+            _maps[id] = checked_load_map(id, data.metrics[id])
         tracker = _sessions.get(data.session_id, str(id))
         assert calibration is not None  # CODEGEN-guarded; runtime always has it
         # On a worker thread: one request's CPU work (decoding, pose estimation) overlaps another's GPU work, and

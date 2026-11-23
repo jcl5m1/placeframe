@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping, cast
@@ -39,6 +43,35 @@ class Map:
     map_metrics: RawMapMetrics
 
 
+# sha256 manifests of the maps, written outside MinIO right after each build (placeframe-insta360
+# ops/map_manifest.py, task #163). A map whose files differ from its manifest is not loaded: someone changed it
+# after the build. A map without a manifest (built minutes ago) loads, with a warning.
+MAP_MANIFESTS = Path(os.environ.get("MAP_MANIFESTS_DIR", "/etc/placeframe/map_manifests"))
+
+
+class MapChanged(Exception):
+    pass
+
+
+def verify_map_files(id: UUID, files: dict[str, Path]) -> bool:
+    """files: object name under <id>/ -> local copy. True when checked, False when there is no manifest."""
+    manifest_path = MAP_MANIFESTS / f"{id}.json"
+    if not manifest_path.is_file():
+        print(f"map {id}: no sha256 manifest yet; loaded unchecked")
+        return False
+    objects = json.loads(manifest_path.read_text())["objects"]
+    for rel, local in files.items():
+        entry = objects.get(rel)
+        h = hashlib.sha256()
+        with open(local, "rb") as f:
+            for chunk in iter(lambda: f.read(8 << 20), b""):
+                h.update(chunk)
+        if entry is None or entry["sha256"] != h.hexdigest():
+            local.unlink(missing_ok=True)
+            raise MapChanged(f"map {id}: {rel} differs from its manifest; the map is not loaded")
+    return True
+
+
 def load_map(
     id: UUID,
     s3_client: S3Client,
@@ -46,6 +79,7 @@ def load_map(
     reconstructions_dir: Path,
     raw_metrics: ReconstructionMetrics,
 ) -> Map:
+    downloaded: dict[str, Path] = {}
     for page in s3_client.get_paginator("list_objects_v2").paginate(Bucket=reconstruction_bucket, Prefix=f"{id}/"):
         for obj in page.get("Contents", []):
             key = obj["Key"]  # type: ignore
@@ -65,7 +99,9 @@ def load_map(
             local_path.parent.mkdir(parents=True, exist_ok=True)
             print(f"Downloading s3://{reconstruction_bucket}/{key} to {local_path}")
             s3_client.download_file(reconstruction_bucket, key, str(local_path))
+            downloaded[key[len(str(id)) :].lstrip("/")] = local_path
 
+    verify_map_files(id, downloaded)
     reconstruction_path = reconstructions_dir / str(id)
     reconstruction = Reconstruction(str(reconstruction_path / "sfm_model"))
     ordered_image_ids: list[int] = sorted(cast(Mapping[int, Any], reconstruction.images).keys())
