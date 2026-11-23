@@ -1,4 +1,4 @@
-# Front door for Tailscale Serve/Funnel (tailscale -> 127.0.0.1:58082 -> gateway 127.0.0.1:58081).
+# Front door for Tailscale Serve/Funnel and the Cloudflare Tunnel (-> 127.0.0.1:58082 -> gateway 127.0.0.1:58081).
 # Tailscale adds Tailscale-User-Login only for tailnet clients and Tailscale-Funnel-Request for
 # public Funnel clients, so admin UIs are reachable from the tailnet but 403 from the internet.
 # /internal/* (the worker lease API) is only used inside Docker (api:8000), so it is blocked from outside too.
@@ -13,6 +13,17 @@
 http://:58082 {
 	bind 127.0.0.1
 
+	# The Cloudflare Tunnel (placeframe.lgitech.net, cloudflared) also connects here, from 127.0.0.1. Its requests are
+	# public: Cloudflare sets Cf-Connecting-IP on every one (a client cannot remove it). Drop any Tailscale identity
+	# headers the client sent (they would pass the tailnet-only checks below) and mark the request like a Funnel one,
+	# so this filter and the project server treat it as coming from the internet (task #162).
+	@cloudflare header Cf-Connecting-IP *
+	request_header @cloudflare -Tailscale-User-Login
+	request_header @cloudflare -Tailscale-User-Name
+	request_header @cloudflare -Tailscale-User-Profile-Pic
+	request_header @cloudflare -Tailscale-Headers-Info
+	request_header @cloudflare -Tailscale-App-Capabilities
+	request_header @cloudflare Tailscale-Funnel-Request cloudflare
 
 	# Map updater (resumable .insv uploads -> merge into an existing map). Requires a Placeframe login.
 	# Project pages (one server, mapper/server.py on 8150, which decides per route what is public, tailnet-only or
