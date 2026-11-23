@@ -95,4 +95,7 @@ app = create_litestar_app(
     ],
     openapi_config,
     middleware,
+    # Local patch: 4 GiB. Merged map captures (POST /capture_sessions) grow with each recording and passed
+    # the 1 GiB default (1.11 GB, task #165). The tar part is spooled to disk and streamed to MinIO, not held in RAM.
+    request_max_body_size=4 * 1024 * 1024 * 1024,
 )

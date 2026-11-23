@@ -72,6 +72,9 @@ def create_litestar_app(
     # opt out — required when the caller has already called dictConfig() and
     # would have its handlers clobbered by Litestar's default queue-based setup.
     logging_config: BaseLoggingConfig | EmptyType | None = Empty,
+    # Larger bodies get 413. Multipart file parts are spooled to disk (1 MB in RAM), so a large limit does not
+    # hold the body in memory.
+    request_max_body_size: int = 1024 * 1024 * 1024,
 ) -> Litestar:
     openapi_config.operation_id_creator = use_handler_name
 
@@ -79,7 +82,7 @@ def create_litestar_app(
         [root, health_check, *route_handlers],
         openapi_config=openapi_config,
         middleware=middleware,
-        request_max_body_size=1024 * 1024 * 1024,
+        request_max_body_size=request_max_body_size,
         exception_handlers={HTTPException: log_http_exception, Exception: log_unhandled_exception},
         logging_config=logging_config,
     )
