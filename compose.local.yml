@@ -54,6 +54,9 @@ services:
     # localization metrics, regression tests and per-client load simulation (placeframe-insta360/replay_localizations.py).
     # Unset LOCALIZATION_RECORD_DIR to disable.
     environment:
+      # MinIO: its own user (task #163), read and write on dev-captures and dev-reconstructions only.
+      MINIO_ACCESS_KEY: "${MINIO_API_ACCESS_KEY:?err}"
+      MINIO_SECRET_KEY: "${MINIO_API_SECRET_KEY:?err}"
       LOCALIZATION_RECORD_DIR: /recordings
       LOCALIZER_TRACK_URLS: "http://localizer:8000,http://localizer:8001,http://localizer:8002"
       # Reap leases whose worker stopped heart-beating (workers refresh every minute) after 10 min, so jobs
@@ -73,6 +76,9 @@ services:
     # pycolmap built with CUDA (GPU bundle adjustment via Ceres/cuDSS). Built locally; remove to go back upstream.
     image: placeframe-worker:local
     environment:
+      # MinIO: its own user (task #163): read dev-captures, read and write (no delete) dev-reconstructions.
+      MINIO_ACCESS_KEY: "${MINIO_RECONSTRUCTOR_ACCESS_KEY:?err}"
+      MINIO_SECRET_KEY: "${MINIO_RECONSTRUCTOR_SECRET_KEY:?err}"
       # The home worker is not preempted: skip stage checkpoint uploads (rented fleet workers keep them on).
       RECONSTRUCTOR_CHECKPOINTS: "0"
       # Keep each build's features and matches so a later merge into the map reuses them (only the new recording's
@@ -106,6 +112,9 @@ services:
     logging: *bounded-logs
     extra_hosts: ["${PUBLIC_DOMAIN:?err}:172.17.0.1"]
     environment:
+      # MinIO: its own user (task #163), read-only on dev-reconstructions.
+      MINIO_ACCESS_KEY: "${MINIO_LOCALIZER_ACCESS_KEY:?err}"
+      MINIO_SECRET_KEY: "${MINIO_LOCALIZER_SECRET_KEY:?err}"
       LOCALIZER_TRACK_WORKERS: "2"
     # Three localizer processes on one GPU (ports 8000-8002): the API sends each tracked session to one of them
     # (LOCALIZER_TRACK_URLS); single-frame requests use 8000. Each request is CPU-bound in Python, so one process
@@ -155,6 +164,9 @@ services:
     restart: unless-stopped
   loki:
     restart: unless-stopped
+    environment:  # MinIO: its own user (task #163), the loki bucket only
+      MINIO_ACCESS_KEY: "${MINIO_LOKI_ACCESS_KEY:?err}"
+      MINIO_SECRET_KEY: "${MINIO_LOKI_SECRET_KEY:?err}"
   postgres:
     restart: unless-stopped
     # #56 step 0: admin ports only on this machine (the gateway serves them to the tailnet); no debugger port.
