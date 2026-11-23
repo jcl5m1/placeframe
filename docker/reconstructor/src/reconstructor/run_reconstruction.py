@@ -108,7 +108,9 @@ def run_reconstruction(
     print(f"Downloaded capture session archive, size: {len(bytes)} bytes")
     # Download and validate capture session manifest
     with tarfile.open(fileobj=BytesIO(bytes), mode="r:*") as tar:
-        tar.extractall(path=CAPTURE_SESSION_DIRECTORY)
+        # A capture is uploaded by any signed-in user: the "data" filter refuses absolute paths, "..", links out of
+        # the folder and device files (Python 3.13 extracts everything by default), task #162.
+        tar.extractall(path=CAPTURE_SESSION_DIRECTORY, filter="data")
 
     with open(CAPTURE_SESSION_DIRECTORY / "manifest.json", "rb") as file:
         capture_session_manifest = CaptureSessionManifest.model_validate_json(file.read().decode("utf-8"))

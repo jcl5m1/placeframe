@@ -83,6 +83,28 @@ class LocalizationRequest(MultipartRequestModel):
     image: UploadFile
 
 
+# Query images come from any signed-in user. Phones send JPEG, at most 1920 x 1080 so far (2,484 recorded queries,
+# 2026-11-16 to 11-18, largest 367 KB); larger or other formats are refused before any decoder parses them (task #162).
+QUERY_FORMATS = {"JPEG", "PNG"}
+QUERY_MAX_SIDE, QUERY_MAX_PIXELS, QUERY_MAX_BYTES = 8192, 40_000_000, 20 << 20
+
+
+def check_query_image(image: bytes) -> None:
+    def refuse(why: str):
+        return HTTPException(status_code=HTTP_422_UNPROCESSABLE_ENTITY, detail=f"The image could not be read: {why}")
+
+    if len(image) > QUERY_MAX_BYTES:
+        raise refuse(f"larger than {QUERY_MAX_BYTES >> 20} MB")
+    try:
+        with PILImage.open(BytesIO(image), formats=sorted(QUERY_FORMATS)) as img:  # reads the header only
+            w, h = img.size
+            img.verify()
+    except (UnidentifiedImageError, OSError, PILImage.DecompressionBombError) as e:
+        raise refuse("JPEG or PNG only") from e
+    if max(w, h) > QUERY_MAX_SIDE or w * h > QUERY_MAX_PIXELS:
+        raise refuse(f"{w} x {h} is larger than {QUERY_MAX_SIDE} pixels a side or {QUERY_MAX_PIXELS // 10**6} MP")
+
+
 @post("/localization", operation_class=MultipartRequestOperation)
 async def localize_image(
     data: Annotated[LocalizationRequest, Body(media_type=RequestEncodingType.MULTI_PART)],
@@ -95,6 +117,7 @@ async def localize_image(
     from .tracked import release_gpu_memory
 
     image = await data.image.read()
+    check_query_image(image)
 
     localizations: list[Localization] = []
     errors: list[str] = []
@@ -154,10 +177,7 @@ async def localize_tracked(
     odom_from_camera = pose_from_quaternion([t.x, t.y, t.z], [q.x, q.y, q.z, q.w])
     if not data.reconstruction_ids:
         raise HTTPException(status_code=HTTP_422_UNPROCESSABLE_ENTITY, detail="No reconstructions to localize against")
-    try:
-        PILImage.open(BytesIO(image)).verify()
-    except (UnidentifiedImageError, OSError) as e:
-        raise HTTPException(status_code=HTTP_422_UNPROCESSABLE_ENTITY, detail="The image could not be read") from e
+    check_query_image(image)
     results: list[tuple[UUID, Tracker, FrameResult, int]] = []
     for id in data.reconstruction_ids:
         if id not in _maps:
