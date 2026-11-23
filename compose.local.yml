@@ -12,7 +12,10 @@ services:
   gateway:
     restart: unless-stopped
     logging: *bounded-logs
-    ports:
+    # Both ports on this machine only (task #163): the funnel filter (58082) is the only way in from outside. 58080
+    # was open on every interface and skipped the filter's tailnet-only rules.
+    ports: !override
+      - "127.0.0.1:${GATEWAY_PORT:?err}:8443"
       - "127.0.0.1:58081:8080"
 
   # MinIO deleted minio/minio and minio/mc from Docker Hub (and Quay) in Sept 2026, so the
