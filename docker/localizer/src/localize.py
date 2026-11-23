@@ -31,9 +31,11 @@ from torch import Tensor, cuda, inference_mode, manual_seed, topk  # type: ignor
 from .build_metrics import build_localization_metrics
 from core.calibration import CalibrationArtifact
 from .map import Map
+from .pose_gate import PoseGate
 from .torch_ops import amax, from_numpy, matmul, permute, stack, to, transpose
 
 DEVICE = "cuda" if cuda.is_available() else "cpu"
+POSE_GATE = PoseGate.from_environment()
 
 
 # Seeded each call so localization_evaluations cache rows keyed on pipeline_version are
@@ -62,6 +64,7 @@ def load_models():
     from neural_networks.models import load_aliked, load_DIR, load_lightglue
 
     print(f"Using device: {DEVICE}")
+    print(f"Pose gate ({'on' if POSE_GATE.active else 'off'}): {POSE_GATE}")
 
     global global_descriptor_extractor, local_feature_extractor, local_feature_matcher
     global_descriptor_extractor = make_global_descriptor_extractor(load_DIR(DEVICE))
@@ -235,6 +238,20 @@ def localize_image_against_reconstruction(
             f"loose={metrics.confidence_loose:.3f} (min {calibration.loose_min}), "
             f"tight={metrics.confidence_tight:.3f} (min {calibration.tight_min})"
         )
+
+    # Plausibility gate (LOCALIZER_POSE_GATE, pose_gate.py; off when unset): refuses a confident pose whose inliers
+    # cover a small part of the image, or that lies far from every retrieved image with a low inlier ratio, the
+    # marks of a place mistaken for another (task #160).
+    if POSE_GATE.active:
+        refusals = POSE_GATE.refusals(
+            num_inliers=metrics.num_inliers,
+            num_correspondences=metrics.num_correspondences,
+            coverage=metrics.inlier_coverage,
+            camera_centre=-cam_from_world.rotation.matrix().T @ asarray(cam_from_world.translation),
+            retrieved_centres=vstack([map.images[image_id].projection_center() for image_id in matched_image_ids]),
+        )
+        if refusals:
+            raise LocalizationError(f"Pose not plausible ({metrics.num_inliers} inliers): " + "; ".join(refusals))
 
     timings["total"] = perf_counter() - t0
     print("localize timings(ms): " + " ".join(f"{k}={v * 1000:.0f}" for k, v in timings.items()))
