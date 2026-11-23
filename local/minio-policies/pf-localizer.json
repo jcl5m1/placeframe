@@ -12,6 +12,22 @@
     "arn:aws:s3:::dev-reconstructions",
     "arn:aws:s3:::dev-reconstructions/*"
    ]
+  },
+  {
+   "Effect": "Deny",
+   "Action": [
+    "s3:DeleteObjectVersion",
+    "s3:PutBucketVersioning",
+    "s3:PutLifecycleConfiguration",
+    "s3:DeleteBucket",
+    "s3:PutBucketPolicy",
+    "s3:DeleteBucketPolicy",
+    "s3:PutObjectRetention",
+    "s3:BypassGovernanceRetention"
+   ],
+   "Resource": [
+    "arn:aws:s3:::*"
+   ]
   }
  ]
 }
