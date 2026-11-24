@@ -50,6 +50,7 @@ WORK_DIR = Path("/tmp/reconstruction")
 CAPTURE_SESSION_DIRECTORY = WORK_DIR / "capture_session"
 LOCATION_FILE = "location.json"
 PERSON_MASK_SUFFIX = ".mask.png"
+WORK_DIR_OWNER = ".reconstruction_id"
 
 global_descriptor_extractor: Callable[[Tensor], TT[RetrievalDim]]
 local_feature_extractor: Callable[[Tensor], LocalFeatureOutput]
@@ -95,10 +96,7 @@ def run_reconstruction(
         minio_secret_key=settings.minio_secret_key,
     )
 
-    # Start from an empty work folder: files of the previous job (its capture, intermediate artifacts) would
-    # otherwise remain and be read as this job's (a leftover reuse.json made a build reuse another map's features).
-    rmtree(WORK_DIR, ignore_errors=True)
-    CAPTURE_SESSION_DIRECTORY.mkdir(parents=True)
+    prepare_work_dir(reconstruction_id)
 
     publisher.set_phase(ReconstructionStatus.DOWNLOADING)
     print(
@@ -331,6 +329,7 @@ def run_reconstruction(
         raise RuntimeError("No model was created")
 
     publisher.set_phase(ReconstructionStatus.UPLOADING)
+    check_work_dir(reconstruction_id)
     for file_path in sfm_output_path.rglob("*"):
         if file_path.is_file():
             _put_artifact(
@@ -379,6 +378,32 @@ def _renumber_matches(matches: dict[tuple[str, str], tuple[Any, Any]], renumbere
         keep = (index_a >= 0) & (index_b >= 0)
         out[(a, b)] = (index_a[keep], index_b[keep])
     return out
+
+
+# Every build starts from an empty work folder. The capture is unpacked there and its files are read by name
+# (location.json, reuse.json, person masks, frames, images): a file left by an earlier build would be read as this
+# build's. Until 2026-11-17 the folder was never emptied: a lakehouse build stored a Fairhills Ct recording's
+# location.json and was placed 115 km away, and test builds reused another map's features through a leftover
+# reuse.json (tasks #166, #167). A folder that cannot be emptied stops the build instead of being built in.
+def prepare_work_dir(reconstruction_id: object, work_dir: Path = WORK_DIR) -> None:
+    if work_dir.exists() or work_dir.is_symlink():
+        if work_dir.is_symlink() or not work_dir.is_dir():
+            work_dir.unlink()
+        else:
+            rmtree(work_dir)  # errors raise: never build in a folder that still holds another build's files
+    if work_dir.exists():
+        raise RuntimeError(f"work folder {work_dir} could not be emptied; refusing to build in it")
+    (work_dir / CAPTURE_SESSION_DIRECTORY.name).mkdir(parents=True)
+    (work_dir / WORK_DIR_OWNER).write_text(str(reconstruction_id))
+
+
+# Before a build's results leave the worker: the work folder is still this build's (no other job in the same
+# container emptied or took it over meanwhile).
+def check_work_dir(reconstruction_id: object, work_dir: Path = WORK_DIR) -> None:
+    owner = work_dir / WORK_DIR_OWNER
+    found = owner.read_text() if owner.exists() else None
+    if found != str(reconstruction_id):
+        raise RuntimeError(f"work folder {work_dir} belongs to build {found}, not {reconstruction_id}")
 
 
 def _store_capture_location(
