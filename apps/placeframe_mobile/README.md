@@ -35,6 +35,13 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   wrong-way corrections and "position uncertain" through Android TTS with vibration patterns (`lib/voice.dart`,
   `Voice.kt`). Offline replay of recorded walks: `dart run tool/guidance_replay.dart` (placeframe-insta360
   research/spoken_directions). The route API needs a sign-in: the tool sends the token in `PF_ROUTER_TOKEN`.
+- **What to test** (tasks #64, #236): Settings > What to test lists the checks the agents need on a real phone,
+  for the place you are at (lakehouse, Fairhills, anywhere). The list comes from the map-updater
+  (`GET <mapper>/device-tests?place=`, placeframe-insta360 `mapper/device_tests.json`). Each test has its steps and
+  the expected result, and Passed / Problem / Skip buttons; a result goes to the agent that owns the task. **Start
+  this test with spoken steps** speaks the test one step at a time through the directions' voice, so it works with
+  TalkBack, with the screen off and while you walk. A bar over every tab shows the step, with Repeat, Back, Next
+  step and Stop. The start is recorded on the map-updater, so each walk is matched to its test.
 - **Voice feedback** (task #127): in any voice input (Speak a destination, Points by voice, Rename), a phrase with
   "feedback" or "report an issue" (also "feed back", "report issue", "report a problem") is not a destination or a name: what
   follows the keyword, or the whole phrase when nothing follows, goes out as an issue report with `source` voice
@@ -76,6 +83,8 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
 | `lib/poi_view.dart` | Add point, Points by voice, My points |
 | `lib/walk_replay.dart` | Walk replay: smoothed walk height, play head, player controls |
 | `lib/voice.dart` | TTS, speech recognition, vibration (Android: `Voice.kt`) |
+| `lib/device_tests.dart` | Settings > What to test: the device tests, their steps and the result buttons |
+| `lib/test_guide.dart` | The spoken test guide and its bar over every tab |
 | `lib/voice_feedback.dart` | Voice feedback: the keyword match, the report, the spoken thanks, reports kept offline |
 | `lib/issue_report.dart` | Report an issue (top bar button, Settings): text, screenshot of the app, screen, map, version, device, last log lines and errors → `<map-updater>/issues` (`source` app or voice) |
 | `android/.../ArFrameStreamer.kt` | ARCore session without a view (offscreen EGL), CPU image → JPEG |
