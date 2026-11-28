@@ -15,6 +15,7 @@ import 'ar_frames.dart';
 import 'auth.dart';
 import 'capture.dart';
 import 'config.dart';
+import 'device_tests.dart';
 import 'floorplan.dart';
 import 'geo.dart';
 import 'guidance.dart';
@@ -1183,6 +1184,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           onChanged: (v) => double.tryParse(v) != null ? set(double.parse(v)) : null,
         );
     return ListView(padding: const EdgeInsets.all(16), children: [
+      // The tests the agents need on this phone (#64), first on the page.
+      FilledButton.icon(
+          icon: const Icon(Icons.checklist),
+          label: const Text('What to test'),
+          onPressed: () => Navigator.of(context)
+              .push(MaterialPageRoute<void>(builder: (_) => const DeviceTestsScreen()))),
+      const SizedBox(height: 12),
       Text('Server: ${c.serverUrl}\nUser: ${c.username}'),
       TextFormField(initialValue: c.realm, decoration: const InputDecoration(labelText: 'Keycloak realm'), onChanged: (v) => c.realm = v),
       TextFormField(initialValue: c.clientId, decoration: const InputDecoration(labelText: 'Client id'), onChanged: (v) => c.clientId = v),

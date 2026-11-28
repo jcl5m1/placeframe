@@ -1,0 +1,265 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'issue_report.dart';
+
+// What to test (task #64): the checks the agents need on the real phone, from the map-updater
+// (GET <mapperUrl>/device-tests?place=..., mapper/device_tests.py). Settings > What to test shows the list for the
+// place the user is at; each test has steps, the expected result, and Passed / Problem / Skip buttons. A result goes
+// to the map-updater (POST <mapperUrl>/device-tests/<id>/result), which tells the agent that owns the test's task.
+
+class DeviceTest {
+  DeviceTest(this.json);
+  final Map<String, dynamic> json;
+  String get id => json['id'] as String;
+  String get title => json['title'] as String? ?? id;
+  int? get task => json['task'] as int?;
+  List<String> get places => [for (final p in json['places'] as List? ?? const ['any']) p as String];
+  List<String> get steps => [for (final s in json['steps'] as List? ?? const []) s as String];
+  String get expect => json['expect'] as String? ?? '';
+  String get status => json['status'] as String? ?? 'open';
+  String get lastNote => ((json['last'] as Map?)?['note'] as String?) ?? '';
+}
+
+class DeviceTestsClient {
+  DeviceTestsClient({required this.baseUrl, required this.token, http.Client? client})
+      : _client = client ?? http.Client();
+  final String Function() baseUrl;
+  final Future<String> Function() token;
+  final http.Client _client;
+  static const timeout = Duration(seconds: 20);
+
+  static DeviceTestsClient? fromReporter() {
+    final r = IssueReporter.maybe;
+    return r == null ? null : DeviceTestsClient(baseUrl: r.baseUrl, token: r.token);
+  }
+
+  bool get available => baseUrl().isNotEmpty;
+
+  Future<({List<DeviceTest> tests, List<String> places})> list(String place) async {
+    final r = await _client
+        .get(Uri.parse('${baseUrl()}/device-tests?place=${Uri.encodeQueryComponent(place)}'),
+            headers: {'Authorization': 'Bearer ${await token()}'})
+        .timeout(timeout);
+    if (r.statusCode != 200) throw HttpException('error ${r.statusCode}');
+    final j = jsonDecode(r.body) as Map<String, dynamic>;
+    return (
+      tests: [for (final t in j['tests'] as List) DeviceTest(Map<String, dynamic>.from(t as Map))],
+      places: [for (final p in j['places'] as List? ?? const []) p as String],
+    );
+  }
+
+  Future<void> result(String id, String result, String note) async {
+    final r = await _client
+        .post(Uri.parse('${baseUrl()}/device-tests/$id/result'),
+            headers: {'Authorization': 'Bearer ${await token()}', 'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'result': result,
+              'note': note,
+              'app_version': IssueReporter.version,
+              'map_id': IssueReporter.maybe?.mapId,
+            }))
+        .timeout(timeout);
+    if (r.statusCode != 200) throw HttpException('error ${r.statusCode}');
+  }
+}
+
+const placeKey = 'pf_device_tests_place';
+const statusText = {'open': 'To test', 'problem': 'Problem reported', 'skipped': 'Skipped', 'passed': 'Passed'};
+
+String placeName(String p) => p == 'any' ? 'Anywhere' : p[0].toUpperCase() + p.substring(1);
+
+class DeviceTestsScreen extends StatefulWidget {
+  const DeviceTestsScreen({super.key, this.client});
+  final DeviceTestsClient? client; // tests; default: the issue reporter's server and login
+
+  @override
+  State<DeviceTestsScreen> createState() => _DeviceTestsScreenState();
+}
+
+class _DeviceTestsScreenState extends State<DeviceTestsScreen> {
+  late final DeviceTestsClient? _client = widget.client ?? DeviceTestsClient.fromReporter();
+  String _place = 'lakehouse';
+  List<DeviceTest> _tests = [];
+  List<String> _places = ['lakehouse'];
+  String? _error;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    () async {
+      _place = (await SharedPreferences.getInstance()).getString(placeKey) ?? 'lakehouse';
+      await _load();
+    }();
+  }
+
+  Future<void> _load() async {
+    final c = _client;
+    if (c == null || !c.available) {
+      setState(() {
+        _loading = false;
+        _error = 'Set the Map-updater URL in Settings first.';
+      });
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      final r = await c.list(_place);
+      setState(() {
+        _tests = r.tests;
+        _places = {...r.places.where((p) => p != 'any'), _place}.toList()..sort();
+        _error = null;
+      });
+    } catch (e) {
+      setState(() => _error = 'Could not load the tests: $e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final open = _tests.where((t) => t.status != 'passed').length;
+    return Scaffold(
+      appBar: AppBar(title: const Text('What to test'), actions: [
+        IconButton(tooltip: 'Refresh the list', onPressed: _load, icon: const Icon(Icons.refresh)),
+      ]),
+      body: ListView(padding: const EdgeInsets.all(12), children: [
+        Row(children: [
+          const Text('Where are you?  '),
+          DropdownButton<String>(
+            value: _place,
+            items: [for (final p in _places) DropdownMenuItem(value: p, child: Text(placeName(p)))],
+            onChanged: (p) async {
+              if (p == null) return;
+              (await SharedPreferences.getInstance()).setString(placeKey, p);
+              setState(() => _place = p);
+              await _load();
+            },
+          ),
+        ]),
+        Semantics(
+          liveRegion: true,
+          child: Text(_loading
+              ? 'Loading…'
+              : _error ?? '$open of ${_tests.length} tests to do here. Tests for other places are not shown.'),
+        ),
+        const SizedBox(height: 8),
+        for (final t in _tests)
+          Card(
+            child: ListTile(
+              title: Text(t.title),
+              subtitle: Text('${statusText[t.status] ?? t.status}${t.task != null ? ' · task #${t.task}' : ''}'),
+              leading: Icon(switch (t.status) {
+                'passed' => Icons.check_circle,
+                'problem' => Icons.error,
+                'skipped' => Icons.remove_circle_outline,
+                _ => Icons.radio_button_unchecked,
+              }, color: switch (t.status) {
+                'passed' => Colors.green,
+                'problem' => Colors.redAccent,
+                _ => null,
+              }),
+              onTap: () async {
+                final changed = await Navigator.of(context).push<bool>(
+                    MaterialPageRoute(builder: (_) => DeviceTestScreen(test: t, client: _client!)));
+                if (changed == true) await _load();
+              },
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
+class DeviceTestScreen extends StatefulWidget {
+  const DeviceTestScreen({super.key, required this.test, required this.client});
+  final DeviceTest test;
+  final DeviceTestsClient client;
+
+  @override
+  State<DeviceTestScreen> createState() => _DeviceTestScreenState();
+}
+
+class _DeviceTestScreenState extends State<DeviceTestScreen> {
+  final _note = TextEditingController();
+  bool _sending = false;
+  String _message = '';
+
+  Future<void> _send(String result) async {
+    if (result == 'problem' && _note.text.trim().isEmpty) {
+      setState(() => _message = 'Write what went wrong first.');
+      return;
+    }
+    setState(() {
+      _sending = true;
+      _message = 'Sending…';
+    });
+    try {
+      await widget.client.result(widget.test.id, result, _note.text.trim());
+      if (!mounted) return;
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      setState(() => _message = 'Not sent: $e');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.test;
+    final style = Theme.of(context).textTheme;
+    return Scaffold(
+      appBar: AppBar(title: Text(t.title)),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        Text('Where: ${t.places.map(placeName).join(', ')}${t.task != null ? ' · task #${t.task}' : ''}',
+            style: style.bodySmall),
+        const SizedBox(height: 12),
+        Text('Steps', style: style.titleMedium),
+        for (final (i, s) in t.steps.indexed)
+          Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: Text('${i + 1}. $s', style: style.bodyLarge)),
+        const SizedBox(height: 12),
+        Text('Expected result', style: style.titleMedium),
+        Text(t.expect, style: style.bodyLarge),
+        if (t.lastNote.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text('Your last note: ${t.lastNote}', style: style.bodySmall),
+        ],
+        const SizedBox(height: 16),
+        TextField(
+            controller: _note,
+            minLines: 2,
+            maxLines: 6,
+            decoration: const InputDecoration(
+                labelText: 'Note (what you saw)', helperText: 'Needed for Problem. Optional for the others.')),
+        const SizedBox(height: 12),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          FilledButton.icon(
+              onPressed: _sending ? null : () => _send('passed'),
+              icon: const Icon(Icons.check),
+              label: const Text('Passed')),
+          FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+              onPressed: _sending ? null : () => _send('problem'),
+              icon: const Icon(Icons.error_outline),
+              label: const Text('Problem')),
+          OutlinedButton(onPressed: _sending ? null : () => _send('skipped'), child: const Text('Skip')),
+        ]),
+        Semantics(liveRegion: true, child: Text(_message)),
+      ]),
+    );
+  }
+}
