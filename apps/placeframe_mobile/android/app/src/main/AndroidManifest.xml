@@ -10,11 +10,14 @@
         android:label="placeframe_mobile"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <!-- No android:taskAffinity="" here: AppAuth's AuthorizationManagementActivity (singleTask, the package's
+             affinity) must find the sign-in in this task when the browser redirects to
+             org.outernet.placeframe:/oauth2redirect. With an empty affinity it starts a new instance that has no
+             stored request ("No stored state - unable to handle response") and the code is never exchanged. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:taskAffinity=""
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true"
