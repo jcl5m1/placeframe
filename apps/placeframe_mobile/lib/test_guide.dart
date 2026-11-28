@@ -1,0 +1,132 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'device_tests.dart';
+
+// The spoken test guide (task #236): the user picks a test in Settings > What to test and starts it. The guide then
+// speaks the test, step by step, through the app's speech queue (the same voice as the directions, so it works with
+// the screen off and while walking). A bar on top of every tab shows the step and has Repeat, Back, Next step and
+// Stop buttons for TalkBack. After the last step it speaks the expected result and opens the result page. The start
+// is sent to the map-updater, so each walk is matched to the test it was for.
+class TestGuide extends ChangeNotifier {
+  TestGuide._();
+  static final instance = TestGuide._();
+
+  // Set by the app: speaks a text (the Localize screen's speech queue), and shows the result page of a test.
+  void Function(String text) say = (_) {};
+  void Function(DeviceTest test, String? started)? onFinished;
+  void Function()? onStarted; // e.g. go to the Localize tab, where the steps happen
+
+  DeviceTest? test;
+  int step = 0; // index into test.steps
+  String? started; // the server's start time (ISO), or null when the start could not be sent
+
+  bool get active => test != null;
+  int get count => test?.steps.length ?? 0;
+  bool get last => step >= count - 1;
+
+  static String intro(DeviceTest t) =>
+      'Test: ${t.title}. ${t.steps.length} ${t.steps.length == 1 ? 'step' : 'steps'}. '
+      'Expected result: ${t.expect}';
+
+  static String stepText(DeviceTest t, int i) => 'Step ${i + 1} of ${t.steps.length}. ${t.steps[i]}';
+
+  static String allSteps(DeviceTest t) =>
+      [intro(t), for (var i = 0; i < t.steps.length; i++) stepText(t, i)].join(' ');
+
+  Future<void> start(DeviceTest t, DeviceTestsClient? client) async {
+    test = t;
+    step = 0;
+    started = null;
+    notifyListeners();
+    onStarted?.call();
+    say('${intro(t)} ${t.steps.isEmpty ? '' : stepText(t, 0)} Tap Next step when you are ready for the next step.');
+    try {
+      started = await client?.start(t.id);
+    } catch (_) {
+      // The guide works without the server; the result then has no start time.
+    }
+  }
+
+  void repeat() {
+    final t = test;
+    if (t == null || t.steps.isEmpty) return;
+    say(stepText(t, step));
+  }
+
+  void next() {
+    final t = test;
+    if (t == null) return;
+    if (last) {
+      finish();
+      return;
+    }
+    step++;
+    notifyListeners();
+    say(stepText(t, step) + (last ? ' This is the last step. Tap Done when you have finished it.' : ''));
+  }
+
+  void back() {
+    final t = test;
+    if (t == null || step == 0) return;
+    step--;
+    notifyListeners();
+    say(stepText(t, step));
+  }
+
+  void finish() {
+    final t = test;
+    if (t == null) return;
+    say('That was the last step. Expected result: ${t.expect} Now say if the test passed.');
+    final s = started;
+    stop(silent: true);
+    onFinished?.call(t, s);
+  }
+
+  void stop({bool silent = false}) {
+    if (test == null) return;
+    if (!silent) say('Test stopped.');
+    test = null;
+    step = 0;
+    notifyListeners();
+  }
+}
+
+// The bar on top of every tab while a test runs.
+class TestGuideBar extends StatelessWidget {
+  const TestGuideBar({super.key, this.guide});
+  final TestGuide? guide; // tests; default TestGuide.instance
+
+  @override
+  Widget build(BuildContext context) {
+    final g = guide ?? TestGuide.instance;
+    return ListenableBuilder(
+      listenable: g,
+      builder: (context, _) {
+        final t = g.test;
+        if (t == null) return const SizedBox.shrink();
+        final scheme = Theme.of(context).colorScheme;
+        return Material(
+          color: scheme.secondaryContainer,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                    t.steps.isEmpty ? 'Test: ${t.title}' : 'Test: ${t.title}\n${TestGuide.stepText(t, g.step)}',
+                    style: Theme.of(context).textTheme.bodyLarge),
+              ),
+              const SizedBox(height: 6),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                OutlinedButton(onPressed: g.repeat, child: const Text('Repeat')),
+                OutlinedButton(onPressed: g.step == 0 ? null : g.back, child: const Text('Back')),
+                FilledButton(onPressed: g.next, child: Text(g.last ? 'Done' : 'Next step')),
+                TextButton(onPressed: g.stop, child: const Text('Stop test')),
+              ]),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+}

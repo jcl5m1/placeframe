@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'issue_report.dart';
+import 'test_guide.dart';
 
 // What to test (task #64): the checks the agents need on the real phone, from the map-updater
 // (GET <mapperUrl>/device-tests?place=..., mapper/device_tests.py). Settings > What to test shows the list for the
@@ -54,7 +55,18 @@ class DeviceTestsClient {
     );
   }
 
-  Future<void> result(String id, String result, String note) async {
+  // The start of a test on the phone (the guide, #236); returns the server's start time.
+  Future<String?> start(String id) async {
+    final r = await _client
+        .post(Uri.parse('${baseUrl()}/device-tests/$id/start'),
+            headers: {'Authorization': 'Bearer ${await token()}', 'Content-Type': 'application/json'},
+            body: jsonEncode({'app_version': IssueReporter.version, 'map_id': IssueReporter.maybe?.mapId}))
+        .timeout(timeout);
+    if (r.statusCode != 200) throw HttpException('error ${r.statusCode}');
+    return (jsonDecode(r.body) as Map)['started'] as String?;
+  }
+
+  Future<void> result(String id, String result, String note, {String? started}) async {
     final r = await _client
         .post(Uri.parse('${baseUrl()}/device-tests/$id/result'),
             headers: {'Authorization': 'Bearer ${await token()}', 'Content-Type': 'application/json'},
@@ -63,6 +75,7 @@ class DeviceTestsClient {
               'note': note,
               'app_version': IssueReporter.version,
               'map_id': IssueReporter.maybe?.mapId,
+              'started': ?started,
             }))
         .timeout(timeout);
     if (r.statusCode != 200) throw HttpException('error ${r.statusCode}');
@@ -179,9 +192,12 @@ class _DeviceTestsScreenState extends State<DeviceTestsScreen> {
 }
 
 class DeviceTestScreen extends StatefulWidget {
-  const DeviceTestScreen({super.key, required this.test, required this.client});
+  const DeviceTestScreen({super.key, required this.test, required this.client, this.started, this.afterGuide = false, this.guide});
   final DeviceTest test;
   final DeviceTestsClient client;
+  final String? started; // the server's start time of the guided test, when it has one
+  final bool afterGuide; // the page opens at the end of a guided test: only the result
+  final TestGuide? guide; // tests; default TestGuide.instance
 
   @override
   State<DeviceTestScreen> createState() => _DeviceTestScreenState();
@@ -189,6 +205,8 @@ class DeviceTestScreen extends StatefulWidget {
 
 class _DeviceTestScreenState extends State<DeviceTestScreen> {
   final _note = TextEditingController();
+  TestGuide get _guide => widget.guide ?? TestGuide.instance;
+  bool get _finishedGuide => widget.afterGuide;
   bool _sending = false;
   String _message = '';
 
@@ -202,7 +220,7 @@ class _DeviceTestScreenState extends State<DeviceTestScreen> {
       _message = 'Sending…';
     });
     try {
-      await widget.client.result(widget.test.id, result, _note.text.trim());
+      await widget.client.result(widget.test.id, result, _note.text.trim(), started: widget.started);
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (e) {
@@ -225,6 +243,27 @@ class _DeviceTestScreenState extends State<DeviceTestScreen> {
     return Scaffold(
       appBar: AppBar(title: Text(t.title)),
       body: ListView(padding: const EdgeInsets.all(16), children: [
+        if (_finishedGuide)
+          Semantics(
+              liveRegion: true,
+              child: Text('You finished the steps. Did the test pass?', style: style.titleMedium)),
+        if (!_finishedGuide) ...[
+          // Audio first (#236): the guide speaks the steps one at a time, also while walking.
+          FilledButton.icon(
+              onPressed: () async {
+                final nav = Navigator.of(context);
+                await _guide.start(t, widget.client);
+                nav.popUntil((r) => r.isFirst);
+              },
+              icon: const Icon(Icons.record_voice_over),
+              label: const Text('Start this test with spoken steps')),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+              onPressed: () => _guide.say(TestGuide.allSteps(t)),
+              icon: const Icon(Icons.volume_up),
+              label: const Text('Hear all the steps')),
+          const SizedBox(height: 12),
+        ],
         Text('Where: ${t.places.map(placeName).join(', ')}${t.task != null ? ' · task #${t.task}' : ''}',
             style: style.bodySmall),
         const SizedBox(height: 12),
