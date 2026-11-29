@@ -14,7 +14,14 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   are no passwords. The refresh token is kept on the device, so the app stays signed in; "Sign out" in Settings ends
   the Keycloak session. Debug builds with `PF_SIM` sign in at the emulator test server as `PF_USER` instead.
 - **Localize**: choose maps near your GPS position (`GET /localization-maps` with position + radius) or from all
-  maps, then localize live, one request in flight at a time. With a server that offers tracked localization
+  maps, then localize live, one request in flight at a time. Localization is app-level state (task #304,
+  `lib/localization.dart`): it starts by itself after sign-in, once the maps near the phone are known (and the
+  camera permission is given), and keeps running, with the same AR session and odometry, across the tabs, Settings,
+  the work items, the points list, the issue form and every dialog. After the app was in the background the AR
+  session starts again by itself (a new odometry origin: a new tracking session). A capture recording pauses it,
+  and it goes on afterwards. A different map choice restarts it with the new maps. **Stop localizing** is at the
+  very bottom of the Localize tab (an unusual request); **Start localizing** shows there only when it is stopped.
+  The top bar has only Report an issue. With a server that offers tracked localization
   (`POST /localize/track`, frames sent with their AR odometry pose and a session id), the server keeps the
   candidate places and returns the most probable pose; otherwise the app uses single-frame `POST /localize` and
   aligns each match to the AR odometry itself. Shows a top-down view: the map's points near the phone's height
@@ -27,8 +34,13 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   past a midpoint. Layer switches under the view (walls, walkable area, rooms, objects, object names, stairs and
   hazards, walking graph, map points) are kept on the phone. A map without a floor plan (404) shows the slices
   only.
+- **Localize tab layout** (task #285, voice first), from the top: the work-items card, the voice controls (Speak
+  a destination, Choose destination, Where am I?, Repeat, then Points by voice), the status and the top-down view
+  with the walk replay, the standard buttons (Add point, My points), the map choice, the details, and Stop
+  localizing. Points by voice and Add point are separate labelled buttons, at least 48 dp, in different cards.
 - **Spoken directions** (task #43, for blind and low-vision users): with a floor plan, a panel at the top of the
-  Localize screen: choose a destination by voice or from a list (your points of interest, the nearest room of each
+  Localize screen: choose a destination by voice ("Speak a destination" on the tab, or on the destination
+  screen) or from a list (your points of interest, the nearest room of each
   kind, all rooms), route style direct / along walls, "Where am I?", "Repeat". The route comes from the
   map-updater (`POST <mapper>/maps/<map id>/route`); the guidance engine (`lib/guidance.dart`, pure Dart) runs on
   the phone and speaks clock-face turns, stairs and hazard warnings, doors, room changes, arrival, off-route and
@@ -47,7 +59,8 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   follows the keyword, or the whole phrase when nothing follows, goes out as an issue report with `source` voice
   (`lib/voice_feedback.dart`, through `IssueReporter`), and the app says "Thank you for giving feedback to help us
   improve." If it cannot be sent, the app says so and keeps the report on the phone; it is sent before the next one.
-- **Points of interest** (task #78, for blind users): under the directions panel. **Add point** opens the speech
+- **Points of interest** (task #78, for blind users): **Points by voice** under the directions panel, **Add
+  point** and **My points** under the top-down view. **Add point** opens the speech
   dialog for a name, saves the point at the phone's map position (map frame x, y, z and the floor plan level) and
   says "Saved: kitchen sink, in the kitchen. You have 3 points here." **Points by voice** understands "list points",
   "delete <name>" and "rename <name> to <new name>". **My points** lists the points with Rename and Delete buttons.
@@ -71,6 +84,7 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
 | Path | What |
 |---|---|
 | `lib/main.dart` | UI: sign-in, Localize, Capture, Settings |
+| `lib/localization.dart` | The app-level localization session: maps, AR streams, tracked localization, top-down view, directions |
 | `lib/api.dart` | Placeframe API calls |
 | `lib/auth.dart` | Google/Apple sign-in through Keycloak, token refresh, sign-out |
 | `lib/capture.dart` | Capture recording in Placeframe's capture format, tar packaging |
@@ -135,7 +149,8 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
 
 - **The app under test** is the real debug APK, built with `--dart-define=PF_SIM=true` (and the test server as
   `PF_SERVER` / `PF_MAPPER_URL`). `PF_SIM` exists only in debug builds (`kDebugMode`); release builds are unchanged.
-  With it, `lib/sim.dart` replaces ARCore (an emulator has none): at "Start localizing" it plays a scenario from
+  With it, `lib/sim.dart` replaces ARCore (an emulator has none): when localization starts (by itself after the
+  sign-in) it plays a scenario from
   the test server, either a **recorded phone walk** (placeframe-insta360 `research/spoken_directions/tracks`: the
   odometry at 10 Hz, and a frame at each recorded frame time, which the test server answers with the logged
   `/localize/track` answer after the logged latency), or a **walker who follows the planned route** at 1 m/s (also
@@ -163,6 +178,9 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
   has stopped, faster-whisper ("small", CPU, with its voice activity filter) transcribes each test's part, and each cue that Android reports as
   said in full (`UtteranceProgressListener.onDone`, not cut) must be found in the transcript in order, with a word
   error rate of at most 0.25 over all of them. The engine and voice are checked too (Speech Services by Google).
+- **Localization session** (`session`, task #304): localization starts with no tap, keeps running (no stop or
+  restart, poses all the time) while Settings, Work items and the Localize tab again are opened, and Stop
+  localizing / Start localizing at the bottom of the tab stop and start it.
 - **What is checked** comes from the app's `PF:EV {json}` log lines (cues with text, kind and priority; TTS start
   and end; route requests, routes, re-routes, errors; speech results and the matched destination; certainty and
   guidance state). They are also useful in device logs (`adb logcat | grep PF:EV`).
