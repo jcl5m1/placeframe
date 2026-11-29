@@ -682,7 +682,7 @@ def t_tests_card(rn: Runner):
     adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
     card = rn.log.wait(i, lambda e: e["ev"] == "tests_card", 60)
     started = rn.tap_retry("Start with spoken steps", 20)
-    intro = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith("Work item: "), 15)
+    intro = rn.log.wait(i, lambda e: e["ev"] == "cue" and e.get("key") == "test_guide", 15)
     srv = []
     for _ in range(20):  # the start is sent after the first cue: give it a moment
         srv = [r.get("device_test") for r in server_log() if r.get("device_test")]
@@ -694,8 +694,8 @@ def t_tests_card(rn: Runner):
     # guide goes to step 2 by itself, and the app's own "Position found." (or a position known already) to step 3.
     # A step done already is passed by itself; when the position is known before step 2 is said, step 3 replaces it
     # in the speech queue (same key), so either counts; both come after the long intro.
-    step2 = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith(("Step 2 of", "Step 3 of")), 90)
-    step3 = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith("Step 3 of"), 90)
+    step2 = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith(("Step 2:", "Step 3:")), 90)
+    step3 = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith("Step 3:"), 90)
     stop = rn.tap_retry("Stop work item", 10)
     stopped = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"] == "Work item stopped.", 15)
     time.sleep(3)
