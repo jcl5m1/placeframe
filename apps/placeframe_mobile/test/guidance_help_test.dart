@@ -181,41 +181,106 @@ void main() {
     final e = GuidanceEngine(plan)..compass = c;
     e.update(0, p3: [2, 0, 0], forward3: [1, 0, 0], level: 0, loc: good);
     expect(e.whereAmI(0).single.text,
-        'You are in the hallway. Facing north, the doorway to the kitchen, 8 metres ahead. Main level.');
+        'You are in the hallway. Facing the doorway to the kitchen, 8 metres ahead. Main level. North.');
   });
 
-  test('tracking must not fail silently (task #288): position lost said when not guiding; picked up: found again', () {
+  test('#288 change: a loss is not said when not guiding; a quiet re-localization after a pick-up', () {
     final e = GuidanceEngine(plan);
     final out = <Cue>[];
-    void run(double t0, double t1, LocState Function(double t) loc) {
+    void run(double t0, double t1, LocState Function(double t) loc, {bool tracking = true}) {
       for (var t = t0; t < t1; t += 0.2) {
         out.addAll(e.update(t, p3: [2, 0, 0], forward3: [1, 0, 0], level: 0, loc: loc(t)));
       }
     }
     LocState fixAt(double t, double at) =>
         LocState(known: true, tracking: true, errorM: 0.3, probability: 0.99, fixAge: t - at);
+    const bad = LocState(known: true, tracking: true, errorM: 0.3, probability: 0.2, fixAge: 1);
     run(0, 5, (t) => fixAt(t, t));
-    expect(e.certain, isTrue);
-    run(5, 20, (t) => const LocState(known: true, tracking: true, errorM: 0.3, probability: 0.2, fixAge: 1));
-    expect(out.where((c) => c.key == 'lost').single.text, startsWith('Position lost.'));
-    expect(out.where((c) => c.key == 'lost').single.t, closeTo(13, 0.5)); // 2 s to flip, then 6 s
-    run(20, 25, (t) => fixAt(t, t));
-    expect(out.last.text, 'Position found.');
-    // Picked up: the old fix does not count; a new one does, and is said.
-    out.clear();
-    e.relocalize(25);
-    run(25, 30, (t) => fixAt(t, 24));
-    expect(e.certain, isFalse);
-    expect(out, isEmpty);
-    run(30, 33, (t) => fixAt(t, 30));
-    expect(e.certain, isTrue);
     expect(out.single.text, 'Position found.');
-    // Put down: the lost position is not said.
+    out.clear();
+    run(5, 30, (t) => bad);
+    expect(e.certain, isFalse);
+    expect(out, isEmpty); // not guiding: nothing about the loss
+    // Camera tracking lost while not guiding, or while put down: nothing.
+    run(30, 32, (t) => const LocState(known: true, tracking: false));
+    e.paused = true;
+    run(32, 40, (t) => const LocState(known: true, tracking: false));
+    expect(out, isEmpty);
+    // Picked up: re-localizes quietly; the old fix does not count.
+    e.paused = false;
+    e.relocalize(40, quiet: true);
+    run(40, 45, (t) => fixAt(t, 39));
+    expect(e.certain, isFalse);
+    run(45, 50, (t) => fixAt(t, 45));
+    expect(e.certain, isTrue);
+    expect(out, isEmpty);
+    // While guiding, put down: no "uncertain".
+    e.setRoute(NavRoute.fromJson(lRoute(), plan), 50);
+    run(50, 52, (t) => fixAt(t, 50));
     out.clear();
     e.paused = true;
-    run(33, 50, (t) => const LocState(known: true, tracking: true, errorM: 0.3, probability: 0.2, fixAge: 1));
+    run(52, 60, (t) => bad);
+    expect(out.where((c) => c.tag == locBad), isEmpty);
+  });
+
+  test('a state change cancels the cues that are no longer true; route instructions stay', () {
+    final q = SpeechQueue();
+    final lost = GuidanceEngine.bad(0, 'Still finding your position. Hold the phone up at chest height and turn slowly.');
+    expect(q.offer(lost, 0), same(lost));
+    final again = GuidanceEngine.bad(1, 'Position uncertain. Stop, and point the phone forward.', priority: 1);
+    expect(q.offer(again, 1), isNull); // queued behind
+    final turn = Cue(1.5, CueKind.turn, 'In 3 metres, turn left.', priority: 1, key: 'turn:10.0:pre');
+    expect(q.offer(turn, 1.5), isNull);
+    // Found: the loss being said is cut at once, the queued loss is dropped, the turn instruction is kept.
+    final found = Cue(2, CueKind.position, 'Position found.', priority: 1, key: 'certain', tag: locGood,
+        cancels: const {locBad});
+    expect(q.offer(found, 2), same(found));
+    expect(q.dropped, containsAll([lost, again]));
+    expect(q.finished(3), same(turn));
+    // And a new loss cancels a "Position found." that waits.
+    final q2 = SpeechQueue();
+    q2.offer(turn, 0);
+    q2.offer(found, 0.5);
+    final loss = GuidanceEngine.bad(1, 'Position uncertain.', priority: 1);
+    q2.offer(loss, 1);
+    expect(q2.dropped, contains(found));
+    expect(q2.finished(2), same(loss));
+  });
+
+  test('position found is said at the first fix and after every loss; a 30 s old fix stays good (issue 205650)', () {
+    final e = GuidanceEngine(plan);
+    final out = <(double, Cue)>[];
+    void run(double t0, double t1, LocState Function(double t) loc) {
+      for (var t = t0; t < t1; t += 0.2) {
+        for (final c in e.update(t, p3: [2, 0, 0], forward3: [1, 0, 0], level: 0, loc: loc(t))) {
+          out.add((t, c));
+        }
+      }
+    }
+    LocState fix(double t, double at) => LocState(known: true, tracking: true, errorM: 0.3, probability: 0.99, fixAge: t - at);
+    run(0, 1, (t) => fix(t, 0));
+    expect(out.single.$2.text, 'Position found.');
+    expect(out.single.$2.priority, 1);
+    // Tracking mode: one query per 30 s. The position stays certain between the fixes, and nothing is said.
+    out.clear();
+    run(1, 95, (t) => fix(t, (t / 30).floor() * 30.0));
+    expect(e.certain, isTrue);
+    expect(out, isEmpty);
+    // A short loss (nothing said while not guiding): found again is said, once.
+    run(95, 99, (t) => const LocState(known: true, tracking: true, errorM: 0.3, probability: 0.3, fixAge: 1));
     expect(e.certain, isFalse);
-    expect(out.where((c) => c.key == 'lost'), isEmpty);
+    expect(out, isEmpty);
+    run(99, 110, (t) => fix(t, 99));
+    expect(out.map((c) => c.$2.text), ['Position found.']);
+  });
+
+  test('"Position found." never cuts an instruction: it waits for it', () {
+    final q = SpeechQueue();
+    final turn = Cue(0, CueKind.turn, 'In 3 metres, turn left.', priority: 1, key: 'turn:10.0:pre');
+    expect(q.offer(turn, 0), same(turn));
+    final found = Cue(0.5, CueKind.position, 'Position found.', priority: 1, key: 'certain');
+    expect(q.offer(found, 0.5), isNull); // queued
+    expect(q.finished(6.0), same(found)); // 5.5 s later: still said
   });
 
   test('a destination chosen by voice or tap: the start says the route length after "Starting directions"', () {

@@ -783,8 +783,17 @@ enum CueKind { route, turn, warning, door, room, arrive, offRoute, position, inf
 
 enum Haptic { none, tick, turn, warning, arrive, alert }
 
+// State tags of cues (user feedback 11-29, #283): a cue about a state that is no longer true is cancelled, queued or
+// being said, by the cue of the new state.
+const locBad = 'loc:bad', locGood = 'loc:good';
+
 class Cue {
-  Cue(this.t, this.kind, this.text, {this.haptic = Haptic.none, this.priority = 1, this.key = '', this.routeS});
+  Cue(this.t, this.kind, this.text,
+      {this.haptic = Haptic.none, this.priority = 1, this.key = '', this.routeS, this.tag, this.cancels = const {}});
+  // The state this cue is about (locBad: position lost, uncertain, searching; locGood: found), and the tags it makes
+  // untrue: those cues are dropped from the queue, and cut when being said, so this cue is said at once.
+  final String? tag;
+  final Set<String> cancels;
   final double t;
   final double? routeS; // where along the route the turn or event is (for the replay's timing check)
   final CueKind kind;
@@ -809,7 +818,10 @@ class GuidanceConfig {
     this.uncertainM = 1.5,
     this.certainM = 1.0,
     this.minProbability = 0.8,
-    this.maxFixAgeSeconds = 25,
+    // More than twice the tracking-mode query interval (30 s, lib/localization.dart): with 25 s every good
+    // localization turned "uncertain" 25 s later (user issue 20261129-205650-ed9bf0). The error estimate still
+    // grows with the time and the distance since the fix.
+    this.maxFixAgeSeconds = 70,
     this.uncertainSeconds = 2.0,
     this.certainSeconds = 1.5,
     this.correctionDeg = 40,
@@ -946,7 +958,7 @@ class GuidanceEngine {
   RerouteRequest? _reroute;
   int reroutes = 0;
   // Localization state as announced: certain or not, with the time the other state started to hold.
-  bool _certain = false, _everCertain = false, _saidUncertain = false, _trackingLost = false;
+  bool _certain = false, _everCertain = false, _trackingLost = false;
   double? _flipSince;
   int? _level;
   P2? _pos;
@@ -960,19 +972,18 @@ class GuidanceEngine {
   final Map<double, int> _helps = {}; // turn distance -> times the stuck help was said
   bool _announced = false; // the host said "Starting directions to ..." already
   double? _needFixAfter; // relocalize(): certain again only with a fix newer than this
-  double? _lostIdleAt; // uncertain while not guiding, since
-  bool paused = false; // the phone is put down (task #288): the position lost is not said
+  bool paused = false; // the phone is put down (task #288): nothing about the position is said
+  bool quiet = false; // re-localizing after a pick-up: "Position found." is not said (the host clears it on a request)
 
   bool get certain => _certain;
 
   // The phone was picked up again (task #288): the position counts as lost until a new fix agrees, and then
   // "Position found." is said.
-  void relocalize(double t) {
+  void relocalize(double t, {bool quiet = false}) {
+    this.quiet = quiet;
     _certain = false;
-    _saidUncertain = true;
     _needFixAfter = t;
     _flipSince = null;
-    _lostIdleAt = null;
   }
 
   // Something else was said (the host's own texts): the reassurance counts the silence from here.
@@ -1082,6 +1093,9 @@ class GuidanceEngine {
     final r = route;
     if (r != null && state == GuidanceState.guiding) parts.add(nextInstruction());
     if (state == GuidanceState.arrived) parts.add('You are at ${_goalPhrase(route)}.');
+    // Last, as it matters least (user, device test localize-menus 11-29): "North."
+    final f = _facing, comp = f == null ? null : compass?.name(f);
+    if (comp != null) parts.add('${_cap(comp)}.');
     return [Cue(t, CueKind.position, parts.join(' '), priority: 2, key: 'where')];
   }
 
@@ -1113,8 +1127,10 @@ class GuidanceEngine {
     if (!loc.tracking) {
       if (!_trackingLost) {
         _trackingLost = true;
-        out.add(Cue(t, CueKind.position, 'Camera tracking lost. Stop. Hold the phone up and move it slowly.',
-            haptic: Haptic.alert, priority: 2, key: 'tracking'));
+        // Only while guiding with the phone held up (#288 change: put down or face down is a quiet pause).
+        if (route != null && state == GuidanceState.guiding && !paused) {
+          out.add(bad(t, 'Camera tracking lost. Stop. Hold the phone up and move it slowly.', priority: 2, key: 'tracking'));
+        }
       }
     } else if (_trackingLost) {
       _trackingLost = false;
@@ -1129,46 +1145,49 @@ class GuidanceEngine {
         (loc.fixAge ?? double.infinity) <= c.maxFixAgeSeconds;
     if (good == _certain) {
       _flipSince = null;
-      // Not guiding (task #288: tracking must not fail silently): the position lost for 6 s is said once.
-      if (!good && !paused && _lostIdleAt != null && !_saidUncertain && t - _lostIdleAt! >= 6) {
-        _saidUncertain = true;
-        out.add(Cue(t, CueKind.position, 'Position lost. Hold the phone up, with the camera to the front, and turn slowly.',
-            haptic: Haptic.alert, priority: 3, key: 'lost'));
-      }
+      // Not guiding, a lost position is not said (#288 change, user issue 20261129-210952-50d967): the host says
+      // it when the user asks for something that needs the position (NavigationController.whenLocalized).
       return;
     }
     if (good && !_everCertain) {
-      // The first good state counts at once (nothing was said yet).
+      // The first good state counts at once, and is said (user issue 20261129-205650-ed9bf0: audio when the
+      // localization is good).
       _certain = _everCertain = true;
+      _needFixAfter = null;
+      if (!_startPending && !quiet) out.add(_found(t)); // with a route waiting, its start instruction says it
       return;
     }
     _flipSince ??= t;
     if (t - _flipSince! < (good ? c.certainSeconds : c.uncertainSeconds)) return;
     _certain = good;
     _flipSince = null;
-    _lostIdleAt = null;
     if (good) _needFixAfter = null;
-    // Said only while guiding (before, the screen shows the localization state); "found" only after "uncertain".
+    // "Uncertain" is said only while guiding (else when the user asks for something, NavigationController); "found" after every
+    // loss (#283 follow-up: also when nothing was said about the loss).
     if (!good) {
       _offSince = null;
-      if (route == null || state == GuidanceState.arrived) {
-        _lostIdleAt = t;
-        return;
-      }
-      _saidUncertain = true;
+      if (route == null || state == GuidanceState.arrived) return;
+      if (paused) return; // put down: a quiet pause
       final why = loc.known ? 'Position uncertain.' : 'Position not found yet.';
-      out.add(Cue(t, CueKind.position, '$why Stop, and point the phone forward at the room. Turn slowly.',
-          haptic: Haptic.alert, priority: 3, key: 'uncertain'));
+      out.add(bad(t, '$why Stop, and point the phone forward at the room. Turn slowly.', key: 'uncertain'));
     } else {
-      if (!_saidUncertain) return;
-      _saidUncertain = false;
-      out.add(Cue(t, CueKind.position, 'Position found.', haptic: Haptic.tick, priority: 2, key: 'certain'));
+      if (!quiet) out.add(_found(t));
+      quiet = false;
       if (route != null && state == GuidanceState.guiding && !_startPending) {
         _offSince = null;
         _routeSetAt = t; // a new fix can move the position: give the off-route check time
       }
     }
   }
+
+  // Once per change to a good localization; priority 1: it never cuts an instruction, it waits (SpeechQueue keeps
+  // position cues longer).
+  Cue _found(double t) => Cue(t, CueKind.position, 'Position found.',
+      haptic: Haptic.tick, priority: 1, key: 'certain', tag: locGood, cancels: const {locBad});
+
+  // A cue about a lost or uncertain position: it cancels a "Position found." that is no longer true.
+  static Cue bad(double t, String text, {String key = '', int priority = 3, Haptic haptic = Haptic.alert}) =>
+      Cue(t, CueKind.position, text, haptic: haptic, priority: priority, key: key, tag: locBad, cancels: const {locGood});
 
   double? _facingOf(List<double>? f) {
     if (f == null) return null;
@@ -1679,15 +1698,14 @@ class GuidanceEngine {
 
   // "Facing the doorway to the kitchen, 3 metres ahead." for "Where am I?": the doorway, room or object within 30
   // degrees of the facing (a ray cast in the #42 plan against the #61 room bounds, doors and walls); else the wall
-  // ahead; else the nearest opening or wall. With the compass direction when the map is placed on the globe.
+  // ahead; else the nearest opening or wall. (The compass direction is added at the end of "Where am I?".)
   String facingText(int k, P2 q) {
     final f = _facing;
     if (f == null) return 'To hear what is ahead, point the phone forward.';
     final lv = plan.level(k);
     final here = plan.roomAt(k, q).room;
     final dir = unitOf(f);
-    final comp = compass?.name(f);
-    final lead = comp == null ? 'Facing ' : 'Facing $comp, ';
+    const lead = 'Facing '; // the compass direction comes at the very end of "Where am I?" (user 11-29)
     double? wallAhead;
     for (final w in lv.walls) {
       final h = rayHit(q, dir, w.$1, w.$2);
@@ -1734,7 +1752,7 @@ class GuidanceEngine {
     final b = best;
     if (b != null && (wallAhead == null || b.$2 <= wallAhead + 0.3)) return '$lead${b.$3}, ${metres(b.$2)} ahead.';
     if (wallAhead != null && wallAhead <= 3) return '${lead}a wall, ${metres(wallAhead)} ahead.';
-    final head = comp == null ? 'Nothing near ahead.' : 'Facing $comp. Nothing near ahead.';
+    const head = 'Nothing near ahead.';
     String at(P2 c) {
       final h = clockHour(plan.turn(f, headingOf(q, c)));
       return h == 12 ? 'straight ahead' : 'at $h o\'clock';
@@ -1790,6 +1808,14 @@ class SpeechQueue {
   // [progress]: the user's distance along the route; a cue about a point the user has passed by more than 0.5 m
   // gives way to a new cue of the same priority.
   Cue? offer(Cue c, double now, {double? progress}) {
+    if (c.cancels.isNotEmpty) {
+      _queue.removeWhere((q) => c.cancels.contains(q.tag) && _drop(q));
+      final cur = speaking;
+      if (cur != null && c.cancels.contains(cur.tag)) {
+        dropped.add(cur);
+        return speaking = c; // cut it: it is no longer true
+      }
+    }
     if (c.kind == CueKind.offRoute || c.kind == CueKind.arrive && c.priority >= 2 || c.kind == CueKind.route) {
       // The route changed or ended: what is queued about the old route is out of date.
       _queue.removeWhere((q) => q.kind != CueKind.warning && q.kind != CueKind.position && _drop(q));
@@ -1824,7 +1850,8 @@ class SpeechQueue {
       final c = _queue.removeAt(0);
       final passed = progress != null && c.routeS != null && c.kind != CueKind.arrive &&
           !c.key.contains('stairs_now') && c.routeS! < progress + (c.priority >= 3 ? -1.5 : 0.3);
-      if (passed || now - c.t > maxAgeSeconds && c.priority < 2 || now - c.t > 2 * maxAgeSeconds) {
+      final age = c.kind == CueKind.position ? 2 * maxAgeSeconds : maxAgeSeconds; // "Position found." may wait
+      if (passed || now - c.t > age && c.priority < 2 || now - c.t > 2 * maxAgeSeconds) {
         dropped.add(c);
         continue;
       }

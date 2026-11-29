@@ -140,9 +140,47 @@ class NavigationController extends ChangeNotifier {
   }
 
   // The phone was picked up again (task #288): "Position found." follows the next agreed fix.
+  // Quiet (#288 change): nothing is said until the user asks for something that needs the position.
   void relocalize() {
-    session?.engine.relocalize(_t);
+    session?.engine.relocalize(_t, quiet: true);
     Sim.event({'ev': 'relocalize', 't': _t});
+  }
+
+  // An action that needs the position (Where am I?, directions) while it is not known (#288 change, user issue
+  // 20261129-210952-50d967): say so and guide, again every [findingRepeatSeconds], until the position is certain;
+  // then the action runs. Gives up after [findingGiveUpSeconds]. A newer request replaces an older one.
+  static const findingRepeatSeconds = 10.0, findingGiveUpSeconds = 90.0;
+  static const findingText = 'Still finding your position. Hold the phone up at chest height and turn slowly.';
+  void Function()? _pending;
+  String _pendingWhat = '';
+  double _pendingSince = 0, _pendingSaidAt = 0;
+
+  void whenLocalized(String what, void Function() action) {
+    _pending = action;
+    _pendingWhat = what;
+    _pendingSince = _pendingSaidAt = _t;
+    session?.engine.quiet = false;
+    Sim.event({'ev': 'waiting_for_position', 'for': what, 't': _t});
+    speaker.say(GuidanceEngine.bad(_t, findingText, key: 'finding'));
+  }
+
+  bool get waitingForPosition => _pending != null;
+
+  void _checkPending() {
+    final a = _pending;
+    if (a == null) return;
+    if (engine?.certain ?? false) {
+      _pending = null;
+      Sim.event({'ev': 'position_ready', 'for': _pendingWhat, 't': _t});
+      a();
+    } else if (_t - _pendingSince >= findingGiveUpSeconds) {
+      _pending = null;
+      speaker.say(GuidanceEngine.bad(_t, 'Position not found. Try again later, or in a room that is better lit.',
+          key: 'finding'));
+    } else if (_t - _pendingSaidAt >= findingRepeatSeconds) {
+      _pendingSaidAt = _t;
+      speaker.say(GuidanceEngine.bad(_t, findingText, key: 'finding', priority: 2));
+    }
   }
 
   void onPose(double t, Pose odomFromCamera, bool tracking) {
@@ -175,6 +213,7 @@ class NavigationController extends ChangeNotifier {
       Sim.event({'ev': 'reroute', 't': t, 'reason': rq.reason, 'level': rq.level, 'p': [rq.at.x, rq.at.z]});
       _reroute(rq);
     }
+    _checkPending();
     if (cues.isNotEmpty) notifyListeners();
   }
 
@@ -194,12 +233,7 @@ class NavigationController extends ChangeNotifier {
   Future<void> go(Destination target) async {
     final h = here, id = mapId, p = plan;
     if (id == null || p == null) return;
-    if (h == null || !(engine?.certain ?? false)) {
-      speaker.say(Cue(_t, CueKind.position,
-          'Position not found yet. Hold the phone up, with the camera to the front, and turn slowly. Then try again.',
-          priority: 3, haptic: Haptic.alert));
-      return;
-    }
+    if (h == null || !(engine?.certain ?? false)) return whenLocalized('directions', () => go(target));
     destination = target;
     _goal = target.goalSpec;
     // At once, for a tap and for a spoken destination alike (device test poi-navigate 11-29): the route and its
@@ -263,8 +297,15 @@ class NavigationController extends ChangeNotifier {
       speaker.say(Cue(_t, CueKind.position, 'No floor plan for this map.', priority: 3));
       return;
     }
+    if (!e.certain) return whenLocalized('where am I', _sayWhere);
+    _sayWhere();
+  }
+
+  void _sayWhere() {
+    final e = engine;
+    if (e == null) return;
     for (final c in e.whereAmI(_t)) {
-      speaker.say(Cue(c.t, c.kind, c.text, priority: 3));
+      speaker.say(Cue(c.t, c.kind, c.text, priority: 3, key: c.key));
     }
   }
 
@@ -272,7 +313,7 @@ class NavigationController extends ChangeNotifier {
     final e = engine;
     if (e == null) return;
     for (final c in e.repeat(_t)) {
-      speaker.say(Cue(c.t, c.kind, c.text, priority: 3));
+      speaker.say(Cue(c.t, c.kind, c.text, priority: 3, key: c.key));
     }
   }
 

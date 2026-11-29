@@ -583,13 +583,17 @@ def t_where_am_i(rn: Runner):
     a = rn.speaker.offset()
     cert = rn.wait_certain(i)
     rn.tap_retry("Where am I?")
-    cue = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["kind"] == "position", 15)
+    cue = rn.log.wait(i, lambda e: e["ev"] == "cue" and e.get("key") == "where", 15)
     if cue:
         rn.log.wait(i, lambda e: e["ev"] == "tts_done" and e["id"] == cue["id"], 15)
     time.sleep(1)
     ev = rn.log.since(i)
+    found = next((e for e in ev if e["ev"] == "cue" and e.get("key") == "certain"), None)
     rn.record("where_am_i", [
         ("position certain after the first fixes", cert is not None, f"t={cert['t']:.1f} s" if cert else "never"),
+        # #283 follow-up (issue 20261129-205650-ed9bf0): a good localization is said.
+        ("'Position found.' said at the first fix", bool(found and found["text"] == "Position found."),
+         found["text"] if found else "not said"),
         ("'Where am I?' says the room (start in the bathroom)", bool(cue and "bathroom" in cue["text"]),
          cue["text"] if cue else "no cue"),
     ], ev, (a, rn.speaker.offset()))
@@ -608,7 +612,7 @@ def t_menus_keep_tracking(rn: Runner):
     back = rn.tap_retry("Localize")
     time.sleep(3)
     rn.tap_retry("Where am I?")  # a cue for the speech check: the directions still know the position
-    cue = rn.log.wait(k, lambda e: e["ev"] == "cue" and e["kind"] == "position", 15)
+    cue = rn.log.wait(k, lambda e: e["ev"] == "cue" and e.get("key") == "where", 15)
     if cue:
         rn.log.wait(k, lambda e: e["ev"] == "tts_done" and e["id"] == cue["id"], 15)
     ev = rn.log.since(i)
