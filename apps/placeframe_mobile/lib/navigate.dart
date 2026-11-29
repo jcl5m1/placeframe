@@ -304,6 +304,32 @@ class NavigationController extends ChangeNotifier {
     return d;
   }
 
+  // "Speak a destination" (on the Localize tab, task #285, and on the destination screen): asks, listens, and
+  // starts directions to what was said. Null when directions start; otherwise the message for the screen (empty:
+  // nothing heard, or the phrase was voice feedback, which was answered already).
+  Future<String?> speakDestination() async {
+    List<String> said;
+    try {
+      // The prompt first, then the dialog: the dialog takes the audio focus (the prompt was ducked and cut on the
+      // emulator), and the microphone must not hear the prompt.
+      await speaker.sayAndWait(Cue(speaker.now, CueKind.info, 'Where would you like to go?', priority: 3));
+      said = await voice.listen(prompt: 'Where would you like to go?');
+    } catch (_) {
+      const text = 'Speech recognition is not available on this phone. Choose from the list.';
+      speaker.say(Cue(speaker.now, CueKind.info, text, priority: 3));
+      return text;
+    }
+    if (said.isEmpty) return '';
+    final hit = match(said);
+    if (hit == null) {
+      final text = 'I did not find ${said.first}. Please try again, or choose from the list.';
+      speaker.say(Cue(speaker.now, CueKind.info, text, priority: 3));
+      return text;
+    }
+    go(hit);
+    return null;
+  }
+
   // One line for the screen: the state, then the remaining distance.
   String get status {
     final e = engine;
@@ -372,6 +398,10 @@ class NavigationPanel extends StatelessWidget {
                 ),
               if (nav.error != null) Text(nav.error!, style: TextStyle(color: theme.colorScheme.error)),
               const SizedBox(height: 8),
+              // Voice first (task #285): one tap to say where to go; the list is next to it.
+              big(Icons.mic, 'Speak a destination', 'Opens the speech dialog: say a room or one of your points',
+                  nav.ready ? nav.speakDestination : null), // what it says shows as the last instruction
+              const SizedBox(height: 8),
               big(Icons.place, nav.destination == null ? 'Choose destination' : 'Change destination',
                   'Opens the list of rooms, or speak a room name', nav.ready
                       ? () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DestinationScreen(nav: nav)))
@@ -409,26 +439,10 @@ class _DestinationScreenState extends State<DestinationScreen> {
   late double _rate = widget.nav.config.speechRate;
 
   Future<void> _speak() async {
-    final nav = widget.nav;
-    List<String> said;
-    try {
-      // The prompt first, then the dialog: the dialog takes the audio focus (the prompt was ducked and cut on the
-      // emulator), and the microphone must not hear the prompt.
-      await nav.speaker.sayAndWait(Cue(nav.speaker.now, CueKind.info, 'Where would you like to go?', priority: 3));
-      said = await nav.voice.listen(prompt: 'Where would you like to go?');
-    } catch (_) {
-      setState(() => _message = 'Speech recognition is not available on this phone. Choose from the list.');
-      return;
-    }
-    if (said.isEmpty) return;
-    final hit = nav.match(said);
-    if (hit == null) {
-      final text = 'I did not find ${said.first}. Please try again, or choose from the list.';
-      setState(() => _message = text);
-      nav.speaker.say(Cue(nav.speaker.now, CueKind.info, text, priority: 3));
-      return;
-    }
-    _choose(hit);
+    final r = await widget.nav.speakDestination();
+    if (!mounted) return;
+    if (r == null) return Navigator.of(context).pop(); // directions to it are starting
+    if (r.isNotEmpty) setState(() => _message = r);
   }
 
   void _choose(Destination t) {

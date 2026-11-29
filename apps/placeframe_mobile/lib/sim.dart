@@ -15,8 +15,8 @@ import 'test_guide.dart';
 // does not have. Only in debug builds made with --dart-define=PF_SIM=true; release and normal debug builds never
 // use it.
 //
-// At "Start localizing" the app gets a scenario from the test server (GET <server>/sim/scenario, see
-// tool/sim_test/sim_server.py) and plays it in real time:
+// When localization starts (by itself after sign-in, or with "Start localizing") the app gets a scenario from the
+// test server (GET <server>/sim/scenario, see tool/sim_test/sim_server.py) and plays it in real time:
 //   track   a recorded phone walk (placeframe-insta360 research/spoken_directions/tracks.py): the odometry poses
 //           at 10 Hz (interpolated from the 5 Hz of the track) and a camera frame at each recorded frame time. The
 //           frame's image is the text "PFSIM <frame index>"; the test server answers POST /localize/track for it
@@ -30,7 +30,7 @@ class Sim {
   static const enabled = kDebugMode && bool.fromEnvironment('PF_SIM');
 
   static String serverUrl = '';
-  // Set by the Localize screen: the floor plan and the route being followed (follow mode).
+  // Set by the localization session: the floor plan and the route being followed (follow mode).
   static NavPlan? Function()? plan;
   static NavRoute? Function()? route;
 

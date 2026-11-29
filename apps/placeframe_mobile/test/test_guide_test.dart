@@ -38,6 +38,7 @@ void main() {
     g.say = said.add;
     g.sayQueued = null;
     g.onStarted = null;
+    g.isDone = null;
     g.onFinished = (t, s) {
       finished = true;
       finishedStart = s;
@@ -93,6 +94,29 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       expect(g.step, 2);
     }
+  });
+
+  testWidgets('a step that is done already (localization runs from the start, task #304) moves on by itself',
+      (tester) async {
+    var running = true, certain = false;
+    g.isDone = (want) => want == 'localizing' ? running : want == 'certain:true' && certain;
+    await g.start(DeviceTest({
+      'id': 'loc', 'title': 'Loc', 'expect': 'ok',
+      'steps': ['Open the Localize tab.', 'Wait for Position found.', 'Look.'],
+      'done': ['localizing', 'certain:true', null],
+    }), null);
+    await tester.pump(const Duration(seconds: 2));
+    expect(g.step, 1); // no 'localizing' event: it was running already
+    await tester.pump(const Duration(seconds: 2));
+    expect(g.step, 1); // not certain yet: waits for the event
+    certain = true;
+    g.observe({'ev': 'certain', 'certain': true});
+    await tester.pump(const Duration(seconds: 2));
+    expect(g.step, 2);
+    g.back(); // the user went back on purpose: no skipping
+    await tester.pump(const Duration(seconds: 2));
+    expect(g.step, 1);
+    running = false;
   });
 
   testWidgets('the next step after a seen event waits for what is being said (task #283)', (tester) async {

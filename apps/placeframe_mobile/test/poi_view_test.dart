@@ -185,4 +185,38 @@ void main() {
     await _tap(tester, 'Say all points');
     expect(h.said.last, 'You have 1 point: sink, 1 metre away.');
   });
+
+  testWidgets('split panel (task #285): Points by voice apart from Add point and My points, one message', (tester) async {
+    final h = _Harness();
+    final actions = PoiActions(mapId: () => h.mapId, where: () => h.place, listen: (_) async => h.heard, say: h.said.add,
+        storeFor: (_) => h.store);
+    await tester.binding.setSurfaceSize(const Size(400, 800));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ListView(children: [
+          PoiPanel(key: const Key('voice'), actions: actions, parts: const {PoiPart.voice}),
+          const SizedBox(height: 200),
+          PoiPanel(key: const Key('buttons'), actions: actions, parts: const {PoiPart.buttons}),
+        ]),
+      ),
+    ));
+    List<String> labels(String part) => [
+          for (final b in tester.widgetList<PoiButton>(
+              find.descendant(of: find.byKey(Key(part)), matching: find.byType(PoiButton))))
+            b.label
+        ];
+    expect(labels('voice'), ['Points by voice']);
+    expect(labels('buttons'), ['Add point', 'My points']);
+    final voice = tester.getRect(find.bySemanticsLabel('Points by voice')), add = tester.getRect(find.bySemanticsLabel('Add point'));
+    expect(voice.overlaps(add), isFalse);
+    expect(voice.height, greaterThanOrEqualTo(48));
+    expect(add.height, greaterThanOrEqualTo(48));
+
+    h.heard = ['kitchen sink'];
+    await _tap(tester, 'Add point');
+    // The message of the lower button shows (and is read by TalkBack) once, in the live line at the top.
+    expect(find.text('Saved: kitchen sink, in the kitchen. You have 1 point here.'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const Key('voice')),
+        matching: find.text('Saved: kitchen sink, in the kitchen. You have 1 point here.')), findsOneWidget);
+  });
 }

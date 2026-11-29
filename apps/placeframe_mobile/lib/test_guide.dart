@@ -27,6 +27,9 @@ class TestGuide extends ChangeNotifier {
   Future<List<String>> Function(String question)? ask;
   DeviceTestsClient? _client;
   void Function()? onStarted; // e.g. go to the Localize tab, where the steps happen
+  // Set by the app: true when what a step waits for is so already (localization runs from the app's start, so the
+  // step 'localizing' is done before it is said). Such a step goes on by itself, as when its event comes.
+  bool Function(String want)? isDone;
 
   DeviceTest? test;
   int step = 0; // index into test.steps
@@ -66,11 +69,21 @@ class TestGuide extends ChangeNotifier {
       final value = (e['text'] ?? e['name'] ?? e['label'] ?? e['source'] ?? e['certain'] ?? '').toString().toLowerCase();
       if (!value.startsWith(prefix)) return;
     }
+    _advanceSoon(t);
+  }
+
+  void _advanceSoon(DeviceTest t) {
     final at = step;
     _auto?.cancel();
     _auto = Timer(autoDelay, () {
       if (identical(test, t) && step == at) next(queued: true);
     });
+  }
+
+  // The step just said waits for something that is so already: on by itself.
+  void _skipIfDone() {
+    final t = test, want = t?.doneOf(step);
+    if (t != null && want != null && (isDone?.call(want) ?? false)) _advanceSoon(t);
   }
 
   static String allSteps(DeviceTest t) =>
@@ -84,6 +97,7 @@ class TestGuide extends ChangeNotifier {
     notifyListeners();
     onStarted?.call();
     say('${intro(t)} ${t.steps.isEmpty ? '' : stepPrompt(t, 0)}');
+    _skipIfDone();
     try {
       started = await client?.start(t.id);
     } catch (_) {
@@ -107,6 +121,7 @@ class TestGuide extends ChangeNotifier {
     step++;
     notifyListeners();
     (queued ? sayQueued ?? say : say)(stepPrompt(t, step));
+    _skipIfDone();
   }
 
   void back() {

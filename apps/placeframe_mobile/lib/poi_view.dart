@@ -12,13 +12,15 @@ class PoiPlace {
   final String? room; // "the kitchen"
 }
 
-// Points of interest on the Localize screen (task #78), made for a blind user with TalkBack: three large labelled
+// Points of interest on the Localize screen (task #78), made for a blind user with TalkBack: large labelled
 // buttons, a live status line, and spoken feedback for every action and every error.
 //   Add point: asks for a name (speech dialog), saves the point where the phone is, says "Saved: <name>. ...".
 //   Points by voice: "list points", "delete <name>", "rename <name> to <new name>", or a name to add.
 //   My points: the list, with Rename and Delete buttons for each point.
-class PoiPanel extends StatefulWidget {
-  const PoiPanel({super.key, required this.mapId, required this.where, required this.listen, required this.say,
+// The actions and the last message are shared ([PoiActions]): on the Localize tab "Points by voice" is with the other
+// voice controls at the top and "Add point" and "My points" are lower (task #285), so they never overlap.
+class PoiActions extends ChangeNotifier {
+  PoiActions({required this.mapId, required this.where, required this.listen, required this.say,
       this.storeFor = PoiStore.forMap, this.onChanged, this.heardFeedback});
 
   final String? Function() mapId; // the map the phone is localized in (null: none yet)
@@ -31,72 +33,68 @@ class PoiPanel extends StatefulWidget {
   final PoiStore Function(String mapId) storeFor;
   final VoidCallback? onChanged; // after every change (for example to refresh the destination list)
 
-  @override
-  State<PoiPanel> createState() => _PoiPanelState();
-}
-
-class _PoiPanelState extends State<PoiPanel> {
-  String _message = '';
+  String message = '';
   PoiStore? _store;
 
-  PoiStore? get _current {
-    final id = widget.mapId();
+  PoiStore? get current {
+    final id = mapId();
     if (id == null) return null;
     if (_store?.mapId != id) {
       _store?.onConnectionChange = null;
-      _store = widget.storeFor(id)..onConnectionChange = (online) => _tell(online ? PoiSpeech.online : PoiSpeech.offline);
+      _store = storeFor(id)..onConnectionChange = (online) => _tell(online ? PoiSpeech.online : PoiSpeech.offline);
     }
     return _store;
   }
 
   void _tell(String text) {
-    widget.say(text);
-    if (mounted) setState(() => _message = text);
+    say(text);
+    message = text;
+    notifyListeners();
   }
 
-  // The speech dialog; null (after saying why) when nothing usable was heard.
-  Future<String?> _hear(String prompt, {bool typeFallback = true}) async {
+  // The speech dialog; null (after saying why) when nothing usable was heard. Without a recognizer, a text field
+  // (when [context] is given and still mounted).
+  Future<String?> _hear(String prompt, BuildContext? context) async {
     List<String> said;
     try {
-      said = await widget.listen(prompt);
+      said = await listen(prompt);
     } catch (_) {
-      if (!typeFallback || !mounted) {
+      if (context == null || !context.mounted) {
         _tell(PoiSpeech.noSpeech);
         return null;
       }
-      widget.say(PoiSpeech.noSpeech);
+      say(PoiSpeech.noSpeech);
       return typePoiName(context, prompt);
     }
     final text = said.map((s) => s.trim()).where((s) => s.isNotEmpty).firstOrNull;
-    if (text == null && !(widget.heardFeedback?.call() ?? false)) _tell(PoiSpeech.noName);
+    if (text == null && !(heardFeedback?.call() ?? false)) _tell(PoiSpeech.noName);
     return text;
   }
 
-  Future<void> _add([String? spoken]) async {
-    final store = _current;
+  Future<void> add(BuildContext context, [String? spoken]) async {
+    final store = current;
     if (store == null) return _tell(PoiSpeech.noMap);
-    if (widget.where() == null) return _tell(PoiSpeech.notLocalized);
-    final name = spoken ?? await _hear('Name this point');
+    if (where() == null) return _tell(PoiSpeech.notLocalized);
+    final name = spoken ?? await _hear('Name this point', context);
     if (name == null || name.trim().isEmpty) return;
-    final place = widget.where(); // where the phone is now, after the dialog
+    final place = where(); // where the phone is now, after the dialog
     if (place == null || place.mapId != store.mapId) return _tell(PoiSpeech.notLocalized);
     final poi = await store.add(name, place.p3, level: place.level);
     _tell(PoiSpeech.saved(poi.name, store.pois.length, room: place.room));
-    widget.onChanged?.call();
+    onChanged?.call();
   }
 
-  Future<void> _command() async {
-    final store = _current;
+  Future<void> command(BuildContext context) async {
+    final store = current;
     if (store == null) return _tell(PoiSpeech.noMap);
-    final said = await _hear('Say: list points, add a name, delete a name, or rename a name to a new name',
-        typeFallback: false);
+    final said = await _hear('Say: list points, add a name, delete a name, or rename a name to a new name', null);
     if (said == null) return;
     final c = PoiCommand.parse(said);
     switch (c.kind) {
       case PoiCommandKind.list:
-        _tell(PoiSpeech.list(store.pois, here: widget.where()?.p3));
+        _tell(PoiSpeech.list(store.pois, here: where()?.p3));
       case PoiCommandKind.add:
-        await _add(c.name);
+        if (context.mounted) await add(context, c.name);
       case PoiCommandKind.unknown:
         _tell(PoiSpeech.notUnderstood(c.name));
       case PoiCommandKind.delete:
@@ -104,62 +102,123 @@ class _PoiPanelState extends State<PoiPanel> {
         if (poi == null) return _tell(PoiSpeech.notFound(c.name));
         await store.remove(poi.id);
         _tell(PoiSpeech.deleted(poi.name, store.pois.length));
-        widget.onChanged?.call();
+        onChanged?.call();
       case PoiCommandKind.rename:
         final poi = store.match([c.name]);
         if (poi == null) return _tell(PoiSpeech.notFound(c.name));
         final renamed = await store.rename(poi.id, c.newName);
         _tell(PoiSpeech.renamed(poi.name, renamed?.name ?? c.newName));
-        widget.onChanged?.call();
+        onChanged?.call();
     }
   }
 
-  void _openList() {
-    final store = _current;
+  void openList(BuildContext context) {
+    final store = current;
     if (store == null) return _tell(PoiSpeech.noMap);
     Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => PoiListScreen(
-            store: store, listen: widget.listen, say: widget.say, here: () => widget.where()?.p3,
-            onChanged: widget.onChanged, heardFeedback: widget.heardFeedback)));
+            store: store, listen: listen, say: say, here: () => where()?.p3, onChanged: onChanged,
+            heardFeedback: heardFeedback)));
+  }
+}
+
+enum PoiPart { voice, buttons }
+
+// The points controls: [PoiPart.voice] is the status line and "Points by voice"; [PoiPart.buttons] is "Add point"
+// and "My points". With both parts (the default), one card has all three.
+class PoiPanel extends StatefulWidget {
+  const PoiPanel({super.key, this.actions, this.mapId, this.where, this.listen, this.say,
+      this.storeFor = PoiStore.forMap, this.onChanged, this.heardFeedback, this.parts = const {PoiPart.voice, PoiPart.buttons}})
+      : assert(actions != null || (mapId != null && where != null && listen != null && say != null));
+
+  final PoiActions? actions; // shared by the parts; null: the panel makes its own from the callbacks below
+  final String? Function()? mapId;
+  final PoiPlace? Function()? where;
+  final Future<List<String>> Function(String prompt)? listen;
+  final void Function(String text)? say;
+  final bool Function()? heardFeedback;
+  final PoiStore Function(String mapId) storeFor;
+  final VoidCallback? onChanged;
+  final Set<PoiPart> parts;
+
+  @override
+  State<PoiPanel> createState() => _PoiPanelState();
+}
+
+class _PoiPanelState extends State<PoiPanel> {
+  late final PoiActions _actions = widget.actions ??
+      PoiActions(mapId: widget.mapId!, where: widget.where!, listen: widget.listen!, say: widget.say!,
+          storeFor: widget.storeFor, onChanged: widget.onChanged, heardFeedback: widget.heardFeedback);
+
+  @override
+  void dispose() {
+    if (widget.actions == null) _actions.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final store = _current;
+    final a = _actions;
     final theme = Theme.of(context);
+    final voice = widget.parts.contains(PoiPart.voice), buttons = widget.parts.contains(PoiPart.buttons);
     return ListenableBuilder(
-      listenable: store ?? const AlwaysStoppedAnimation(0),
+      listenable: a,
       builder: (context, _) {
-        final n = store?.pois.length ?? 0, pending = store?.pendingUploads ?? 0;
-        final upload = store == null || pending == 0
-            ? ''
-            : !store.uploads
-                ? ' · saved on this phone only (no map server set)'
-                : store.sync == PoiSync.offline
-                ? ' · $pending waiting to upload (offline)'
-                : ' · uploading $pending';
-        return Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Semantics(
-                liveRegion: true,
-                child: Text(_message.isEmpty ? 'Points: $n$upload' : _message, style: theme.textTheme.titleMedium),
+        final store = a.current;
+        return ListenableBuilder(
+          listenable: store ?? const AlwaysStoppedAnimation(0),
+          builder: (context, _) {
+            final n = store?.pois.length ?? 0, pending = store?.pendingUploads ?? 0;
+            final upload = store == null || pending == 0
+                ? ''
+                : !store.uploads
+                    ? ' · saved on this phone only (no map server set)'
+                    : store.sync == PoiSync.offline
+                    ? ' · $pending waiting to upload (offline)'
+                    : ' · uploading $pending';
+            final message = a.message;
+            final pointsVoice = PoiButton(icon: Icons.record_voice_over, label: 'Points by voice',
+                hint: 'Say list points, delete a name, or rename a name to a new name', onPressed: () => a.command(context));
+            final myPoints = PoiButton(icon: Icons.list, label: 'My points',
+                hint: 'Opens the list of your $n points, to rename or delete them', onPressed: () => a.openList(context));
+            // Not one merged node: with a single button, the card would read as one control with the status line.
+            return Card(
+              semanticContainer: false,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  // The live line is in one part only, so TalkBack reads a message once.
+                  if (voice) ...[
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(message.isEmpty ? 'Points: $n$upload' : message, style: theme.textTheme.titleMedium),
+                    ),
+                    if (message.isNotEmpty) Text('Points: $n$upload', style: theme.textTheme.bodyMedium),
+                    const SizedBox(height: 8),
+                  ] else
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text('Points: $n$upload', style: theme.textTheme.titleMedium),
+                    ),
+                  if (voice && !buttons) pointsVoice,
+                  if (buttons) ...[
+                    PoiButton(icon: Icons.add_location_alt, label: 'Add point',
+                        hint: 'Saves a point where you are. Then say its name', onPressed: () => a.add(context),
+                        large: true),
+                    const SizedBox(height: 8),
+                    if (voice)
+                      Row(children: [
+                        Expanded(child: pointsVoice),
+                        const SizedBox(width: 8),
+                        Expanded(child: myPoints),
+                      ])
+                    else
+                      myPoints,
+                  ],
+                ]),
               ),
-              if (_message.isNotEmpty) Text('Points: $n$upload', style: theme.textTheme.bodyMedium),
-              const SizedBox(height: 8),
-              PoiButton(icon: Icons.add_location_alt, label: 'Add point',
-                  hint: 'Saves a point where you are. Then say its name', onPressed: _add, large: true),
-              const SizedBox(height: 8),
-              Row(children: [
-                Expanded(child: PoiButton(icon: Icons.record_voice_over, label: 'Points by voice',
-                    hint: 'Say list points, delete a name, or rename a name to a new name', onPressed: _command)),
-                const SizedBox(width: 8),
-                Expanded(child: PoiButton(icon: Icons.list, label: 'My points',
-                    hint: 'Opens the list of your $n points, to rename or delete them', onPressed: _openList)),
-              ]),
-            ]),
-          ),
+            );
+          },
         );
       },
     );

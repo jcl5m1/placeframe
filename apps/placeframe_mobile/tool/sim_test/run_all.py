@@ -470,20 +470,16 @@ class Runner:
             adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
             if not self.log.wait_line("PF: selected", 40, since=n):
                 raise RuntimeError("the app did not list the maps")
-        for _ in range(5):
-            if not self.tap_retry("Start localizing", 20):
-                raise RuntimeError("no Start localizing button")
-            if self.log.wait(i, lambda e: e["ev"] == "sim_start", 10):
-                return i
-        raise RuntimeError("localizing did not start")
+        # Localization starts by itself after sign-in (task #304): no tap.
+        if self.log.wait(i, lambda e: e["ev"] == "sim_start", 30):
+            return i
+        raise RuntimeError("localizing did not start by itself")
 
     def wait_certain(self, i: int, timeout: float = 60) -> dict | None:
         return self.log.wait(i, lambda e: e["ev"] == "certain" and e["certain"], timeout)
 
     def speak_destination(self, phrase: str) -> None:
-        if not self.tap_retry("Choose destination"):
-            raise RuntimeError("no Choose destination button")
-        time.sleep(1.0)
+        # Voice first (task #285): "Speak a destination" is on the Localize tab itself.
         mic = say_into_mic(phrase, self.out, write=False)
         mic_empty()  # see mic_empty: the phrase is written once the microphone is open
         self.mic_open.arm()
@@ -599,33 +595,30 @@ def t_where_am_i(rn: Runner):
 
 
 def t_menus_keep_tracking(rn: Runner):
-    """Task #283: leave the localizing page for the menus (Settings) and come back: the AR poses and the
-    localization go on; only the page's Stop button ends them."""
+    """Task #283: go through the menus (Settings) and come back: the AR poses and the localization go on (task #304:
+    localization is app-level state, there is no localizing page to leave); 'Where am I?' then says the room."""
     i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
     a = rn.speaker.offset()
     cert = rn.wait_certain(i)
-    back = rn.tap_retry("Back to the menus. Localizing goes on.")
-    left = rn.log.wait(i, lambda e: e["ev"] == "localizing_page_left", 10)
     j = rn.log.mark()
     settings = rn.tap_retry("Settings")
     time.sleep(4)
-    rn.tap_retry("Localize")
     k = rn.log.mark()
-    reopen = rn.tap_retry("Localizing goes on. Open the localizing page")
+    back = rn.tap_retry("Localize")
     time.sleep(3)
     rn.tap_retry("Where am I?")  # a cue for the speech check: the directions still know the position
     cue = rn.log.wait(k, lambda e: e["ev"] == "cue" and e["kind"] == "position", 15)
     if cue:
         rn.log.wait(k, lambda e: e["ev"] == "tts_done" and e["id"] == cue["id"], 15)
     ev = rn.log.since(i)
-    away = [e for e in rn.log.since(j) if e["ev"] == "pose"]
+    away = [e for e in rn.log.since(j)[: k - j] if e["ev"] == "pose"]
     after = [e for e in rn.log.since(k) if e["ev"] == "pose"]
     rn.record("menus_keep_tracking", [
         ("position certain", cert is not None, f"t={cert['t']:.1f} s" if cert else "never"),
-        ("back to the menus leaves localizing on", bool(back and left), f"{back} / {bool(left)}"),
         ("poses go on while Settings is open", bool(settings) and len(away) >= 6, f"{len(away)} poses"),
-        ("the localizing page opens again, poses go on", bool(reopen) and len(after) >= 3, f"{len(after)} poses"),
-        ("not stopped", not any(e["ev"] == "localizing" for e in rn.log.since(j)), "no new start"),
+        ("back on the Localize tab, poses go on", bool(back) and len(after) >= 3, f"{len(after)} poses"),
+        ("not stopped or started again", not any(e["ev"] in ("localizing", "localizing_stopped")
+                                                 for e in rn.log.since(j)), "no new start"),
         ("'Where am I?' after coming back says the room", bool(cue and "You are" in cue["text"]),
          cue["text"] if cue else "no cue"),
     ], ev, (a, rn.speaker.offset()))
@@ -691,9 +684,9 @@ def t_tests_card(rn: Runner):
         if srv:
             break
         time.sleep(0.5)
-    localizing = rn.tap_retry("Start localizing", 20) and rn.log.wait(i, lambda e: e["ev"] == "sim_start", 20)
-    # Auto-advance (user feedback 11-29): no Next step taps. Starting to localize moves the guide to step 2, and the
-    # app's own "Position found." moves it to step 3.
+    localizing = rn.log.wait(i, lambda e: e["ev"] == "sim_start", 20)
+    # Auto-advance (user feedback 11-29): no Next step taps. Localization started by itself (task #304), so the
+    # guide goes to step 2 by itself, and the app's own "Position found." (or a position known already) to step 3.
     step2 = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith("Step 2 of"), 20)
     step3 = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith("Step 3 of"), 90)
     stop = rn.tap_retry("Stop work item", 10)
@@ -704,10 +697,10 @@ def t_tests_card(rn: Runner):
          f"{len(card['needed'])} need the user at {card['place']}" if card else "no tests_card event"),
         ("Start with spoken steps (TalkBack tap) speaks the test", bool(started and intro), intro["text"][:120] if intro else "no cue"),
         ("start sent to the map-updater", any(d.get("kind") == "start" for d in srv), json.dumps(srv[-1:]) if srv else "none"),
-        ("Localizing page opens under the running test", bool(localizing), ""),
-        ("starting to localize moves the guide to step 2 by itself", bool(step2), step2["text"][:120] if step2 else "no cue"),
+        ("localizing runs (started by itself) under the running test", bool(localizing), ""),
+        ("localizing already running moves the guide to step 2 by itself", bool(step2), step2["text"][:120] if step2 else "no cue"),
         ("'Position found.' moves it to step 3 by itself", bool(step3), step3["text"][:120] if step3 else "no cue"),
-        ("Stop test on the Localizing page ends it", bool(stop and stopped), ""),
+        ("Stop work item on the Localize tab ends it", bool(stop and stopped), ""),
     ], rn.log.since(i), (a, rn.speaker.offset()))
 
 
@@ -773,6 +766,50 @@ def t_walked(rn: Runner, name: str, track: str, map_id: str, t0: float, t1: floa
     ], ev, (a, rn.speaker.offset()))
 
 
+def t_session(rn: Runner):
+    """Localization is app-level state (task #304): it starts with no tap, keeps running (the same AR session, poses
+    all the time) while Settings, a work item list and the Localize tab again are opened, and 'Stop localizing' at
+    the bottom of the Localize tab stops it; 'Start localizing' then starts it again."""
+    i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
+    cert = rn.wait_certain(i)
+    first = rn.labels()
+    a = rn.log.mark()
+    nav = [rn.tap_retry("Settings"), rn.tap_retry("Work items")]
+    time.sleep(4)
+    nav += [rn.tap_retry("Back"), rn.tap_retry("Localize")]
+    time.sleep(3)
+    b = rn.log.mark()
+    during = rn.log.since(a)[: b - a]
+    poses = [e["t"] for e in during if e["ev"] == "pose"]
+    gap = max((y - x for x, y in zip(poses, poses[1:])), default=99.0)
+    stops = [e for e in during if e["ev"] in ("localizing_stopped", "sim_start", "ar_restarted")]
+    after = rn.labels()
+    stop = rn.tap_retry("Stop localizing")
+    stopped = rn.log.wait(b, lambda e: e["ev"] == "localizing_stopped" and e.get("by_user"), 10)
+    time.sleep(1)
+    when_stopped = rn.labels()
+    c = rn.log.mark()
+    restart = rn.tap_retry("Start localizing")
+    again = rn.log.wait(c, lambda e: e["ev"] == "sim_start", 20)
+    time.sleep(2)
+
+    def has(labels: list[str], prefix: str) -> bool:
+        return any(x.startswith(prefix) for x in labels)
+
+    rn.record("localize_session", [
+        ("localizing started with no tap; position certain", cert is not None, f"t={cert['t']:.1f} s" if cert else "never"),
+        ("Localize tab: 'Stop localizing' (at the bottom), no 'Start localizing', no top-bar Stop",
+         has(first, "Stop localizing") and not has(first, "Start localizing") and "Stop" not in first, ""),
+        ("Settings, Work items, Back, Localize tapped", all(nav), " | ".join(str(x) for x in nav)),
+        ("kept running through the pages: no stop or restart", not stops, json.dumps(stops)[:200]),
+        ("poses all the time (largest gap < 2 s)", len(poses) > 10 and gap < 2.0, f"{len(poses)} poses, gap {gap:.1f} s"),
+        ("back on the Localize tab: still 'Stop localizing'", has(after, "Stop localizing"), ""),
+        ("'Stop localizing' stops it", bool(stop and stopped), ""),
+        ("stopped: 'Start localizing' shows", has(when_stopped, "Start localizing") and not has(when_stopped, "Stop localizing"), ""),
+        ("'Start localizing' starts it again", bool(restart and again), ""),
+    ], rn.log.since(i), None)
+
+
 def t_startup(rn: Runner, log: Log):
     post("/sim/scenario", {"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0]}})
     i = log.mark()
@@ -781,22 +818,21 @@ def t_startup(rn: Runner, log: Log):
     adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
     login = log.wait_line("PF: auto-login ok", 40)
     maps = log.wait_line("PF: 3 maps:", 20)
-    # The directions (and their voice) start with the Localize page.
-    if maps:
-        for _ in range(5):
-            rn.tap_retry("Start localizing")
-            if log.wait(i, lambda e: e["ev"] == "sim_start", 10):
-                break
+    # Localization (and the directions' voice) starts by itself after sign-in (task #304).
+    started = bool(maps) and log.wait(i, lambda e: e["ev"] == "sim_start", 30) is not None
+    taps = [e for e in log.since(i) if e["ev"] == "tap"]
     tts = log.wait(i, lambda e: e["ev"] == "tts_info", 30)
     rn.record("startup_and_tts_engine", [
         ("auto-login to the test server", login, ""),
         ("maps listed", maps, ""),
+        ("localizing starts with no tap", started and not taps, f"{len(taps)} taps"),
         ("Android TTS ready, Google engine", bool(tts and tts.get("ready") and tts.get("engine") == "com.google.android.tts"),
          json.dumps({k: tts.get(k) for k in ("engine", "voice", "locale", "quality", "network")}) if tts else "no info"),
     ], log.since(i), None)
 
 
-TESTS = ["startup", "where_am_i", "menus_keep_tracking", "poi_list", "stt_room", "stt_poi", "stt_stairs", "walked_lakehouse",
+TESTS = ["startup", "session", "where_am_i", "menus_keep_tracking", "poi_list", "stt_room", "stt_poi", "stt_stairs",
+         "walked_lakehouse",
          "walked_fairhills_stairs"]
 
 
@@ -808,6 +844,7 @@ def run_tests(rn: Runner, log: Log, only: set[str] | None):
     lh_start = {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}  # lakehouse living room
     steps = [
         ("startup", lambda: t_startup(rn, log)),
+        ("session", lambda: t_session(rn)),
         ("where_am_i", lambda: t_where_am_i(rn)),
         ("menus_keep_tracking", lambda: t_menus_keep_tracking(rn)),
         ("poi_list", lambda: t_poi_list(rn)),
