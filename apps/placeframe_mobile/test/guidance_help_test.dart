@@ -85,6 +85,7 @@ void main() {
   });
 
   test('stuck at a turn without an obstacle: the turn again, with its clock direction', () {
+    final plan = NavPlan.fromJson(planJson()); // no walls: nothing ahead, so the stuck help (5 s) speaks
     final r = NavRoute.fromJson(lRoute(), plan);
     final e = GuidanceEngine(plan)..setRoute(r, 0);
     final w = Walk(e)..along(const [P2(0, 0), P2(9.6, 0)]);
@@ -114,12 +115,28 @@ void main() {
     for (final c in w.cues) {
       printOnFailure('${c.$1.toStringAsFixed(1)} ${c.$2} ${c.$3.text}');
     }
-    final h = help.where((c) => c.key == 'stuck').toList();
+    final h = help.where((c) => c.key == 'stuck' || c.key == 'wall').toList();
     expect(h, isNotEmpty);
-    expect(h.first.text, startsWith('Obstacle ahead. '));
+    expect(h.first.text, matches(RegExp(r'^(Obstacle|Wall) ahead\. ')));
     // The way is to the right (the doorway and the turn are at +x): "Step right" or "to 1-3 o'clock".
     expect(h.first.text, matches(RegExp(r"Step right|to [1-5] o'clock")));
-    expect(h.length, lessThanOrEqualTo(2)); // not repeated within 12 s
+    expect(h.length, lessThanOrEqualTo(3)); // at most one per 6 s over 12 s
+  });
+
+  test('facing a known wall while guiding: help at once, not when the route goes that way, at most every 6 s', () {
+    final r = NavRoute.fromJson(lRoute(), plan);
+    final e = GuidanceEngine(plan)..setRoute(r, 0);
+    final w = Walk(e)..along(const [P2(0, 0), P2(5, 0)]);
+    // At (5, 0) the user turns to the hallway wall (z = -1, 1 m away); the route goes on along +x.
+    final c = stand(w, const P2(5, 0), [0, 0, -1], 1).where((c) => c.key == 'wall').toList();
+    expect(c.single.text, "Wall ahead. Turn to 9 o'clock, then walk 5 metres.");
+    expect(c.single.priority, 3);
+    expect(stand(w, const P2(5, 0), [0, 0, -1], 5).where((c) => c.key == 'wall'), isEmpty); // within 6 s
+    expect(stand(w, const P2(5, 0), [0, 0, -1], 2).where((c) => c.key == 'wall'), hasLength(1)); // again after 6 s
+    // At the turn, facing the doorway that the route goes through: nothing.
+    final e2 = GuidanceEngine(plan)..setRoute(r, 0);
+    final w2 = Walk(e2)..along(const [P2(0, 0), P2(10, 0), P2(10, 0.4)]);
+    expect(stand(w2, const P2(10, 0.4), [0, 0, 1], 8).where((c) => c.key == 'wall'), isEmpty);
   });
 
   test('the way around a box on the route side: a step to the side, then forward', () {

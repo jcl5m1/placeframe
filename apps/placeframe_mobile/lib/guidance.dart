@@ -831,7 +831,7 @@ class GuidanceConfig {
     this.correctionCooldownSeconds = 8,
     this.reassureSilenceSeconds = 12,
     this.reassureGapSeconds = 20,
-    this.stuckSeconds = 8,
+    this.stuckSeconds = 5, // user, device test directions-stuck-turn 11-29 (was 8)
     this.stuckProgressM = 0.5,
     this.stuckCooldownSeconds = 12,
   });
@@ -1078,6 +1078,7 @@ class GuidanceEngine {
     _turns(t, r, out);
     _corrections(t, r, out);
     _stuck(t, r, out);
+    _wallAhead(t, r, out);
     _reassure(t, r, out);
     return out;
   }
@@ -1576,6 +1577,40 @@ class GuidanceEngine {
     _lastHelpAt = _lastCorrection = t;
     _progressMark = (t, sMax);
     out.add(_say(t, CueKind.turn, helpText(r, i), haptic: Haptic.turn, priority: 3, key: 'stuck', instruction: true));
+  }
+
+  // Facing a known wall, object or the edge of the walkable floor within wallAheadM and 30 degrees, while the
+  // route goes elsewhere: help at once, anywhere on the route (user, device test directions-stuck-turn 11-29):
+  // "Wall ahead. Turn to 3 o'clock, then walk 4 metres." Not more often than every wallAheadGapSeconds.
+  static const wallAheadM = 1.5, wallAheadGapSeconds = 6.0;
+  double? _lastWallAt;
+
+  void _wallAhead(double t, NavRoute r, List<Cue> out) {
+    if (out.isNotEmpty || state != GuidanceState.guiding || _onStairs(r) || _pos == null || _level == null) return;
+    if (_lastWallAt != null && t - _lastWallAt! < wallAheadGapSeconds) return;
+    if (_routeSetAt != null && t - _routeSetAt! < 3) return; // the start instruction says where to turn
+    final li = lastInstruction;
+    if (li != null && t - li.t < 4) return; // an instruction was just said: give the user time to follow it
+    final f = _facing;
+    if (f == null) return;
+    final q = _pos!, lv = plan.level(_level!);
+    final ahead = math.min(r.length, s + 2.0);
+    final way = r.pointAt(ahead);
+    if (q.dist(way) < 0.4 || plan.turn(f, headingOf(q, way)).abs() <= 35) return; // facing the way on (a door)
+    String? what;
+    for (final d in const [0.0, -30.0, 30.0]) {
+      what = _blocker(lv, q, q + unitOf(f + d) * wallAheadM, r);
+      if (what != null) break;
+    }
+    if (what == null) return;
+    final dir = _dirToward(r, ahead);
+    if (dir == null || dir == 'straight ahead') return;
+    final tp = r.turns.where((x) => x.s > s + 1.5 && x.word != 'jog').firstOrNull;
+    final walk = (tp?.s ?? r.length) - s;
+    final name = switch (what) { 'wall' => 'Wall', 'edge' => 'Obstacle', _ => _cap(what) };
+    _lastWallAt = _lastHelpAt = _lastCorrection = t;
+    out.add(_say(t, CueKind.turn, '$name ahead. Turn $dir, then walk ${metres(walk)}.',
+        haptic: Haptic.turn, priority: 3, key: 'wall', instruction: true));
   }
 
   // The help for turn i from where the user is now (public for the tests).
