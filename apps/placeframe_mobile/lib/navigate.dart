@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -155,14 +156,23 @@ class NavigationController extends ChangeNotifier {
   String _pendingWhat = '';
   double _pendingSince = 0, _pendingSaidAt = 0;
 
-  void whenLocalized(String what, void Function() action) {
+  void whenLocalized(String what, void Function() action, {String then = ''}) {
     _pending = action;
     _pendingWhat = what;
     _pendingSince = _pendingSaidAt = _t;
     session?.engine.quiet = false;
     Sim.event({'ev': 'waiting_for_position', 'for': what, 't': _t});
-    speaker.say(GuidanceEngine.bad(_t, findingText, key: 'finding'));
+    speaker.say(GuidanceEngine.bad(_t, then.isEmpty ? findingText : '$findingText $then', key: 'finding'));
   }
+
+  // The user asked for something else: a remembered request is forgotten.
+  void cancelWaiting() {
+    if (_pending == null) return;
+    Sim.event({'ev': 'waiting_cancelled', 'for': _pendingWhat, 't': _t});
+    _pending = null;
+  }
+
+  String get waitingFor => _pending == null ? '' : _pendingWhat;
 
   bool get waitingForPosition => _pending != null;
 
@@ -230,15 +240,23 @@ class NavigationController extends ChangeNotifier {
   }
 
   // Starts directions to [target] from the current position.
-  Future<void> go(Destination target) async {
+  // [resumed]: the destination was asked for before the position was known, and is started now (user request 11-29).
+  Future<void> go(Destination target, {bool resumed = false}) async {
     final h = here, id = mapId, p = plan;
     if (id == null || p == null) return;
-    if (h == null || !(engine?.certain ?? false)) return whenLocalized('directions', () => go(target));
+    suggestions = const [];
+    if (h == null || !(engine?.certain ?? false)) {
+      // Remembered: the directions start by themselves when the position is found; a newer request cancels it.
+      return whenLocalized('directions', () => go(target, resumed: true),
+          then: 'Then I start directions to ${target.spoken}.');
+    }
+    _pending = null;
     destination = target;
     _goal = target.goalSpec;
     // At once, for a tap and for a spoken destination alike (device test poi-navigate 11-29): the route and its
     // first instruction follow when the route service answers.
-    speaker.say(Cue(_t, CueKind.info, 'Starting directions to ${target.spoken}.', priority: 3, key: 'go'));
+    speaker.say(Cue(_t, CueKind.info, '${resumed ? 'Found your position. ' : ''}Starting directions to ${target.spoken}.',
+        priority: 3, key: 'go', tag: locGood, cancels: const {locBad}));
     Sim.event({'ev': 'destination', 'label': target.label, 'kind': target.kind, 'goal': target.goalSpec});
     voice.keepScreenOn(true);
     await _plan(h.$1, h.$2, 'start');
@@ -280,6 +298,7 @@ class NavigationController extends ChangeNotifier {
   }
 
   void stopRoute({bool say = true}) {
+    cancelWaiting();
     if (destination == null) return;
     destination = null;
     _goal = null;
@@ -298,6 +317,7 @@ class NavigationController extends ChangeNotifier {
       return;
     }
     if (!e.certain) return whenLocalized('where am I', _sayWhere);
+    cancelWaiting();
     _sayWhere();
   }
 
@@ -362,12 +382,102 @@ class NavigationController extends ChangeNotifier {
     }
     if (said.isEmpty) return '';
     final hit = match(said);
-    if (hit == null) {
+    if (hit != null) {
+      go(hit);
+      return null;
+    }
+    // No exact match (user request 11-29): the closest names and room types, answered by voice or by a tap.
+    final close = suggest(said);
+    if (close.isEmpty) {
       final text = 'I did not find ${said.first}. Please try again, or choose from the list.';
       speaker.say(Cue(speaker.now, CueKind.info, text, priority: 3));
       return text;
     }
-    go(hit);
+    suggestions = close;
+    notifyListeners();
+    final text = suggestionText(said.first, close);
+    Sim.event({'ev': 'suggest', 'phrase': said.first, 'labels': [for (final d in close) d.label]});
+    List<String> answer;
+    try {
+      await speaker.sayAndWait(Cue(speaker.now, CueKind.info, text, priority: 3, key: 'suggest'));
+      answer = await voice.listen(prompt: close.length == 1 ? 'Yes, or a name' : 'The first one, the second one, or a name');
+    } catch (_) {
+      return text;
+    }
+    final pick = pickSuggestion(answer, close) ?? (answer.isEmpty ? null : match(answer));
+    if (pick == null) return text; // the screen shows the suggestions to tap
+    go(pick);
+    return null;
+  }
+
+  // Destinations offered after a spoken name with no match (tap one to start).
+  List<Destination> suggestions = const [];
+
+  static final _command = RegExp(r'^(please )?(take me to|go to|guide me to|navigate to|directions to|walk to|find)\s+');
+
+  // The closest destinations to the phrases: by name similarity (edit distance on the whole name and per word) and by
+  // room type (synonyms: "lounge" -> the living room); one per label, best first.
+  List<Destination> suggest(List<String> phrases, {int max = 2}) {
+    final p = plan;
+    if (p == null) return const [];
+    final cands = <String, Destination>{};
+    for (final d in [...poiDestinations(), ...destinations()]) {
+      cands.putIfAbsent(d.label.toLowerCase(), () => d);
+    }
+    final vocab = {for (final l in p.levels) for (final r in l.rooms) r.name};
+    double score(Destination d, String q) {
+      final label = normalizePoiName(d.label), name = normalizePoiName(d.name);
+      var best = math.max(similarity(q, label), name.isEmpty ? 0.0 : similarity(q, name));
+      final qw = q.split(' ').where((w) => w.length >= 3).toList();
+      final lw = '$label $name'.split(' ').where((w) => w.length >= 3).toList();
+      final words = qw.isEmpty || lw.isEmpty
+          ? 0.0
+          : qw.map((a) => lw.map((b) => similarity(a, b)).reduce(math.max)).reduce((a, b) => a + b) / qw.length;
+      best = math.max(best, 0.9 * words);
+      if (d.room != null && canonicalRoomNames(q, vocab).contains(d.room!.name)) best = math.max(best, 0.85);
+      return best;
+    }
+    final scored = <(double, Destination)>[];
+    for (final d in cands.values) {
+      var s0 = 0.0;
+      for (final ph in phrases) {
+        final q = normalizePoiName(ph.toLowerCase().replaceFirst(_command, ''));
+        if (q.isNotEmpty) s0 = math.max(s0, score(d, q));
+      }
+      if (s0 >= 0.55) scored.add((s0, d));
+    }
+    scored.sort((a, b) => b.$1.compareTo(a.$1));
+    return [for (final x in scored.take(max)) x.$2];
+  }
+
+  static String suggestionText(String said, List<Destination> s) {
+    final names = [for (final d in s) d.label];
+    final list = names.length == 1 ? names.first : '${names.sublist(0, names.length - 1).join(', ')}, or ${names.last}';
+    return "No '$said'. Did you mean $list?";
+  }
+
+  // "the first one", "second", "yes" (one suggestion), or a name close to one of them; null: none of them.
+  static Destination? pickSuggestion(List<String> answer, List<Destination> s) {
+    const ordinals = {'first': 0, 'one': 0, '1': 0, 'second': 1, 'two': 1, '2': 1, 'third': 2, 'three': 2, '3': 2};
+    for (final a in answer) {
+      final w = normalizePoiName(a).split(' ');
+      if (w.any((x) => const {'no', 'cancel', 'neither', 'none'}.contains(x))) return null;
+      for (final x in w) {
+        final i = ordinals[x];
+        if (i != null && i < s.length && (x != 'one' || w.length > 1 || s.length == 1)) return s[i];
+      }
+      if (s.length == 1 && w.any((x) => const {'yes', 'yeah', 'yep', 'ok', 'okay', 'sure'}.contains(x))) return s.first;
+      Destination? best;
+      var bs = 0.6;
+      for (final d in s) {
+        final v = similarity(normalizePoiName(a), normalizePoiName(d.label));
+        if (v >= bs) {
+          bs = v;
+          best = d;
+        }
+      }
+      if (best != null) return best;
+    }
     return null;
   }
 
@@ -442,6 +552,11 @@ class NavigationPanel extends StatelessWidget {
               // Voice first (task #285): one tap to say where to go; the list is next to it.
               big(Icons.mic, 'Speak a destination', 'Opens the speech dialog: say a room or one of your points',
                   nav.ready ? nav.speakDestination : null), // what it says shows as the last instruction
+              for (final d in nav.suggestions)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: big(Icons.help_outline, 'Did you mean ${d.label}?', 'Starts directions', () => nav.go(d)),
+                ),
               const SizedBox(height: 8),
               big(Icons.place, nav.destination == null ? 'Choose destination' : 'Change destination',
                   'Opens the list of rooms, or speak a room name', nav.ready
@@ -524,6 +639,7 @@ class _DestinationScreenState extends State<DestinationScreen> {
               ),
               if (_message != null)
                 Semantics(liveRegion: true, child: Padding(padding: const EdgeInsets.all(8), child: Text(_message!))),
+              for (final d in nav.suggestions) _tile(d, plan),
               const SizedBox(height: 12),
               Semantics(
                 header: true,

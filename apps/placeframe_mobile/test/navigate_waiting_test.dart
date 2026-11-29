@@ -60,4 +60,69 @@ void main() {
     expect(v.spoken.last, startsWith('You are in the hallway.'));
     expect(nav.waitingForPosition, isFalse);
   });
+
+  Future<(NavigationController, _Voice, void Function(double))> setup() async {
+    SharedPreferences.setMockInitialValues({'serverUrl': 'https://pf.invalid'});
+    final config = await Config.load();
+    PoiStore.defaultStorage = MemoryPoiStorage();
+    final v = _Voice();
+    final nav = NavigationController(api: PlaceframeApi(config, Auth(config)), config: config, voice: v);
+    nav.setPlan('test-${DateTime.now().microsecondsSinceEpoch}', planJson());
+    var t = 0.0;
+    void poses(double until) {
+      for (; t < until; t += 0.2) {
+        nav.onPose(t, const Pose([0, 0, 0, 1], [2, 0, 0]), true);
+        v.onDone?.call('cue${v.spoken.length - 1}');
+      }
+    }
+    return (nav, v, poses);
+  }
+
+  test('a destination asked for before the position is known: remembered, then started without asking again', () async {
+    final (nav, v, poses) = await setup();
+    poses(1);
+    final kitchen = nav.destinations().firstWhere((d) => d.name == 'kitchen');
+    await nav.go(kitchen);
+    expect(v.spoken.last, '${NavigationController.findingText} Then I start directions to the kitchen.');
+    expect(nav.waitingFor, 'directions');
+    poses(12);
+    expect(v.spoken.last, NavigationController.findingText); // the calm repeat
+    nav.onTracked(12, probability: 0.99, sigmaM: 0.1, frameAgreed: true, odomFromMap: Pose.identity);
+    poses(13);
+    expect(v.spoken, contains('Found your position. Starting directions to the kitchen.'));
+    expect(nav.destination?.label, 'kitchen');
+  });
+
+  test('a remembered destination is cancelled when the user asks for something else', () async {
+    final (nav, v, poses) = await setup();
+    poses(1);
+    await nav.go(nav.destinations().firstWhere((d) => d.name == 'kitchen'));
+    nav.whereAmI(); // something else: replaces it
+    expect(nav.waitingFor, 'where am I');
+    nav.onTracked(2, probability: 0.99, sigmaM: 0.1, frameAgreed: true, odomFromMap: Pose.identity);
+    poses(3);
+    expect(v.spoken.last, startsWith('You are in the hallway.'));
+    expect(v.spoken.where((s) => s.contains('Starting directions')), isEmpty);
+    expect(nav.destination, isNull);
+  });
+
+  test('no exact match: the closest names and room types are suggested, and picked by voice', () async {
+    final (nav, _, poses) = await setup();
+    poses(1);
+    expect(nav.match(['kitchn']), isNull);
+    final s = nav.suggest(['kitchn']);
+    expect(s.first.label, 'kitchen');
+    final bath = nav.suggest(['take me to the bath room']);
+    expect(bath.map((d) => d.label), containsAll(['bathroom 1', 'bathroom 2']));
+    expect(NavigationController.suggestionText('bath room', bath), "No 'bath room'. Did you mean ${bath[0].label}, or ${bath[1].label}?");
+    expect(NavigationController.suggestionText('kitchn', s.take(1).toList()), "No 'kitchn'. Did you mean kitchen?");
+    expect(nav.suggest(['xylophone']), isEmpty);
+    // Answers.
+    expect(NavigationController.pickSuggestion(['the first one'], bath), same(bath[0]));
+    expect(NavigationController.pickSuggestion(['second'], bath), same(bath[1]));
+    expect(NavigationController.pickSuggestion([bath[1].label], bath), same(bath[1]));
+    expect(NavigationController.pickSuggestion(['yes'], s.take(1).toList()), same(s.first));
+    expect(NavigationController.pickSuggestion(['no'], bath), isNull);
+    expect(NavigationController.pickSuggestion(['one'], bath), isNull); // ambiguous with two
+  });
 }
