@@ -591,9 +591,8 @@ def t_where_am_i(rn: Runner):
     found = next((e for e in ev if e["ev"] == "cue" and e.get("key") == "certain"), None)
     rn.record("where_am_i", [
         ("position certain after the first fixes", cert is not None, f"t={cert['t']:.1f} s" if cert else "never"),
-        # #283 follow-up (issue 20261129-205650-ed9bf0): a good localization is said.
-        ("'Position found.' said at the first fix", bool(found and found["text"] == "Position found."),
-         found["text"] if found else "not said"),
+        # One rule for tracking speech (user issue 20261129-221521-456f7d): the first fix is quiet when not guiding.
+        ("nothing said about the position at the first fix", found is None, found["text"] if found else "quiet"),
         ("'Where am I?' says the room (start in the bathroom)", bool(cue and "bathroom" in cue["text"]),
          cue["text"] if cue else "no cue"),
     ], ev, (a, rn.speaker.offset()))
