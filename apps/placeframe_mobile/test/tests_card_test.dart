@@ -60,7 +60,7 @@ void main() {
     await tester.tap(find.text('Start with spoken steps'));
     await tester.pumpAndSettle();
     expect(g.test?.id, 'a');
-    expect(said.single, startsWith('Work item: Test a. Why a matters. About 1 minute, no walking. 2 steps.'));
+    expect(said.single, startsWith('Test a. Why a matters. Step 1: First step of a.'));
     expect(find.text('Work item running: Test a'), findsOneWidget);
     await tester.tap(find.text('Stop work item'));
     await tester.pumpAndSettle();

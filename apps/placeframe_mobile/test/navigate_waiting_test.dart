@@ -124,8 +124,8 @@ void main() {
     expect(s.first.label, 'kitchen');
     final bath = nav.suggest(['take me to the bath room']);
     expect(bath.map((d) => d.label), containsAll(['bathroom 1', 'bathroom 2']));
-    expect(NavigationController.suggestionText('bath room', bath), 'I could not find bath room. Did you mean ${bath[0].label}, or ${bath[1].label}?');
-    expect(NavigationController.suggestionText('kitchn', s.take(1).toList()), 'I could not find kitchn. Did you mean kitchen?');
+    expect(NavigationController.suggestionText('bath room', bath), 'I could not find bath room. Did you mean ${bath[0].spoken}, or ${bath[1].spoken}?');
+    expect(NavigationController.suggestionText('kitchn', s.take(1).toList()), 'I could not find kitchn. Did you mean the kitchen?');
     expect(nav.suggest(['xylophone']), isEmpty);
     // Answers.
     expect(NavigationController.pickSuggestion(['the first one'], bath), same(bath[0]));

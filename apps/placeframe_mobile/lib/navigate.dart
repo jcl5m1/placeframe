@@ -9,6 +9,7 @@ import 'geo.dart';
 import 'guidance.dart';
 import 'poi.dart';
 import 'sim.dart';
+import 'spoken_place.dart';
 import 'voice.dart';
 import 'voice_feedback.dart';
 
@@ -341,9 +342,11 @@ class NavigationController extends ChangeNotifier {
   // (synonyms, "bathroom" = the nearest), then a point whose name contains the phrase or sounds alike ("sink" for
   // "kitchen sink"); null when nothing matches. A room comes before a longer point name, so "kitchen" is the
   // kitchen, not the point "kitchen sink".
-  Destination? match(List<String> phrases) {
+  Destination? match(List<String> said) {
     final p = plan, h = here, id = mapId;
     if (p == null || id == null) return null;
+    // The place the request names ("I'd like to go to bedroom two" -> "bedroom 2"), then the words as said.
+    final phrases = spokenPlaces(said);
     final pois = poiDestinations();
     Destination? dest(Poi? poi) => poi == null ? null : pois.where((d) => d.label == poi.name).firstOrNull;
     final named = [for (final d in pois) if (d.name.isNotEmpty) d]..sort((a, b) => b.name.length.compareTo(a.name.length));
@@ -376,50 +379,84 @@ class NavigationController extends ChangeNotifier {
       await speaker.sayAndWait(Cue(speaker.now, CueKind.info, 'Where would you like to go?', priority: 3));
       said = await voice.listen(prompt: 'Where would you like to go?');
     } catch (_) {
-      const text = 'Speech recognition is not available on this phone. Choose from the list.';
+      const text = 'Speech recognition is not available on this phone.';
       speaker.say(Cue(speaker.now, CueKind.info, text, priority: 3));
       return text;
     }
     if (said.isEmpty) return '';
-    final hit = match(said);
+    return _resolve(said, retry: true);
+  }
+
+  // Natural language first (lib/spoken_place.dart), then an exact name, then the clearly best fuzzy match; else 2-3
+  // spoken suggestions and the answer at once, by voice; nothing here needs the screen (user, device tests
+  // poi-navigate and destination-suggest 11-29). The buttons on the screen are extra, for sighted users.
+  Future<String?> _resolve(List<String> said, {bool retry = false}) async {
+    final hit = match(said) ?? clearBest(said);
     if (hit != null) {
       go(hit);
       return null;
     }
-    // No exact match (user request 11-29): the closest names and room types, answered by voice or by a tap.
     final close = suggest(said);
     if (close.isEmpty) {
-      final text = 'I did not find ${said.first}. Please try again, or choose from the list.';
-      speaker.say(Cue(speaker.now, CueKind.info, text, priority: 3));
-      return text;
+      final text = notFoundText();
+      Sim.event({'ev': 'suggest', 'phrase': spokenPlace(said.first), 'labels': const []});
+      if (!retry) {
+        speaker.say(Cue(speaker.now, CueKind.info, text, priority: 3, key: 'suggest'));
+        return text;
+      }
+      final again = await _ask(text, 'A room name, or one of your points');
+      return again == null || again.isEmpty ? text : _resolve(again);
     }
     suggestions = close;
     notifyListeners();
     final text = suggestionText(said.first, close);
-    Sim.event({'ev': 'suggest', 'phrase': said.first, 'labels': [for (final d in close) d.label]});
-    List<String> answer;
-    try {
-      await speaker.sayAndWait(Cue(speaker.now, CueKind.info, text, priority: 3, key: 'suggest'));
-      answer = await voice.listen(prompt: close.length == 1 ? 'Yes, or a name' : 'The first one, the second one, or a name');
-    } catch (_) {
-      return text;
+    Sim.event({'ev': 'suggest', 'phrase': spokenPlace(said.first), 'labels': [for (final d in close) d.label]});
+    final answer = await _ask(text, close.length == 1 ? 'Yes, or a name' : 'The first one, the second one, or a name');
+    if (answer == null || answer.isEmpty) return text;
+    final pick = pickSuggestion(answer, close) ?? match(answer) ?? clearBest(answer);
+    if (pick != null) {
+      go(pick);
+      return null;
     }
-    final pick = pickSuggestion(answer, close) ?? (answer.isEmpty ? null : match(answer));
-    if (pick == null) return text; // the screen shows the suggestions to tap
-    go(pick);
-    return null;
+    if (answer.any((a) => RegExp(r'\b(no|cancel|neither|none|stop)\b').hasMatch(a.toLowerCase()))) {
+      suggestions = const [];
+      notifyListeners();
+      speaker.say(Cue(speaker.now, CueKind.info, 'OK.', priority: 3));
+      return '';
+    }
+    return retry ? _resolve(answer) : text;
+  }
+
+  // Says [question] and listens at once; null without speech recognition.
+  Future<List<String>?> _ask(String question, String prompt) async {
+    try {
+      await speaker.sayAndWait(Cue(speaker.now, CueKind.info, question, priority: 3, key: 'suggest'));
+      return await voice.listen(prompt: prompt);
+    } catch (_) {
+      return null;
+    }
   }
 
   // Destinations offered after a spoken name with no match (tap one to start).
   List<Destination> suggestions = const [];
 
-  static final _command = RegExp(r'^(please )?(take me to|go to|guide me to|navigate to|directions to|walk to|find)\s+');
 
   // The closest destinations to the phrases: by name similarity (edit distance on the whole name and per word) and by
   // room type (synonyms: "lounge" -> the living room); one per label, best first.
-  List<Destination> suggest(List<String> phrases, {int max = 2}) {
+  List<Destination> suggest(List<String> phrases, {int max = 3}) => [for (final x in scored(phrases).take(max)) x.$2];
+
+  // The best match when it is clearly ahead of the others (score >= 0.8 and 0.15 more than the next), else null.
+  Destination? clearBest(List<String> phrases) {
+    final s = scored(phrases);
+    if (s.isEmpty || s.first.$1 < 0.8 || s.length > 1 && s.first.$1 - s[1].$1 < 0.15) return null;
+    return s.first.$2;
+  }
+
+  // Every destination with its fuzzy score (name, words, room type), best first; at least 0.55.
+  List<(double, Destination)> scored(List<String> said) {
     final p = plan;
     if (p == null) return const [];
+    final phrases = spokenPlaces(said);
     final cands = <String, Destination>{};
     for (final d in [...poiDestinations(), ...destinations()]) {
       cands.putIfAbsent(d.label.toLowerCase(), () => d);
@@ -444,7 +481,7 @@ class NavigationController extends ChangeNotifier {
     for (final d in cands.values) {
       var s0 = 0.0;
       for (final ph in phrases) {
-        final q = normalizePoiName(ph.toLowerCase().replaceFirst(_command, ''));
+        final q = normalizePoiName(ph);
         if (q.isNotEmpty) s0 = math.max(s0, score(d, q));
       }
       // A point of interest is named (or reviewed) by a person, rooms by the floor plan: on a close call the point
@@ -452,15 +489,27 @@ class NavigationController extends ChangeNotifier {
       if (s0 >= 0.55) scored.add((d.kind == 'poi' ? s0 + poiBonus : s0, d));
     }
     scored.sort((a, b) => b.$1.compareTo(a.$1));
-    return [for (final x in scored.take(max)) x.$2];
+    return scored;
   }
 
   static const poiBonus = 0.15;
 
+  // "I could not find kitchen 4. Did you mean kitchen 1, or the kitchenette?": only the name that was extracted
+  // from what was said, never the whole sentence (user, device test destination-suggest 11-29).
   static String suggestionText(String said, List<Destination> s) {
-    final names = [for (final d in s) d.label];
+    final names = [for (final d in s) d.spoken];
     final list = names.length == 1 ? names.first : '${names.sublist(0, names.length - 1).join(', ')}, or ${names.last}';
-    return 'I could not find $said. Did you mean $list?';
+    final place = spokenPlace(said);
+    return place.isEmpty || place.split(' ').length > 4 ? 'Did you mean $list?' : 'I could not find $place. Did you mean $list?';
+  }
+
+  // Nothing close: room names of this map as examples (spoken, no screen needed).
+  String notFoundText() {
+    final names = <String>{for (final l in plan?.levels ?? const <NavLevel>[]) for (final r in l.rooms) if (r.name != 'room') r.name};
+    final ex = names.take(2).toList();
+    return ex.isEmpty
+        ? 'I could not find that. You can say a room name, or one of your points.'
+        : 'I could not find that. You can say a room name, for example ${ex.join(' or ')}.';
   }
 
   // "the first one", "second", "yes" (one suggestion), or a name close to one of them; null: none of them.

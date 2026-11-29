@@ -262,20 +262,25 @@ class _DeviceTestScreenState extends State<DeviceTestScreen> {
               liveRegion: true,
               child: Text('You finished the steps. Did it work as expected?', style: style.titleMedium)),
         if (!_finishedGuide) ...[
-          // Audio first (#236): the guide speaks the steps one at a time, also while walking.
+          // Two ways to start (user feedback 11-29): silent (the bar shows each step and moves on by itself), or with
+          // the steps spoken one at a time, also while walking.
           FilledButton.icon(
+              onPressed: () async {
+                final nav = Navigator.of(context);
+                await _guide.start(t, widget.client, spoken: false);
+                nav.popUntil((r) => r.isFirst);
+              },
+              icon: const Icon(Icons.play_arrow),
+              label: const Text('Start work item')),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
               onPressed: () async {
                 final nav = Navigator.of(context);
                 await _guide.start(t, widget.client);
                 nav.popUntil((r) => r.isFirst);
               },
               icon: const Icon(Icons.record_voice_over),
-              label: const Text('Start this work item with spoken steps')),
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-              onPressed: () => _guide.say(TestGuide.allSteps(t)),
-              icon: const Icon(Icons.volume_up),
-              label: const Text('Hear all the steps')),
+              label: const Text('Start work item with spoken steps')),
           const SizedBox(height: 12),
         ],
         if (t.why.isNotEmpty) Text('Why: ${t.why}', style: style.bodyLarge),

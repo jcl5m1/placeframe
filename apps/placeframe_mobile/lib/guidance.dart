@@ -372,7 +372,9 @@ class NavPlan {
         RoomTarget(h.room, h.goal, h.match, at == null || level == null ? null : distance(level, at, h.room.level, h.goal),
             h.areaName)
     ];
-    int rank(RoomTarget t) => t.match == 'possible' ? 1 : 0;
+    // The room named as said comes before a synonym ("kitchenette" is the kitchenette, not the kitchen).
+    final said = plain.replaceAll(RegExp(r'\s+\d+$'), '');
+    int rank(RoomTarget t) => t.match == 'possible' ? 2 : t.room.name == said || t.areaName == said ? 0 : 1;
     out.sort((a, b) {
       final r = rank(a).compareTo(rank(b));
       if (r != 0) return r;
@@ -411,12 +413,12 @@ class NavPlan {
 
 // Words a user may say for a room -> the plan's room names (floorplan/common.py ROOM_SYNONYMS).
 const roomSynonyms = {
-  'bathroom': ['bath', 'toilet', 'restroom', 'washroom', 'loo', 'wc', 'lavatory', 'powder room', 'shower room',
+  'bathroom': ['bath', 'toilet', 'restroom', 'washroom', 'loo', 'wc', 'lavatory', 'powder room', 'shower room', 'shower',
       'bathrooms', 'toilets', 'restrooms'],
   'restroom': ['bathroom', 'toilet', 'toilets', 'restrooms', 'washroom', 'loo', 'wc', 'lavatory', 'mens room',
       'ladies room'],
-  'living room': ['family room', 'lounge', 'sitting room', 'den', 'tv room'],
-  'bedroom': ['bed room', 'master bedroom', 'main bedroom', 'guest room', 'bedrooms'],
+  'living room': ['family room', 'lounge', 'sitting room', 'den', 'tv room', 'living area'],
+  'bedroom': ['bed room', 'bed', 'master bedroom', 'main bedroom', 'guest room', 'bedrooms', 'sleeping room'],
   'kitchen': ['kitchenette', 'cooking area'],
   'kitchenette': ['kitchen', 'break room', 'pantry'],
   'office': ['study', 'home office', 'workroom'],

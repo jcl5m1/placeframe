@@ -37,6 +37,7 @@ class TestGuide extends ChangeNotifier {
   bool Function(String want)? isDone;
 
   DeviceTest? test;
+  bool spoken = true; // this run speaks its steps
   int step = 0; // index into test.steps
   String? started; // the server's start time (ISO), or null when the start could not be sent
 
@@ -44,20 +45,20 @@ class TestGuide extends ChangeNotifier {
   int get count => test?.steps.length ?? 0;
   bool get last => step >= count - 1;
 
+  // Short: everything is spoken aloud (user feedback 11-29). The expected result is said at the end.
   static String intro(DeviceTest t) =>
-      'Work item: ${t.title}. ${t.why.isEmpty ? '' : '${t.why} '}${t.effort.isEmpty ? '' : '${t.effort}. '}'
-      '${t.steps.length} ${t.steps.length == 1 ? 'step' : 'steps'}. Expected result: ${t.expect}';
+      '${t.title}${RegExp(r'[.?!]$').hasMatch(t.title) ? '' : '.'}${t.why.isEmpty ? '' : ' ${t.why}'}';
 
-  static String stepText(DeviceTest t, int i) => 'Step ${i + 1} of ${t.steps.length}. ${t.steps[i]}';
+  static String stepText(DeviceTest t, int i) => 'Step ${i + 1}: ${t.steps[i]}';
 
   // A step the app can see done (#281 feedback): the guide goes on by itself; else the user taps Next step.
   static String stepPrompt(DeviceTest t, int i) =>
       stepText(t, i) +
       (t.doneOf(i) != null
-          ? ' The next step starts by itself when you have done this.'
+          ? ''
           : i == t.steps.length - 1
-              ? ' This is the last step. Tap Done when you have finished it.'
-              : ' Tap Next step when you have done this.');
+              ? ' Then tap Done.'
+              : ' Then tap Next.');
 
   // An app event (Sim.event: every 'PF:EV' line). When it is what the current step waits for, the guide moves on.
   // A matcher is 'ev' or 'ev:prefix'; the prefix is compared, without case, with the event's text, name, label,
@@ -94,14 +95,16 @@ class TestGuide extends ChangeNotifier {
   static String allSteps(DeviceTest t) =>
       [intro(t), for (var i = 0; i < t.steps.length; i++) stepText(t, i)].join(' ');
 
-  Future<void> start(DeviceTest t, DeviceTestsClient? client) async {
+  // spoken: false (the 'Start work item' button): the bar shows the steps and moves on by itself; nothing is said.
+  Future<void> start(DeviceTest t, DeviceTestsClient? client, {bool spoken = true}) async {
+    this.spoken = spoken;
     test = t;
     step = 0;
     started = null;
     _client = client;
     notifyListeners();
     onStarted?.call();
-    say('${intro(t)} ${t.steps.isEmpty ? '' : stepPrompt(t, 0)}');
+    _speak('${intro(t)} ${t.steps.isEmpty ? '' : stepPrompt(t, 0)}');
     _skipIfDone();
     try {
       started = await client?.start(t.id);
@@ -113,7 +116,7 @@ class TestGuide extends ChangeNotifier {
   void repeat() {
     final t = test;
     if (t == null || t.steps.isEmpty) return;
-    say(stepPrompt(t, step));
+    _speak(stepPrompt(t, step));
   }
 
   void next({bool queued = false}) {
@@ -125,7 +128,7 @@ class TestGuide extends ChangeNotifier {
     }
     step++;
     notifyListeners();
-    (queued ? sayQueued ?? say : say)(stepPrompt(t, step));
+    if (spoken) (queued ? sayQueued ?? say : say)(stepPrompt(t, step));
     _skipIfDone();
   }
 
@@ -134,7 +137,7 @@ class TestGuide extends ChangeNotifier {
     if (t == null || step == 0) return;
     step--;
     notifyListeners();
-    say(stepPrompt(t, step));
+    _speak(stepPrompt(t, step));
   }
 
   // After the last step: the guide asks for the result by voice (user feedback 11-29: saying 'passed' or 'failed'
@@ -145,7 +148,7 @@ class TestGuide extends ChangeNotifier {
     final s = started, client = _client;
     stop(silent: true);
     if (ask == null || !askByVoice) {
-      say('That was the last step. Expected result: ${t.expect} Choose the result on the screen, and add a note.');
+      _speak('Done. Expected: ${t.expect} Choose the result.');
       onFinished?.call(t, s);
       return;
     }
@@ -197,10 +200,14 @@ class TestGuide extends ChangeNotifier {
 
   void Function()? onResult; // a result was sent (the first screen's list loads again)
 
+  void _speak(String text) {
+    if (spoken) say(text);
+  }
+
   void stop({bool silent = false}) {
     if (test == null) return;
     _auto?.cancel();
-    if (!silent) say('Work item stopped.');
+    if (!silent) _speak('Work item stopped.');
     test = null;
     step = 0;
     notifyListeners();

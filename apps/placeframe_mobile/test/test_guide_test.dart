@@ -48,20 +48,20 @@ void main() {
 
   test('start, next, back, repeat, done: each step is said; the start time comes from the server', () async {
     await g.start(item, client());
-    expect(said.single, startsWith('Work item: Where am I?. 2 steps. Expected result: The phone says the room.'));
-    expect(said.single, contains('Step 1 of 2. Start localizing.'));
+    expect(said.single, startsWith('Where am I?'));
+    expect(said.single, contains('Step 1: Start localizing. Then tap Next.'));
     expect(sent.single.url.path, '/mapper/api/device-tests/where-am-i/start');
     expect(g.started, '2026-11-28T17:00:00+00:00');
 
     g.next();
-    expect(said.last, 'Step 2 of 2. Tap Where am I?. This is the last step. Tap Done when you have finished it.');
+    expect(said.last, 'Step 2: Tap Where am I?. Then tap Done.');
     g.back();
-    expect(said.last, 'Step 1 of 2. Start localizing. Tap Next step when you have done this.');
+    expect(said.last, 'Step 1: Start localizing. Then tap Next.');
     g.repeat();
-    expect(said.last, 'Step 1 of 2. Start localizing. Tap Next step when you have done this.');
+    expect(said.last, 'Step 1: Start localizing. Then tap Next.');
     g.next();
     g.next(); // Done
-    expect(said.last, startsWith('That was the last step. Expected result: The phone says the room.'));
+    expect(said.last, startsWith('Done. Expected: The phone says the room.'));
     expect(finished, isTrue);
     expect(finishedStart, '2026-11-28T17:00:00+00:00');
     expect(g.active, isFalse);
@@ -75,7 +75,7 @@ void main() {
         'done': ['localizing', 'certain:true', null],
       });
       await g.start(auto, null);
-      expect(said.single, contains('Step 1 of 3. Tap Start localizing. The next step starts by itself'));
+      expect(said.single, contains('Step 1: Tap Start localizing.'));
       g.observe({'ev': 'certain', 'certain': true}); // not this step's event
       g.observe({'ev': 'localizing'});
       await tester.pump(const Duration(milliseconds: 200));
@@ -89,7 +89,7 @@ void main() {
       g.observe({'ev': 'certain', 'certain': true});
       await tester.pump(const Duration(seconds: 2));
       expect(g.step, 2);
-      expect(said.last, 'Step 3 of 3. Look. This is the last step. Tap Done when you have finished it.');
+      expect(said.last, 'Step 3: Look. Then tap Done.');
       g.observe({'ev': 'localizing'}); // the last step has no event: nothing happens
       await tester.pump(const Duration(seconds: 2));
       expect(g.step, 2);
@@ -130,7 +130,7 @@ void main() {
     g.observe({'ev': 'destination', 'label': 'kitchen sink'});
     await tester.pump(const Duration(seconds: 2));
     // Not cut: 'Starting directions to the kitchen sink.' is said first.
-    expect(queued.single, startsWith('Step 2 of 2. Walk.'));
+    expect(queued.single, startsWith('Step 2: Walk.'));
     expect(said, hasLength(1));
     g.next(); // a tap: answers the button at once
     expect(said, hasLength(2));
@@ -189,7 +189,7 @@ void main() {
     expect(find.text('Next step'), findsNothing); // no test running: no bar
     await g.start(item, null);
     await tester.pump();
-    expect(find.text('Work item: Where am I?\nStep 1 of 2. Start localizing.'), findsOneWidget);
+    expect(find.text('Work item: Where am I?\nStep 1: Start localizing.'), findsOneWidget);
     await tester.tap(find.text('Next step'));
     await tester.pump();
     expect(find.text('Done'), findsOneWidget);
@@ -203,7 +203,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(
         home: DeviceTestScreen(test: item, client: client(), started: '2026-11-28T17:00:00+00:00', afterGuide: true)));
     expect(find.text('You finished the steps. Did it work as expected?'), findsOneWidget);
-    expect(find.text('Start this work item with spoken steps'), findsNothing);
+    expect(find.text('Start work item with spoken steps'), findsNothing);
     await tester.tap(find.text('Passed'));
     await tester.pumpAndSettle();
     final body = jsonDecode(sent.single.body) as Map;
@@ -211,10 +211,19 @@ void main() {
     expect(body['started'], '2026-11-28T17:00:00+00:00');
   });
 
-  testWidgets('Hear all the steps says the whole test', (tester) async {
+  testWidgets('Start work item runs the steps without speaking; the spoken start speaks', (tester) async {
     await tester.pumpWidget(MaterialApp(home: DeviceTestScreen(test: item, client: client())));
-    await tester.tap(find.text('Hear all the steps'));
-    expect(said.single, TestGuide.allSteps(item));
-    expect(said.single, endsWith('Step 2 of 2. Tap Where am I?.'));
+    expect(find.text('Hear all the steps'), findsNothing);
+    await tester.tap(find.text('Start work item'));
+    await tester.pumpAndSettle();
+    expect(g.active, isTrue);
+    expect(said, isEmpty);
+    g.next();
+    expect(said, isEmpty);
+    g.stop(silent: true);
+    await tester.pumpWidget(MaterialApp(home: DeviceTestScreen(test: item, client: client())));
+    await tester.tap(find.text('Start work item with spoken steps'));
+    await tester.pumpAndSettle();
+    expect(said.single, startsWith('Where am I?'));
   });
 }
