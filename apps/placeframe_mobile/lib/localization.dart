@@ -192,8 +192,32 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
         maps = await api.maps();
       }
       if (nearby) maps = maps.where((m) => m.placed).toList(); // maps created without GPS have no place
+      if (nearby && maps.any((m) => !m.active)) {
+        // An inactive map nearby: its active successor may be placed elsewhere (user issue 20261129-205650-ed9bf0:
+        // the lakehouse's active map was placed 16 km away, so only the inactive one was found). Add it.
+        try {
+          final all = await api.maps();
+          for (final m in [...maps]) {
+            final rep = m.active ? null : MapInfo.activeReplacement(m, all);
+            if (rep != null && !maps.any((x) => x.id == rep.id)) maps.add(rep);
+          }
+        } catch (e) {
+          debugPrint('PF: all maps unavailable: $e');
+        }
+      }
       maps.sort((a, b) => b.createdAt.compareTo(a.createdAt)); // the most recently built (merged) first
       selected.retainAll(maps.map((m) => m.id));
+      // A selected map that is now inactive: the active map of the same place instead (also on a reload).
+      for (final id in [...selected]) {
+        final m = maps.firstWhere((m) => m.id == id);
+        final rep = m.active ? null : MapInfo.activeReplacement(m, maps);
+        if (rep != null) {
+          debugPrint('PF: selected map ${m.name} is inactive: using ${rep.name}');
+          selected
+            ..remove(id)
+            ..add(rep.id);
+        }
+      }
       // The maps selected last time (kept on the phone); the default map only before anything was ever selected.
       final saved = config.selectedMaps;
       if (selected.isEmpty && saved != null) {
@@ -305,7 +329,8 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
     _sub = ArFrames.frames.listen(_onFrame, onError: (Object e) => debugPrint('PF: AR frames error: $e'));
     _poseSub = ArFrames.poses.listen(_onPose, onError: (Object e) => debugPrint('PF: AR error: $e'));
     _lastPoseWall = DateTime.now();
-    _stallSaid = _putDown = false;
+    _stallSaid = _putDown = _still = _dark = false;
+    _darkSince = null;
     if (!Sim.enabled) _watchdog = Timer.periodic(const Duration(seconds: 1), (_) => _checkStall());
     _stillSub = ArFrames.still.listen(_onStill, onError: (Object e) => debugPrint('PF: no motion sensor: $e'));
     _runningMaps = Set.of(selected);
@@ -354,32 +379,42 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
       _stallSaid = true;
       debugPrint('PF: no AR pose for ${gap.toStringAsFixed(1)} s');
       Sim.event({'ev': 'tracking_stopped'});
-      nav.speaker.say(Cue(nav.speaker.now, CueKind.position,
-          'Tracking stopped. Hold the phone up, with the camera to the front, and move it slowly.',
-          priority: 3, haptic: Haptic.alert, key: 'stalled'));
+      // Said only while guiding (#288 change): else the next request that needs the position says it.
+      if (nav.guiding) {
+        nav.speaker.say(GuidanceEngine.bad(nav.speaker.now,
+            'Tracking stopped. Hold the phone up, with the camera to the front, and move it slowly.', key: 'stalled'));
+      }
     }
     if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed && gap.round() % 5 == 0) {
       ArFrames.start(intervalSeconds: _frameIntervalSeconds).catchError((Object e) => debugPrint('PF: AR restart: $e'));
     }
   }
 
-  // The phone put down (still and flat) or picked up again (lib/ar_frames.dart ArFrames.still).
+  // Put down: the phone still and flat (accelerometer, lib/motion.dart), or the camera dark (face down: ARCore says
+  // INSUFFICIENT_LIGHT for _darkSeconds). A quiet pause, and a quiet re-localization after the pick-up (#288 change,
+  // user issue 20261129-210952-50d967): nothing is said until the user asks for something that needs the position.
+  static const _darkSeconds = 1.5;
+  bool _still = false, _dark = false;
+  double? _darkSince;
+
   void _onStill(bool still) {
-    if (!running || still == _putDown) return;
-    _putDown = still;
-    Sim.event({'ev': still ? 'put_down' : 'picked_up'});
-    nav.session?.engine.paused = still;
-    if (still) {
-      nav.speaker.say(Cue(nav.speaker.now, CueKind.position, 'Phone put down. Localization paused.',
-          priority: 3, key: 'put_down'));
-    } else {
+    _still = still;
+    _updatePutDown(still ? 'still' : 'moved');
+  }
+
+  void _updatePutDown(String why) {
+    final down = _still || _dark;
+    if (!running || down == _putDown) return;
+    _putDown = down;
+    Sim.event({'ev': down ? 'put_down' : 'picked_up', 'why': why});
+    debugPrint('PF: ${down ? 'put down' : 'picked up'} ($why)');
+    nav.session?.engine.paused = down;
+    if (!down) {
       _lastQueryAgreed = false; // query at once
       _lastSentAt = -1e9;
       _lastPoseWall = DateTime.now();
       _stallSaid = false;
       nav.relocalize();
-      nav.speaker.say(Cue(nav.speaker.now, CueKind.position, 'Phone picked up. Finding your position. Hold the phone up, '
-          'with the camera to the front.', priority: 3, key: 'picked_up'));
     }
     _changed();
   }
@@ -387,6 +422,20 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
   void _changed() => live.value++;
 
   void _onPose(ArPose p) {
+    final dark = p.tracking != 'normal' && p.trackingReason == 'INSUFFICIENT_LIGHT';
+    if (!dark) {
+      _darkSince = null;
+      if (_dark) {
+        _dark = false;
+        _updatePutDown('camera light');
+      }
+    } else {
+      _darkSince ??= p.timestamp;
+      if (!_dark && p.timestamp - _darkSince! >= _darkSeconds) {
+        _dark = true;
+        _updatePutDown('camera dark');
+      }
+    }
     var previous = lastPose;
     _lastPoseWall = DateTime.now();
     if (_stallSaid) {

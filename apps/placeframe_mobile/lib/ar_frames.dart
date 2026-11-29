@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 
 import 'geo.dart';
+import 'motion.dart';
 import 'sim.dart';
 
 // One camera frame from the platform's AR tracking (ARKit on iOS, ARCore on Android), no AR view involved.
@@ -109,7 +110,17 @@ class ArFrames {
   // The phone put down and still (true) or picked up again (false), from the accelerometer (Android, task #288);
   // only the changes. Empty in simulation builds.
   static const _motion = EventChannel('placeframe/motion');
-  static Stream<bool> get still => Sim.enabled
-      ? const Stream.empty()
-      : _motion.receiveBroadcastStream().map((e) => (e as Map<dynamic, dynamic>)['still'] == true);
+  static Stream<bool> get still {
+    if (Sim.enabled) return const Stream.empty();
+    final d = PutDownDetector(); // one per listener (lib/motion.dart)
+    return _motion.receiveBroadcastStream().expand((e) {
+      final s = ((e as Map<dynamic, dynamic>)['s'] as List<dynamic>? ?? const []).cast<num>();
+      final out = <bool>[];
+      for (var i = 0; i + 3 < s.length; i += 4) {
+        final c = d.add(s[i].toDouble(), s[i + 1].toDouble(), s[i + 2].toDouble(), s[i + 3].toDouble());
+        if (c != null) out.add(c);
+      }
+      return out;
+    });
+  }
 }

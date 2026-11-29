@@ -5,66 +5,50 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
+import android.os.Looper
 import io.flutter.plugin.common.EventChannel
-import kotlin.math.abs
-import kotlin.math.sqrt
 
-// Put down or picked up (task #288), from the accelerometer: "still" when the phone lies flat (gravity along the
-// screen normal) and the acceleration changes by less than STILL_DEV for STILL_MS; "moving" again when it changes by
-// more than MOVE_DEV or the phone is no longer flat. Only the changes are sent: {"still": true|false}.
-private const val STILL_DEV = 0.15 // m/s^2, deviation of |a| from its mean over the window
-private const val MOVE_DEV = 0.6
-private const val FLAT = 0.9 // |a_z| / |a|
-private const val STILL_MS = 3000L
-private const val WINDOW_MS = 1000L
+// Raw accelerometer samples for the put-down detector (lib/motion.dart, task #288): about 25 Hz, sent in batches
+// every 200 ms as {"s": [t_seconds, x, y, z, t, x, y, z, ...]} (m/s^2, device axes).
+private const val SAMPLE_NS = 40_000_000L
+private const val BATCH_MS = 200L
 
 class Motion(context: Context) : EventChannel.StreamHandler, SensorEventListener {
     private val sensors = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    private val main = Handler(Looper.getMainLooper())
     private var sink: EventChannel.EventSink? = null
-    private val samples = ArrayDeque<Pair<Long, Double>>()
-    private var quietSince = 0L
-    private var still = false
+    private val batch = ArrayList<Double>()
+    private var lastNs = 0L
+    private val flush = object : Runnable {
+        override fun run() {
+            if (batch.isNotEmpty()) {
+                sink?.success(mapOf("s" to ArrayList(batch)))
+                batch.clear()
+            }
+            if (sink != null) main.postDelayed(this, BATCH_MS)
+        }
+    }
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
         sink = events
-        still = false
-        quietSince = 0L
-        samples.clear()
+        batch.clear()
         sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
-            sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
+            sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         }
+        main.postDelayed(flush, BATCH_MS)
     }
 
     override fun onCancel(arguments: Any?) {
         sensors.unregisterListener(this)
+        main.removeCallbacks(flush)
         sink = null
     }
 
     override fun onSensorChanged(e: SensorEvent) {
-        val now = e.timestamp / 1_000_000L
-        val (x, y, z) = Triple(e.values[0].toDouble(), e.values[1].toDouble(), e.values[2].toDouble())
-        val g = sqrt(x * x + y * y + z * z)
-        samples.addLast(now to g)
-        while (samples.isNotEmpty() && now - samples.first().first > WINDOW_MS) samples.removeFirst()
-        val mean = samples.sumOf { it.second } / samples.size
-        val dev = samples.maxOf { abs(it.second - mean) }
-        val flat = g > 1e-3 && abs(z) / g >= FLAT
-        if (!still) {
-            if (flat && dev < STILL_DEV) {
-                if (quietSince == 0L) quietSince = now
-                if (now - quietSince >= STILL_MS) send(true)
-            } else {
-                quietSince = 0L
-            }
-        } else if (dev > MOVE_DEV || !flat) {
-            quietSince = 0L
-            send(false)
-        }
-    }
-
-    private fun send(s: Boolean) {
-        still = s
-        sink?.success(mapOf("still" to s))
+        if (e.timestamp - lastNs < SAMPLE_NS) return
+        lastNs = e.timestamp
+        batch.add(e.timestamp / 1e9); batch.add(e.values[0].toDouble()); batch.add(e.values[1].toDouble()); batch.add(e.values[2].toDouble())
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
