@@ -57,7 +57,7 @@ class Sim {
   // Test commands (GET <server>/sim/command, every 0.3 s): the tests press the app's controls through the
   // accessibility tree, as TalkBack does (uiautomator cannot read a screen that redraws at 10 Hz).
   //   {"op": "tap", "label": "Choose destination"}   the first control whose label starts with it (then: contains)
-  //   {"op": "labels"}                                 logs the labels of the screen ("PF:EV {"ev": "labels"...}")
+  //   {"op": "labels", "match": "stop"}                logs the labels of the screen that contain match (all without)
   static Timer? _commands;
   static SemanticsHandle? _semantics;
 
@@ -114,9 +114,12 @@ class Sim {
     String label(SemanticsNode n) => n.getSemanticsData().label.replaceAll('\n', ' ');
     switch (cmd['op']) {
       case 'labels':
+        // 'match': only the labels that contain it (a whole screen can be longer than a logcat line).
+        final match = (cmd['match'] as String?)?.toLowerCase() ?? '';
         event({'ev': 'labels', 'id': cmd['id'], 'labels': [
           for (final (_, n) in nodes)
-            if (label(n).isNotEmpty) {'label': label(n), 'tap': n.getSemanticsData().hasAction(SemanticsAction.tap)}
+            if (label(n).isNotEmpty && label(n).toLowerCase().contains(match))
+              {'label': label(n), 'tap': n.getSemanticsData().hasAction(SemanticsAction.tap)}
         ]});
       case 'tap':
         final want = (cmd['label'] as String).toLowerCase();

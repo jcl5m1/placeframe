@@ -439,9 +439,10 @@ class Runner:
         e = self.log.wait(i, lambda e: e["ev"] == "tap" and e.get("want") == label, timeout)
         return e.get("label") if e else None
 
-    def labels(self) -> list[str]:
+    def labels(self, match: str = "") -> list[str]:
+        """The labels on the screen that contain [match] (without case): a whole screen is longer than a logcat line."""
         i = self.log.mark()
-        post("/sim/command", {"op": "labels"})
+        post("/sim/command", {"op": "labels", "match": match})
         e = self.log.wait(i, lambda e: e["ev"] == "labels", 15)
         return [x["label"] for x in (e or {}).get("labels", [])]
 
@@ -687,7 +688,9 @@ def t_tests_card(rn: Runner):
     localizing = rn.log.wait(i, lambda e: e["ev"] == "sim_start", 20)
     # Auto-advance (user feedback 11-29): no Next step taps. Localization started by itself (task #304), so the
     # guide goes to step 2 by itself, and the app's own "Position found." (or a position known already) to step 3.
-    step2 = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith("Step 2 of"), 20)
+    # A step done already is passed by itself; when the position is known before step 2 is said, step 3 replaces it
+    # in the speech queue (same key), so either counts.
+    step2 = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith(("Step 2 of", "Step 3 of")), 20)
     step3 = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith("Step 3 of"), 90)
     stop = rn.tap_retry("Stop work item", 10)
     stopped = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"] == "Work item stopped.", 15)
@@ -698,7 +701,7 @@ def t_tests_card(rn: Runner):
         ("Start with spoken steps (TalkBack tap) speaks the test", bool(started and intro), intro["text"][:120] if intro else "no cue"),
         ("start sent to the map-updater", any(d.get("kind") == "start" for d in srv), json.dumps(srv[-1:]) if srv else "none"),
         ("localizing runs (started by itself) under the running test", bool(localizing), ""),
-        ("localizing already running moves the guide to step 2 by itself", bool(step2), step2["text"][:120] if step2 else "no cue"),
+        ("localizing already running moves the guide past step 1 by itself", bool(step2), step2["text"][:120] if step2 else "no cue"),
         ("'Position found.' moves it to step 3 by itself", bool(step3), step3["text"][:120] if step3 else "no cue"),
         ("Stop work item on the Localize tab ends it", bool(stop and stopped), ""),
     ], rn.log.since(i), (a, rn.speaker.offset()))
@@ -772,7 +775,7 @@ def t_session(rn: Runner):
     the bottom of the Localize tab stops it; 'Start localizing' then starts it again."""
     i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
     cert = rn.wait_certain(i)
-    first = rn.labels()
+    first = rn.labels("stop") + rn.labels("start localizing")
     a = rn.log.mark()
     nav = [rn.tap_retry("Settings"), rn.tap_retry("Work items")]
     time.sleep(4)
@@ -783,11 +786,11 @@ def t_session(rn: Runner):
     poses = [e["t"] for e in during if e["ev"] == "pose"]
     gap = max((y - x for x, y in zip(poses, poses[1:])), default=99.0)
     stops = [e for e in during if e["ev"] in ("localizing_stopped", "sim_start", "ar_restarted")]
-    after = rn.labels()
+    after = rn.labels("localizing")
     stop = rn.tap_retry("Stop localizing")
     stopped = rn.log.wait(b, lambda e: e["ev"] == "localizing_stopped" and e.get("by_user"), 10)
     time.sleep(1)
-    when_stopped = rn.labels()
+    when_stopped = rn.labels("localizing")
     c = rn.log.mark()
     restart = rn.tap_retry("Start localizing")
     again = rn.log.wait(c, lambda e: e["ev"] == "sim_start", 20)
@@ -799,7 +802,7 @@ def t_session(rn: Runner):
     rn.record("localize_session", [
         ("localizing started with no tap; position certain", cert is not None, f"t={cert['t']:.1f} s" if cert else "never"),
         ("Localize tab: 'Stop localizing' (at the bottom), no 'Start localizing', no top-bar Stop",
-         has(first, "Stop localizing") and not has(first, "Start localizing") and "Stop" not in first, ""),
+         has(first, "Stop localizing") and not has(first, "Start localizing") and "Stop" not in first, " | ".join(first)),
         ("Settings, Work items, Back, Localize tapped", all(nav), " | ".join(str(x) for x in nav)),
         ("kept running through the pages: no stop or restart", not stops, json.dumps(stops)[:200]),
         ("poses all the time (largest gap < 2 s)", len(poses) > 10 and gap < 2.0, f"{len(poses)} poses, gap {gap:.1f} s"),
