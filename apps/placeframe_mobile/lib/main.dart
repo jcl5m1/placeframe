@@ -279,7 +279,7 @@ class _LiveView extends StatelessWidget {
         final pose = s.lastPose, align = s.confidentAlignment;
         final ok = align != null;
         final mapPose = align == null || pose == null ? null : align.inverse() * pose.worldFromCamera;
-        final status = s.running ? (s.status ?? '') : (s.status ?? 'Not localizing');
+        final status = s.running ? (s.statusLine ?? '') : (s.status ?? 'Not localizing');
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(status, style: theme.textTheme.titleLarge?.copyWith(
               color: ok ? Colors.greenAccent : (status == 'Error' ? Colors.redAccent : null))),
@@ -806,6 +806,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
           onPressed: () => Navigator.of(context)
               .push(MaterialPageRoute<void>(builder: (_) => const DeviceTestsScreen()))),
       const SizedBox(height: 12),
+      // Barge-in (user 11-29): speak to interrupt the app's questions, suggestions and "Where am I?".
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        value: c.bargeIn,
+        onChanged: (v) => setState(() => c.bargeIn = v),
+        title: const Text('Interrupt the app by speaking'),
+        subtitle: const Text('The microphone listens only while the app asks a question, gives suggestions or says '
+            'where you are. Only the sound level is used, on the phone; nothing is recorded or sent. A small battery '
+            'cost while it listens.'),
+      ),
       Text('Server: ${c.serverUrl}\nUser: ${c.username}'),
       TextFormField(initialValue: c.realm, decoration: const InputDecoration(labelText: 'Keycloak realm'), onChanged: (v) => c.realm = v),
       TextFormField(initialValue: c.clientId, decoration: const InputDecoration(labelText: 'Client id'), onChanged: (v) => c.clientId = v),

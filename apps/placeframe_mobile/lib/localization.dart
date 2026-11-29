@@ -70,6 +70,20 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
   bool nearby = Config.defaultMap.isEmpty, loadingMaps = false, running = false;
   Position? fix;
   String? status;
+  // The last frame the localizer agreed on (AR clock), and the odometry walked since then: the status line shows how
+  // old the fix is instead of a bare percentage (user feedback 11-29: with a query every 30 s, the age matters).
+  double? lastFixT;
+  double walkedSinceFix = 0;
+  double fixConfidence = 0;
+
+  // 'Fix 12 s ago · 3.2 m walked · 99% sure', while the phone is localized; else the status.
+  String? get statusLine {
+    final t = lastFixT, now = lastPose?.timestamp;
+    if (!(status ?? '').startsWith('Localized') || t == null || now == null) return status;
+    final age = math.max(0, now - t).round();
+    return 'Fix ${age < 120 ? '$age s' : '${(age / 60).round()} min'} ago · '
+        '${walkedSinceFix.toStringAsFixed(1)} m walked · ${(100 * fixConfidence).round()}% sure';
+  }
   // The user wants localization on: true from the start; false after "Stop localizing". [suspended]: a capture
   // recording has the AR session; localization goes on after it.
   bool _wanted = true, _suspended = false, _starting = false;
@@ -309,6 +323,8 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
     log.clear();
     view.reset();
     tracked = null;
+    lastFixT = null;
+    walkedSinceFix = 0;
     _lastQueryAgreed = false;
     _lastSentAt = -1e9;
     _sessionId = _newSessionId();
@@ -448,6 +464,10 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
       debugPrint('PF: AR restarted after ${(p.timestamp - previous.timestamp).toStringAsFixed(1)} s');
       _sessionId = _newSessionId();
       tracked = null;
+      lastFixT = null;
+      walkedSinceFix = 0;
+    lastFixT = null;
+    walkedSinceFix = 0;
       _lastQueryAgreed = false;
       view.reset();
       nav.arRestarted();
@@ -457,6 +477,7 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
     if (previous != null && previous.tracking != 'normal' && p.tracking == 'normal') _lastQueryAgreed = false;
     if (previous != null && previous.tracking == 'normal' && p.tracking == 'normal') {
       final step = p.worldFromCamera.distanceTo(previous.worldFromCamera);
+      if (step < _odometryJumpMetres) walkedSinceFix += step;
       final dt = math.max(p.timestamp - previous.timestamp, 0.05);
       // The odometry re-anchored itself: the map alignment changed, so query at once.
       if (step > _odometryJumpMetres && step / dt > _odometryJumpSpeed) _lastQueryAgreed = false;
@@ -550,7 +571,10 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
     if (tr.frameAgreed) {
       successes++;
       lastLocalizedAt = DateTime.now();
+      lastFixT = f.timestamp;
+      walkedSinceFix = 0;
     }
+    fixConfidence = tr.probability;
     final pct = '${(100 * tr.probability).round()}%';
     status = tr.probability >= _showProbability
         ? 'Localized · $pct'
