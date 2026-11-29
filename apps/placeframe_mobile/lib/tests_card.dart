@@ -34,6 +34,7 @@ class _TestsCardState extends State<TestsCard> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _guide.onResult = _load; // a work item ended with a result: the count changes
     _load();
     _timer = Timer.periodic(widget.every, (_) => _load());
   }

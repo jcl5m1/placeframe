@@ -94,6 +94,49 @@ void main() {
     }
   });
 
+  test('a spoken result: passed, failed (with the phrase as the note), skip; unclear is null', () {
+    expect(TestGuide.resultOf('Passed'), 'passed');
+    expect(TestGuide.resultOf('it worked fine'), 'passed');
+    expect(TestGuide.resultOf('failed, it said the hallway'), 'problem');
+    expect(TestGuide.resultOf("no it didn't find me"), 'problem');
+    expect(TestGuide.resultOf('skip this one'), 'skipped');
+    expect(TestGuide.resultOf('the kitchen'), isNull);
+  });
+
+  test('after the last step the guide asks; saying passed sends it and ends the work item', () async {
+    final questions = <String>[];
+    g.ask = (q) async {
+      questions.add(q);
+      return ['passed it said the kitchen'];
+    };
+    final c = client();
+    await g.start(item, c);
+    g.next();
+    await g.finish();
+    expect(questions.single, contains('Did it work? Say passed or failed'));
+    final body = jsonDecode(sent.last.body) as Map;
+    expect((body['result'], body['note']), ('passed', 'passed it said the kitchen'));
+    expect(said.last, 'Saved: passed. Thank you.');
+    expect(finished, isFalse); // no result page
+    expect(g.active, isFalse);
+    g.ask = null;
+  });
+
+  test('an unclear answer opens the result page; Failed in the bar asks what went wrong', () async {
+    g.ask = (q) async => q == 'What went wrong?' ? ['it said the wrong room'] : ['the kitchen'];
+    await g.start(item, client());
+    await g.finish();
+    expect(finished, isTrue);
+    finished = false;
+    await g.start(item, client());
+    await g.endWith('problem');
+    final body = jsonDecode(sent.last.body) as Map;
+    expect((body['result'], body['note']), ('problem', 'it said the wrong room'));
+    expect(said.last, 'Saved: failed. Thank you.');
+    expect(finished, isFalse);
+    g.ask = null;
+  });
+
   test('the guide works when the server cannot be reached', () async {
     await g.start(item, DeviceTestsClient(
         baseUrl: () => 'https://host/mapper/api', token: () async => 'tok',

@@ -19,6 +19,10 @@ class TestGuide extends ChangeNotifier {
   // Set by the app: speaks a text (the Localize screen's speech queue), and shows the result page of a test.
   void Function(String text) say = (_) {};
   void Function(DeviceTest test, String? started)? onFinished;
+  // Says a question, then opens the speech dialog: what the user said, best first (empty: nothing heard). Throws
+  // without speech recognition. Set by the app (the directions' voice); null: no voice result, the result page opens.
+  Future<List<String>> Function(String question)? ask;
+  DeviceTestsClient? _client;
   void Function()? onStarted; // e.g. go to the Localize tab, where the steps happen
 
   DeviceTest? test;
@@ -73,6 +77,7 @@ class TestGuide extends ChangeNotifier {
     test = t;
     step = 0;
     started = null;
+    _client = client;
     notifyListeners();
     onStarted?.call();
     say('${intro(t)} ${t.steps.isEmpty ? '' : stepPrompt(t, 0)}');
@@ -109,14 +114,78 @@ class TestGuide extends ChangeNotifier {
     say(stepPrompt(t, step));
   }
 
-  void finish() {
+  // After the last step: the guide asks for the result by voice (user feedback 11-29: saying 'passed' or 'failed'
+  // ends the work item). Not understood, or no voice: the result page opens.
+  Future<void> finish() async {
     final t = test;
     if (t == null) return;
-    say('That was the last step. Expected result: ${t.expect} Now say if it worked as expected.');
-    final s = started;
+    final s = started, client = _client;
     stop(silent: true);
-    onFinished?.call(t, s);
+    if (ask == null) {
+      say('That was the last step. Expected result: ${t.expect} Now say if it worked as expected.');
+      onFinished?.call(t, s);
+      return;
+    }
+    final heard = await _askResult(t, 'That was the last step. Expected result: ${t.expect} Did it work? '
+        'Say passed or failed, and what you saw.');
+    if (heard == null || client == null || !await _send(client, t, heard.$1, heard.$2, s)) onFinished?.call(t, s);
   }
+
+  // Ends the running work item with a result: the bar's Passed and Failed buttons (Failed asks what went wrong).
+  Future<void> endWith(String result) async {
+    final t = test;
+    if (t == null) return;
+    final s = started, client = _client;
+    stop(silent: true);
+    var note = '';
+    if (result == 'problem') {
+      final heard = await _askResult(t, 'What went wrong?', freeText: true);
+      note = heard?.$2 ?? '';
+    }
+    if (client == null || !await _send(client, t, result, note, s)) onFinished?.call(t, s);
+  }
+
+  // (result, note) from the speech dialog: 'passed' / 'it worked' / 'yes' -> passed; 'failed' / 'problem' / 'no' ->
+  // problem; 'skip' -> skipped. The whole phrase is the note. freeText: any phrase is the note of a problem.
+  Future<(String, String)?> _askResult(DeviceTest t, String question, {bool freeText = false}) async {
+    final a = ask;
+    if (a == null) return null;
+    List<String> said;
+    try {
+      said = await a(question);
+    } catch (_) {
+      return null;
+    }
+    final phrase = said.map((x) => x.trim()).where((x) => x.isNotEmpty).firstOrNull;
+    if (phrase == null) return null;
+    if (freeText) return ('problem', phrase);
+    final r = resultOf(phrase);
+    return r == null ? null : (r, phrase);
+  }
+
+  static String? resultOf(String phrase) {
+    final p = ' ${phrase.toLowerCase().replaceAll(RegExp(r"[^a-z' ]"), ' ')} ';
+    bool has(List<String> words) => words.any((w) => p.contains(' $w '));
+    if (has(['skip', 'skipped', 'skipping'])) return 'skipped';
+    if (has(['fail', 'failed', 'fails', 'problem', 'problems', 'no', "didn't", 'not', 'wrong', 'broken'])) return 'problem';
+    if (has(['pass', 'passed', 'passes', 'yes', 'worked', 'works', 'ok', 'okay', 'good', 'fine'])) return 'passed';
+    return null;
+  }
+
+  Future<bool> _send(DeviceTestsClient client, DeviceTest t, String result, String note, String? s) async {
+    try {
+      await client.result(t.id, result, note, started: s);
+    } catch (_) {
+      say('The result could not be sent. Please use the result page.');
+      return false;
+    }
+    final word = result == 'passed' ? 'passed' : result == 'problem' ? 'failed' : 'skipped';
+    say('Saved: $word. Thank you.');
+    onResult?.call();
+    return true;
+  }
+
+  void Function()? onResult; // a result was sent (the first screen's list loads again)
 
   void stop({bool silent = false}) {
     if (test == null) return;
@@ -158,6 +227,9 @@ class TestGuideBar extends StatelessWidget {
                 OutlinedButton(onPressed: g.repeat, child: const Text('Repeat')),
                 OutlinedButton(onPressed: g.step == 0 ? null : g.back, child: const Text('Back')),
                 FilledButton(onPressed: g.next, child: Text(g.last ? 'Done' : 'Next step')),
+                // End at any step with a result (user feedback 11-29).
+                OutlinedButton(onPressed: () => g.endWith('passed'), child: const Text('Passed')),
+                OutlinedButton(onPressed: () => g.endWith('problem'), child: const Text('Failed')),
                 TextButton(onPressed: g.stop, child: const Text('Stop work item')),
               ]),
             ]),

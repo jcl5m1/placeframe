@@ -248,6 +248,13 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
       _nav.speaker.say(Cue(_nav.speaker.now, CueKind.info, text, priority: 3, key: TestGuide.cueKey));
     };
     IssueReporter.speak = (text) => _nav.speaker.say(Cue(_nav.speaker.now, CueKind.info, text, priority: 3));
+    // The guide asks for a work item's result by voice: the question first (the dialog takes the audio), then the
+    // speech dialog.
+    TestGuide.instance.ask = (question) async {
+      _nav.speaker.stop();
+      await _nav.speaker.sayAndWait(Cue(_nav.speaker.now, CueKind.info, question, priority: 3, key: TestGuide.cueKey));
+      return _nav.voice.listen(prompt: question == 'What went wrong?' ? question : 'Passed or failed?');
+    };
     final saved = widget.config.floorPlanLayers;
     if (saved != null) _view.layers = FloorPlanLayer.values.where((l) => saved.contains(l.name)).toSet();
     if (Sim.enabled) {
