@@ -648,7 +648,7 @@ def t_tests_card(rn: Runner):
     adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
     card = rn.log.wait(i, lambda e: e["ev"] == "tests_card", 60)
     started = rn.tap_retry("Start with spoken steps", 20)
-    intro = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith("Test: "), 15)
+    intro = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith("Work item: "), 15)
     srv = []
     for _ in range(20):  # the start is sent after the first cue: give it a moment
         srv = [r.get("device_test") for r in server_log() if r.get("device_test")]
@@ -656,10 +656,12 @@ def t_tests_card(rn: Runner):
             break
         time.sleep(0.5)
     localizing = rn.tap_retry("Start localizing", 20) and rn.log.wait(i, lambda e: e["ev"] == "sim_start", 20)
-    nxt = rn.tap_retry("Next step", 10)
-    step2 = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith("Step 2 of"), 15)
-    stop = rn.tap_retry("Stop test", 10)
-    stopped = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"] == "Test stopped.", 15)
+    # Auto-advance (user feedback 11-29): no Next step taps. Starting to localize moves the guide to step 2, and the
+    # app's own "Position found." moves it to step 3.
+    step2 = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith("Step 2 of"), 20)
+    step3 = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith("Step 3 of"), 90)
+    stop = rn.tap_retry("Stop work item", 10)
+    stopped = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"] == "Work item stopped.", 15)
     time.sleep(3)
     rn.record("tests_card_and_guide", [
         ("first screen: card lists the tests that need the user", bool(card and card["needed"]),
@@ -667,8 +669,9 @@ def t_tests_card(rn: Runner):
         ("Start with spoken steps (TalkBack tap) speaks the test", bool(started and intro), intro["text"][:120] if intro else "no cue"),
         ("start sent to the map-updater", any(d.get("kind") == "start" for d in srv), json.dumps(srv[-1:]) if srv else "none"),
         ("Localizing page opens under the running test", bool(localizing), ""),
-        ("Next step on the Localizing page speaks step 2", bool(nxt and step2), step2["text"][:120] if step2 else "no cue"),
-        ("Stop test ends it", bool(stop and stopped), ""),
+        ("starting to localize moves the guide to step 2 by itself", bool(step2), step2["text"][:120] if step2 else "no cue"),
+        ("'Position found.' moves it to step 3 by itself", bool(step3), step3["text"][:120] if step3 else "no cue"),
+        ("Stop test on the Localizing page ends it", bool(stop and stopped), ""),
     ], rn.log.since(i), (a, rn.speaker.offset()))
 
 

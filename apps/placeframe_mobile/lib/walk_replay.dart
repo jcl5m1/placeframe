@@ -1,6 +1,8 @@
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'sim.dart';
+
 import 'top_down.dart';
 
 // Replay of the walk on the top-down view (task #79; the web viewer does the same, placeframe-insta360 viewer):
@@ -105,6 +107,7 @@ class _WalkPlayerState extends State<WalkPlayer> with SingleTickerProviderStateM
   void _play() {
     if (_playing) {
       _ticker.stop();
+      Sim.event({'ev': 'walk_pause'});
       return setState(() {});
     }
     final times = m.pathTimes;
@@ -113,12 +116,14 @@ class _WalkPlayerState extends State<WalkPlayer> with SingleTickerProviderStateM
     if (t == null || t >= times.last) m.playTime = times.first;
     _prev = Duration.zero;
     _ticker.start();
+    Sim.event({'ev': 'walk_play'});
     widget.onChanged();
     setState(() {});
   }
 
   void _stop() {
     _ticker.stop();
+    Sim.event({'ev': 'walk_stop'});
     m.playTime = null;
     widget.onChanged();
     setState(() {});

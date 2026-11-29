@@ -43,8 +43,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(sent.first.url.queryParameters['place'], 'lakehouse');
     expect(sent.first.headers['Authorization'], 'Bearer tok');
-    expect(find.text('1 of 2 tests to do here. Tests for other places are not shown.'), findsOneWidget);
-    expect(find.text('To test'), findsOneWidget);
+    expect(find.text('1 of 2 work items to do here. Work items for other places are not shown.'), findsOneWidget);
+    expect(find.text('To do'), findsOneWidget);
 
     await tester.tap(find.text('Where am I?'));
     await tester.pumpAndSettle();
@@ -63,7 +63,7 @@ void main() {
     expect(post.url.toString(), 'https://host/mapper/api/device-tests/where-am-i/result');
     expect(jsonDecode(post.body), containsPair('result', 'problem'));
     expect(jsonDecode(post.body), containsPair('note', 'It said the hall'));
-    expect(find.text('What to test'), findsOneWidget); // back on the list, which loads again
+    expect(find.text('Work items'), findsOneWidget); // back on the list, which loads again
   });
 
   testWidgets('the place choice is kept', (tester) async {

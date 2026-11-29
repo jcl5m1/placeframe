@@ -26,6 +26,10 @@ class DeviceTest {
   String get status => json['status'] as String? ?? 'open';
   String get lastNote => ((json['last'] as Map?)?['note'] as String?) ?? '';
   String get why => json['why'] as String? ?? '';
+  // Per step: the app event that completes it ('ev' or 'ev:text prefix', see TestGuide.observe), or null (the user
+  // taps Next step).
+  List<String?> get done => [for (final d in json['done'] as List? ?? const []) d as String?];
+  String? doneOf(int step) => step < done.length ? done[step] : null;
   int? get minutes => (json['minutes'] as num?)?.round();
   bool? get walk => json['walk'] as bool?; // null: not known
   bool get needsYou => status == 'open'; // not yet done by the user (a problem waits for the agents)
@@ -93,7 +97,7 @@ class DeviceTestsClient {
 }
 
 const placeKey = 'pf_device_tests_place';
-const statusText = {'open': 'To test', 'problem': 'Problem reported', 'skipped': 'Skipped', 'passed': 'Passed'};
+const statusText = {'open': 'To do', 'problem': 'Problem reported', 'skipped': 'Skipped', 'passed': 'Passed'};
 
 String placeName(String p) => p == 'any' ? 'Anywhere' : p[0].toUpperCase() + p.substring(1);
 
@@ -140,7 +144,7 @@ class _DeviceTestsScreenState extends State<DeviceTestsScreen> {
         _error = null;
       });
     } catch (e) {
-      setState(() => _error = 'Could not load the tests: $e');
+      setState(() => _error = 'Could not load the work items: $e');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -150,7 +154,7 @@ class _DeviceTestsScreenState extends State<DeviceTestsScreen> {
   Widget build(BuildContext context) {
     final open = _tests.where((t) => t.status != 'passed').length;
     return Scaffold(
-      appBar: AppBar(title: const Text('What to test'), actions: [
+      appBar: AppBar(title: const Text('Work items'), actions: [
         IconButton(tooltip: 'Refresh the list', onPressed: _load, icon: const Icon(Icons.refresh)),
       ]),
       body: ListView(padding: const EdgeInsets.all(12), children: [
@@ -171,7 +175,7 @@ class _DeviceTestsScreenState extends State<DeviceTestsScreen> {
           liveRegion: true,
           child: Text(_loading
               ? 'Loading…'
-              : _error ?? '$open of ${_tests.length} tests to do here. Tests for other places are not shown.'),
+              : _error ?? '$open of ${_tests.length} work items to do here. Work items for other places are not shown.'),
         ),
         const SizedBox(height: 8),
         for (final t in _tests)
@@ -256,7 +260,7 @@ class _DeviceTestScreenState extends State<DeviceTestScreen> {
         if (_finishedGuide)
           Semantics(
               liveRegion: true,
-              child: Text('You finished the steps. Did the test pass?', style: style.titleMedium)),
+              child: Text('You finished the steps. Did it work as expected?', style: style.titleMedium)),
         if (!_finishedGuide) ...[
           // Audio first (#236): the guide speaks the steps one at a time, also while walking.
           FilledButton.icon(
@@ -266,7 +270,7 @@ class _DeviceTestScreenState extends State<DeviceTestScreen> {
                 nav.popUntil((r) => r.isFirst);
               },
               icon: const Icon(Icons.record_voice_over),
-              label: const Text('Start this test with spoken steps')),
+              label: const Text('Start this work item with spoken steps')),
           const SizedBox(height: 8),
           OutlinedButton.icon(
               onPressed: () => _guide.say(TestGuide.allSteps(t)),

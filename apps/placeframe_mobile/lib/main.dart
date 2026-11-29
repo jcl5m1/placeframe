@@ -107,6 +107,7 @@ class _PlaceframeAppState extends State<PlaceframeApp> {
                 onDestinationSelected: (i) => setState(() {
                   _tab = i;
                   IssueReporter.maybe?.screen = ['Localize', 'Capture', 'Settings'][i];
+                  Sim.event({'ev': 'tab', 'name': ['Localize', 'Capture', 'Settings'][i]});
                 }),
                 destinations: const [
                   NavigationDestination(icon: Icon(Icons.my_location), label: 'Localize'),
@@ -244,8 +245,9 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
     // would be dropped as stale.
     TestGuide.instance.say = (text) {
       _nav.speaker.stop();
-      _nav.speaker.say(Cue(_nav.speaker.now, CueKind.info, text, priority: 3));
+      _nav.speaker.say(Cue(_nav.speaker.now, CueKind.info, text, priority: 3, key: TestGuide.cueKey));
     };
+    IssueReporter.speak = (text) => _nav.speaker.say(Cue(_nav.speaker.now, CueKind.info, text, priority: 3));
     final saved = widget.config.floorPlanLayers;
     if (saved != null) _view.layers = FloorPlanLayer.values.where((l) => saved.contains(l.name)).toSet();
     if (Sim.enabled) {
@@ -332,6 +334,7 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     if (!mounted) return;
     IssueReporter.maybe?.screen = 'Localizing';
+    Sim.event({'ev': 'localizing'});
     await Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog: true, builder: _runPage));
     IssueReporter.maybe?.screen = 'Localize';
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -1219,7 +1222,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       // The tests the agents need on this phone (#64), first on the page.
       FilledButton.icon(
           icon: const Icon(Icons.checklist),
-          label: const Text('What to test'),
+          label: const Text('Work items'),
           onPressed: () => Navigator.of(context)
               .push(MaterialPageRoute<void>(builder: (_) => const DeviceTestsScreen()))),
       const SizedBox(height: 12),

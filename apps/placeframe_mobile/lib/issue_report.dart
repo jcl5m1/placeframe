@@ -8,6 +8,8 @@ import 'package:flutter/rendering.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
+import 'sim.dart';
+
 // 'Report an issue' (task #126): a report goes to the map-updater (POST <mapperUrl>/issues, the same login as the
 // rest of the app), which stores it for triage (insta360 mapper/issues.py) and tells the team. A report holds the
 // text, the current screen, the map, an optional screenshot of the app, the app version and git commit, the device,
@@ -77,6 +79,9 @@ class IssueReporter {
   static IssueReporter get instance => _instance ?? (throw StateError('IssueReporter.instance is not set'));
   static set instance(IssueReporter r) => _instance = r;
   static IssueReporter? get maybe => _instance; // null in tests that do not set it
+  // Says a text with the app's voice (set in main: the directions' speech queue); the form thanks the user with it.
+  static void Function(String text) speak = (_) {};
+  static const thanks = 'Thank you for submitting feedback.';
   static bool get ready => _instance != null && _instance!.available;
 
   // Builds can carry the git commit: --dart-define=PF_GIT_COMMIT=$(git rev-parse --short=8 HEAD).
@@ -151,6 +156,7 @@ class IssueReporter {
     }
     final id = (jsonDecode(r.body) as Map)['id'] as String;
     debugPrint('PF: issue report $id sent ($source, ${screenName ?? screen})');
+    Sim.event({'ev': 'issue_sent', 'source': source});
     return id;
   }
 
@@ -228,6 +234,12 @@ class _IssueReportScreenState extends State<IssueReportScreen> {
           screenshot: _withShot ? widget.screenshot : null, screenName: widget.screenName ?? r.screen);
       _sentId = id;
       _say('Thank you. Your report was sent.');
+      // The form closes by itself and the app says thank you (user feedback 11-29).
+      IssueReporter.speak(IssueReporter.thanks);
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text(IssueReporter.thanks)));
+        Navigator.of(context).maybePop();
+      }
     } on IssueReportException catch (e) {
       _say('$e', bad: true);
     } catch (e) {

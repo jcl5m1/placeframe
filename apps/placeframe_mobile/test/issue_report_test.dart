@@ -96,6 +96,24 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('after sending, the form closes by itself and the app says thank you', (tester) async {
+    final spoken = <String>[];
+    IssueReporter.speak = spoken.add;
+    final nav = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(navigatorKey: nav, home: const Scaffold(body: Text('home'))));
+    nav.currentState!.push(MaterialPageRoute<void>(
+        builder: (_) => IssueReportScreen(reporter: reporter(), screenName: 'Localize')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'The test should go on by itself');
+    await tester.tap(find.text('Send report'));
+    await tester.pumpAndSettle();
+    expect(find.byType(IssueReportScreen), findsNothing);
+    expect(find.text('home'), findsOneWidget);
+    expect(find.text(IssueReporter.thanks), findsOneWidget); // the snack bar
+    expect(spoken, [IssueReporter.thanks]);
+    IssueReporter.speak = (_) {};
+  });
+
   testWidgets('the top bar button has a TalkBack label', (tester) async {
     final semantics = tester.ensureSemantics();
     await tester.pumpWidget(MaterialApp(home: Scaffold(appBar: AppBar(actions: const [ReportIssueButton()]))));

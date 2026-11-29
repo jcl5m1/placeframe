@@ -48,24 +48,24 @@ void main() {
     tests = [t('a', 'passed'), t('b', 'problem')];
     await show(tester);
     expect(find.text('Nothing for you to do now'), findsOneWidget);
-    expect(find.textContaining('bench app is in front, it runs an automatic test'), findsOneWidget);
+    expect(find.textContaining('bench app is in front, it runs automatic measurements'), findsOneWidget);
     expect(find.text('Start with spoken steps'), findsNothing);
   });
 
   testWidgets('tests need you: count, the next one with its time and why, Start speaks it', (tester) async {
     tests = [t('a', 'open', minutes: 1, walk: false), t('b', 'open'), t('c', 'passed')];
     await show(tester);
-    expect(find.text('2 tests need you'), findsOneWidget);
+    expect(find.text('2 work items to do'), findsOneWidget);
     expect(find.text('Next: Test a. About 1 minute, no walking. Why a matters.'), findsOneWidget);
     await tester.tap(find.text('Start with spoken steps'));
     await tester.pumpAndSettle();
     expect(g.test?.id, 'a');
-    expect(said.single, startsWith('Test: Test a. Why a matters. About 1 minute, no walking. 2 steps.'));
-    expect(find.text('Test running: Test a'), findsOneWidget);
-    await tester.tap(find.text('Stop test'));
+    expect(said.single, startsWith('Work item: Test a. Why a matters. About 1 minute, no walking. 2 steps.'));
+    expect(find.text('Work item running: Test a'), findsOneWidget);
+    await tester.tap(find.text('Stop work item'));
     await tester.pumpAndSettle();
     expect(g.active, isFalse);
-    expect(find.text('2 tests need you'), findsOneWidget);
+    expect(find.text('2 work items to do'), findsOneWidget);
   });
 
   testWidgets('the guide bar sits above any page while a test runs', (tester) async {

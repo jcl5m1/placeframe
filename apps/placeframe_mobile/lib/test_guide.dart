@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'device_tests.dart';
@@ -10,6 +12,9 @@ import 'device_tests.dart';
 class TestGuide extends ChangeNotifier {
   TestGuide._();
   static final instance = TestGuide._();
+  static const cueKey = 'test_guide'; // the key of the guide's own spoken texts (observe ignores them)
+  static const autoDelay = Duration(milliseconds: 1500); // after the step's event, before the next step is said
+  Timer? _auto;
 
   // Set by the app: speaks a text (the Localize screen's speech queue), and shows the result page of a test.
   void Function(String text) say = (_) {};
@@ -25,10 +30,41 @@ class TestGuide extends ChangeNotifier {
   bool get last => step >= count - 1;
 
   static String intro(DeviceTest t) =>
-      'Test: ${t.title}. ${t.why.isEmpty ? '' : '${t.why} '}${t.effort.isEmpty ? '' : '${t.effort}. '}'
+      'Work item: ${t.title}. ${t.why.isEmpty ? '' : '${t.why} '}${t.effort.isEmpty ? '' : '${t.effort}. '}'
       '${t.steps.length} ${t.steps.length == 1 ? 'step' : 'steps'}. Expected result: ${t.expect}';
 
   static String stepText(DeviceTest t, int i) => 'Step ${i + 1} of ${t.steps.length}. ${t.steps[i]}';
+
+  // A step the app can see done (#281 feedback): the guide goes on by itself; else the user taps Next step.
+  static String stepPrompt(DeviceTest t, int i) =>
+      stepText(t, i) +
+      (t.doneOf(i) != null
+          ? ' The next step starts by itself when you have done this.'
+          : i == t.steps.length - 1
+              ? ' This is the last step. Tap Done when you have finished it.'
+              : ' Tap Next step when you have done this.');
+
+  // An app event (Sim.event: every 'PF:EV' line). When it is what the current step waits for, the guide moves on.
+  // A matcher is 'ev' or 'ev:prefix'; the prefix is compared, without case, with the event's text, name, label,
+  // source or certain ('certain:true': the phone knows where it is). The guide's own spoken texts do not count.
+  void observe(Map<String, dynamic> e) {
+    final t = test;
+    final want = t?.doneOf(step);
+    if (t == null || want == null || e['key'] == cueKey) return;
+    final i = want.indexOf(':');
+    final ev = i < 0 ? want : want.substring(0, i);
+    if (e['ev'] != ev) return;
+    if (i >= 0) {
+      final prefix = want.substring(i + 1).toLowerCase();
+      final value = (e['text'] ?? e['name'] ?? e['label'] ?? e['source'] ?? e['certain'] ?? '').toString().toLowerCase();
+      if (!value.startsWith(prefix)) return;
+    }
+    final at = step;
+    _auto?.cancel();
+    _auto = Timer(autoDelay, () {
+      if (identical(test, t) && step == at) next();
+    });
+  }
 
   static String allSteps(DeviceTest t) =>
       [intro(t), for (var i = 0; i < t.steps.length; i++) stepText(t, i)].join(' ');
@@ -39,7 +75,7 @@ class TestGuide extends ChangeNotifier {
     started = null;
     notifyListeners();
     onStarted?.call();
-    say('${intro(t)} ${t.steps.isEmpty ? '' : stepText(t, 0)} Tap Next step when you are ready for the next step.');
+    say('${intro(t)} ${t.steps.isEmpty ? '' : stepPrompt(t, 0)}');
     try {
       started = await client?.start(t.id);
     } catch (_) {
@@ -50,7 +86,7 @@ class TestGuide extends ChangeNotifier {
   void repeat() {
     final t = test;
     if (t == null || t.steps.isEmpty) return;
-    say(stepText(t, step));
+    say(stepPrompt(t, step));
   }
 
   void next() {
@@ -62,7 +98,7 @@ class TestGuide extends ChangeNotifier {
     }
     step++;
     notifyListeners();
-    say(stepText(t, step) + (last ? ' This is the last step. Tap Done when you have finished it.' : ''));
+    say(stepPrompt(t, step));
   }
 
   void back() {
@@ -70,13 +106,13 @@ class TestGuide extends ChangeNotifier {
     if (t == null || step == 0) return;
     step--;
     notifyListeners();
-    say(stepText(t, step));
+    say(stepPrompt(t, step));
   }
 
   void finish() {
     final t = test;
     if (t == null) return;
-    say('That was the last step. Expected result: ${t.expect} Now say if the test passed.');
+    say('That was the last step. Expected result: ${t.expect} Now say if it worked as expected.');
     final s = started;
     stop(silent: true);
     onFinished?.call(t, s);
@@ -84,7 +120,8 @@ class TestGuide extends ChangeNotifier {
 
   void stop({bool silent = false}) {
     if (test == null) return;
-    if (!silent) say('Test stopped.');
+    _auto?.cancel();
+    if (!silent) say('Work item stopped.');
     test = null;
     step = 0;
     notifyListeners();
@@ -113,7 +150,7 @@ class TestGuideBar extends StatelessWidget {
               Semantics(
                 liveRegion: true,
                 child: Text(
-                    t.steps.isEmpty ? 'Test: ${t.title}' : 'Test: ${t.title}\n${TestGuide.stepText(t, g.step)}',
+                    t.steps.isEmpty ? 'Work item: ${t.title}' : 'Work item: ${t.title}\n${TestGuide.stepText(t, g.step)}',
                     style: Theme.of(context).textTheme.bodyLarge),
               ),
               const SizedBox(height: 6),
@@ -121,7 +158,7 @@ class TestGuideBar extends StatelessWidget {
                 OutlinedButton(onPressed: g.repeat, child: const Text('Repeat')),
                 OutlinedButton(onPressed: g.step == 0 ? null : g.back, child: const Text('Back')),
                 FilledButton(onPressed: g.next, child: Text(g.last ? 'Done' : 'Next step')),
-                TextButton(onPressed: g.stop, child: const Text('Stop test')),
+                TextButton(onPressed: g.stop, child: const Text('Stop work item')),
               ]),
             ]),
           ),

@@ -63,7 +63,7 @@ class _TestsCardState extends State<TestsCard> with WidgetsBindingObserver {
       });
       Sim.event({'ev': 'tests_card', 'place': _place, 'needed': [for (final t in _needed!) t.id]});
     } catch (e) {
-      if (mounted) setState(() => _error = 'Could not check for tests: $e');
+      if (mounted) setState(() => _error = 'Could not check for work items: $e');
     }
   }
 
@@ -85,21 +85,21 @@ class _TestsCardState extends State<TestsCard> with WidgetsBindingObserver {
         final String detail;
         final List<Widget> buttons;
         if (running != null) {
-          headline = 'Test running: ${running.title}';
+          headline = 'Work item running: ${running.title}';
           detail = 'Step ${_guide.step + 1} of ${_guide.count}. Use the bar at the top: Repeat, Next step or Stop.';
-          buttons = [OutlinedButton(onPressed: _guide.stop, child: const Text('Stop test'))];
+          buttons = [OutlinedButton(onPressed: _guide.stop, child: const Text('Stop work item'))];
         } else if (needed == null) {
-          headline = _error == null ? 'Checking for tests…' : 'Tests: not known';
+          headline = _error == null ? 'Checking for work items…' : 'Work items: not known';
           detail = _error ?? '';
           buttons = [];
         } else if (needed.isEmpty) {
           headline = 'Nothing for you to do now';
-          detail = 'No test needs you at the ${placeName(_place).toLowerCase()}. '
-              'If the bench app is in front, it runs an automatic test: keep the phone still, nothing else to do.';
-          buttons = [OutlinedButton(onPressed: _openList, child: const Text('All tests'))];
+          detail = 'No work item for you at the ${placeName(_place).toLowerCase()}. '
+              'If the bench app is in front, it runs automatic measurements: keep the phone still, nothing else to do.';
+          buttons = [OutlinedButton(onPressed: _openList, child: const Text('All work items'))];
         } else {
           final first = needed.first;
-          headline = needed.length == 1 ? '1 test needs you' : '${needed.length} tests need you';
+          headline = needed.length == 1 ? '1 work item to do' : '${needed.length} work items to do';
           detail = 'Next: ${first.title}.${first.effort.isEmpty ? '' : ' ${first.effort}.'}'
               '${first.why.isEmpty ? '' : ' ${first.why}'}';
           buttons = [
@@ -107,7 +107,7 @@ class _TestsCardState extends State<TestsCard> with WidgetsBindingObserver {
                 onPressed: () => _guide.start(first, _client),
                 icon: const Icon(Icons.record_voice_over),
                 label: const Text('Start with spoken steps')),
-            OutlinedButton(onPressed: _openList, child: const Text('Show all tests')),
+            OutlinedButton(onPressed: _openList, child: const Text('Show all work items')),
           ];
         }
         return Card(

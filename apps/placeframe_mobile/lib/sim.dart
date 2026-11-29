@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'ar_frames.dart';
 import 'geo.dart';
 import 'guidance.dart';
+import 'test_guide.dart';
 
 // Simulated AR input for the emulator tests (tool/sim_test): replaces the native ARCore session, which an emulator
 // does not have. Only in debug builds made with --dart-define=PF_SIM=true; release and normal debug builds never
@@ -131,7 +132,11 @@ class Sim {
   }
 
   // One structured line for the tests: "PF:EV {json}" (logcat tag flutter).
-  static void event(Map<String, dynamic> e) => debugPrint('PF:EV ${jsonEncode(e)}');
+  // Also tells the test guide (#236), which moves to the next step when the app does what the step asks.
+  static void event(Map<String, dynamic> e) {
+    debugPrint('PF:EV ${jsonEncode(e)}');
+    TestGuide.instance.observe(e);
+  }
 }
 
 Pose _pose(Map<String, dynamic> j) =>
