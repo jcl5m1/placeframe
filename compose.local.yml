@@ -73,9 +73,10 @@ services:
   reconstructor-cuda:
     logging: *bounded-logs
     # Memory cap (2026-11-29): a 16776-image merge reached 20.5 GiB and left 4 GB free on this 30 GB machine.
-    # Above the cap the container swaps a little, then is OOM-killed, instead of the whole machine.
-    mem_limit: 24g
-    memswap_limit: 26g
+    # Above the cap the container swaps a little, then is OOM-killed, instead of the whole machine. 22g + localizer
+    # (~8.5 GiB, 3 workers) + others is still above 30.6 GiB: big merges need fewer localizer workers (task #267).
+    mem_limit: 22g
+    memswap_limit: 24g
     # Fleet worker image (placeframe-insta360/gpu/Dockerfile.worker): the pinned upstream reconstructor image +
     # pycolmap built with CUDA (GPU bundle adjustment via Ceres/cuDSS). Built locally; remove to go back upstream.
     image: placeframe-worker:local
