@@ -27,6 +27,7 @@ import 'poi.dart';
 import 'poi_view.dart';
 import 'sim.dart';
 import 'test_guide.dart';
+import 'tests_card.dart';
 import 'top_down.dart';
 import 'walk_replay.dart';
 
@@ -88,21 +89,18 @@ class _PlaceframeAppState extends State<PlaceframeApp> {
       title: 'Placeframe',
       navigatorKey: _navigator,
       // The app's screen as a picture for issue reports (IssueReporter.screenshot).
-      builder: (context, child) => RepaintBoundary(key: IssueReporter.boundaryKey, child: child),
+      // The test guide's bar (#236) is part of the app's frame, so it stays on top of every page, also the
+      // Localizing page where most steps happen.
+      builder: (context, child) => RepaintBoundary(key: IssueReporter.boundaryKey, child: TestGuideFrame(child: child)),
       theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF4CC2FF), brightness: Brightness.dark)),
       home: !widget.auth.loggedIn
           ? LoginScreen(config: widget.config, auth: widget.auth, onLoggedIn: () => setState(() {}))
           : Scaffold(
               appBar: AppBar(title: Text(['Localize', 'Capture', 'Settings'][_tab]), actions: const [ReportIssueButton()]),
-              body: Column(children: [
-                const TestGuideBar(), // only while a test runs (#236)
-                Expanded(
-                  child: IndexedStack(index: _tab, children: [
-                    LocalizeScreen(config: widget.config, api: widget.api),
-                    CaptureScreen(config: widget.config, api: widget.api),
-                    SettingsScreen(config: widget.config, auth: widget.auth, onLogout: () => setState(() {})),
-                  ]),
-                ),
+              body: IndexedStack(index: _tab, children: [
+                LocalizeScreen(config: widget.config, api: widget.api),
+                CaptureScreen(config: widget.config, api: widget.api),
+                SettingsScreen(config: widget.config, auth: widget.auth, onLogout: () => setState(() {})),
               ]),
               bottomNavigationBar: NavigationBar(
                 selectedIndex: _tab,
@@ -241,8 +239,13 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
   @override
   void initState() {
     super.initState();
-    // The test guide (#236) speaks through the directions' speech queue: one voice, works with the screen off.
-    TestGuide.instance.say = (text) => _nav.speaker.say(Cue(_nav.speaker.now, CueKind.info, text, priority: 3));
+    // The test guide (#236) speaks through the directions' speech queue: one voice, works with the screen off. Each
+    // guide text answers a button the user pressed, so it cuts what is being said; queued behind a long text it
+    // would be dropped as stale.
+    TestGuide.instance.say = (text) {
+      _nav.speaker.stop();
+      _nav.speaker.say(Cue(_nav.speaker.now, CueKind.info, text, priority: 3));
+    };
     final saved = widget.config.floorPlanLayers;
     if (saved != null) _view.layers = FloorPlanLayer.values.where((l) => saved.contains(l.name)).toSet();
     if (Sim.enabled) {
@@ -757,6 +760,9 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
     // The Start/Stop button stays at the bottom of the screen; the rest scrolls above it.
     return Column(children: [
       Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 8), children: [
+      // First: does a test need the user now (#281)?
+      const TestsCard(),
+      const SizedBox(height: 8),
       Row(children: [
         Expanded(
           child: SegmentedButton<bool>(

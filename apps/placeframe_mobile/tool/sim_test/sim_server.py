@@ -43,6 +43,8 @@ TRACKS = HOME / "github" / "placeframe-insta360" / "research" / "spoken_directio
 VIEWER = HOME / "pf_x5" / "viewer" / "maps"
 ROUTER = "http://127.0.0.1:8150/api/visualizer/maps/{}/route"
 # Map id (as the app localizes in it) -> (name, the map whose floor plan and route planner it uses: same frame).
+# The device tests the map-updater serves (placeframe-insta360 mapper/device_tests.json).
+DEVICE_TESTS = Path.home() / "github" / "placeframe-insta360" / "mapper" / "device_tests.json"
 MAPS = {
     "913aee92-baec-4cf5-9ce0-2f2a075a858c": ("lakehouse", "913aee92-baec-4cf5-9ce0-2f2a075a858c"),
     "a981e274-5f05-42c2-9bef-8a41480a021d": ("Fairhills Ct", "a981e274-5f05-42c2-9bef-8a41480a021d"),
@@ -248,6 +250,18 @@ def make_handler(state: State):
                 time.sleep(delay)
                 self._send(code, body)
                 return code
+            if path == "/mapper/api/device-tests" and method == "GET":  # What to test (#64), first-screen card (#281)
+                place = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("place", [""])[0]
+                doc = json.loads(DEVICE_TESTS.read_text())
+                tests = [{**t, "status": "open", "last": None} for t in doc["tests"]
+                         if not place or place in t.get("places", ["any"]) or "any" in t.get("places", ["any"])]
+                self._send(200, {"place": place, "places": ["any", "fairhills", "lakehouse"], "tests": tests})
+                return 200
+            m = re.fullmatch(r"/mapper/api/device-tests/([a-z0-9-]+)/(start|result)", path)
+            if m and method == "POST":
+                entry["device_test"] = {"id": m.group(1), "kind": m.group(2), **self._json()}
+                self._send(200, {"ok": True, "started": dt.datetime.now(dt.UTC).isoformat(timespec="seconds")})
+                return 200
             if path == "/mapper/api/issues" and method == "POST":  # issue reports (#126), voice feedback (#127)
                 b = self._json()
                 entry["issue"] = {k: b.get(k) for k in ("text", "source", "page", "map_id", "version")}

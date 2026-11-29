@@ -637,6 +637,41 @@ def t_stt(rn: Runner, name: str, map_id: str, start: dict, phrase: str, expect_l
     ], ev, (a, rn.speaker.offset()))
 
 
+def t_tests_card(rn: Runner):
+    """First-screen card (#281) and the spoken test guide (#236): the card says that tests need the user, Start speaks
+    the first test, and the guide's bar stays usable on the Localizing page (it is part of the app's frame)."""
+    adb("shell", "am", "force-stop", PACKAGE)
+    clear_app()
+    post("/sim/scenario", {"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
+    i = rn.log.mark()
+    a = rn.speaker.offset()
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    card = rn.log.wait(i, lambda e: e["ev"] == "tests_card", 60)
+    started = rn.tap_retry("Start with spoken steps", 20)
+    intro = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith("Test: "), 15)
+    srv = []
+    for _ in range(20):  # the start is sent after the first cue: give it a moment
+        srv = [r.get("device_test") for r in server_log() if r.get("device_test")]
+        if srv:
+            break
+        time.sleep(0.5)
+    localizing = rn.tap_retry("Start localizing", 20) and rn.log.wait(i, lambda e: e["ev"] == "sim_start", 20)
+    nxt = rn.tap_retry("Next step", 10)
+    step2 = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith("Step 2 of"), 15)
+    stop = rn.tap_retry("Stop test", 10)
+    stopped = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"] == "Test stopped.", 15)
+    time.sleep(3)
+    rn.record("tests_card_and_guide", [
+        ("first screen: card lists the tests that need the user", bool(card and card["needed"]),
+         f"{len(card['needed'])} need the user at {card['place']}" if card else "no tests_card event"),
+        ("Start with spoken steps (TalkBack tap) speaks the test", bool(started and intro), intro["text"][:120] if intro else "no cue"),
+        ("start sent to the map-updater", any(d.get("kind") == "start" for d in srv), json.dumps(srv[-1:]) if srv else "none"),
+        ("Localizing page opens under the running test", bool(localizing), ""),
+        ("Next step on the Localizing page speaks step 2", bool(nxt and step2), step2["text"][:120] if step2 else "no cue"),
+        ("Stop test ends it", bool(stop and stopped), ""),
+    ], rn.log.since(i), (a, rn.speaker.offset()))
+
+
 def t_feedback(rn: Runner):
     """Voice feedback (#127): 'feedback ...' at the destination prompt becomes an issue report, and the app thanks."""
     # Common words the recognizer handles well ('turn cue' came back as 'turnkey'); "I have" before the keyword, so a
@@ -741,6 +776,7 @@ def run_tests(rn: Runner, log: Log, only: set[str] | None):
         ("stt_stairs", lambda: t_stt(rn, "stt_poi_fridge_stairs_fairhills", FAIRHILLS, fh_start, "The fridge.",
                                      "fridge", "poi", stairs=True)),
         ("feedback", lambda: t_feedback(rn)),
+        ("tests_card", lambda: t_tests_card(rn)),
         ("walked_lakehouse", lambda: t_walked(rn, "walked_lakehouse_be1ef2_trip2", "lakehouse_2026-11-18_be1ef2",
                                               LAKEHOUSE, 14.4, 26.8, _goal("lakehouse_2026-11-18_be1ef2", 2),
                                               _offline("lakehouse_2026-11-18_be1ef2", 2))),

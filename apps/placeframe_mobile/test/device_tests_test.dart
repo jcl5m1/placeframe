@@ -44,7 +44,7 @@ void main() {
     expect(sent.first.url.queryParameters['place'], 'lakehouse');
     expect(sent.first.headers['Authorization'], 'Bearer tok');
     expect(find.text('1 of 2 tests to do here. Tests for other places are not shown.'), findsOneWidget);
-    expect(find.text('To test · task #43'), findsOneWidget);
+    expect(find.text('To test'), findsOneWidget);
 
     await tester.tap(find.text('Where am I?'));
     await tester.pumpAndSettle();

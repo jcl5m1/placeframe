@@ -25,6 +25,16 @@ class DeviceTest {
   String get expect => json['expect'] as String? ?? '';
   String get status => json['status'] as String? ?? 'open';
   String get lastNote => ((json['last'] as Map?)?['note'] as String?) ?? '';
+  String get why => json['why'] as String? ?? '';
+  int? get minutes => (json['minutes'] as num?)?.round();
+  bool? get walk => json['walk'] as bool?; // null: not known
+  bool get needsYou => status == 'open'; // not yet done by the user (a problem waits for the agents)
+  // 'About 3 minutes, walking' / 'About 1 minute, no walking'.
+  String get effort =>
+      [
+        if (minutes != null) 'About $minutes ${minutes == 1 ? 'minute' : 'minutes'}',
+        if (walk != null) walk! ? 'walking' : 'no walking',
+      ].join(', ');
 }
 
 class DeviceTestsClient {
@@ -168,7 +178,7 @@ class _DeviceTestsScreenState extends State<DeviceTestsScreen> {
           Card(
             child: ListTile(
               title: Text(t.title),
-              subtitle: Text('${statusText[t.status] ?? t.status}${t.task != null ? ' · task #${t.task}' : ''}'),
+              subtitle: Text([statusText[t.status] ?? t.status, if (t.effort.isNotEmpty) t.effort].join(' · ')),
               leading: Icon(switch (t.status) {
                 'passed' => Icons.check_circle,
                 'problem' => Icons.error,
@@ -264,7 +274,8 @@ class _DeviceTestScreenState extends State<DeviceTestScreen> {
               label: const Text('Hear all the steps')),
           const SizedBox(height: 12),
         ],
-        Text('Where: ${t.places.map(placeName).join(', ')}${t.task != null ? ' · task #${t.task}' : ''}',
+        if (t.why.isNotEmpty) Text('Why: ${t.why}', style: style.bodyLarge),
+        Text('${t.effort.isEmpty ? '' : '${t.effort}. '}Where: ${t.places.map(placeName).join(', ')}${t.task != null ? ' · task #${t.task}' : ''}',
             style: style.bodySmall),
         const SizedBox(height: 12),
         Text('Steps', style: style.titleMedium),

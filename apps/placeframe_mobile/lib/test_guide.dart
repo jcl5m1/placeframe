@@ -25,8 +25,8 @@ class TestGuide extends ChangeNotifier {
   bool get last => step >= count - 1;
 
   static String intro(DeviceTest t) =>
-      'Test: ${t.title}. ${t.steps.length} ${t.steps.length == 1 ? 'step' : 'steps'}. '
-      'Expected result: ${t.expect}';
+      'Test: ${t.title}. ${t.why.isEmpty ? '' : '${t.why} '}${t.effort.isEmpty ? '' : '${t.effort}. '}'
+      '${t.steps.length} ${t.steps.length == 1 ? 'step' : 'steps'}. Expected result: ${t.expect}';
 
   static String stepText(DeviceTest t, int i) => 'Step ${i + 1} of ${t.steps.length}. ${t.steps[i]}';
 
@@ -126,6 +126,35 @@ class TestGuideBar extends StatelessWidget {
             ]),
           ),
         );
+      },
+    );
+  }
+}
+
+// The app's frame while a test runs: the bar above every page, below the status bar. The page under it gets no top
+// padding then (the bar has taken the status bar's space). Without a running test, only the page.
+class TestGuideFrame extends StatelessWidget {
+  const TestGuideFrame({super.key, required this.child, this.guide});
+  final Widget? child;
+  final TestGuide? guide; // tests; default TestGuide.instance
+
+  @override
+  Widget build(BuildContext context) {
+    final g = guide ?? TestGuide.instance;
+    return ListenableBuilder(
+      listenable: g,
+      builder: (context, _) {
+        final page = child ?? const SizedBox.shrink();
+        if (!g.active) return page;
+        return Column(children: [
+          SafeArea(bottom: false, child: TestGuideBar(guide: g)),
+          // The page is its own semantics container: a pushed route's barrier hides (BlockSemantics) what was
+          // painted before it up to the next container, which would take the bar out of TalkBack's view.
+          Expanded(
+              child: Semantics(
+                  container: true,
+                  child: MediaQuery.removePadding(context: context, removeTop: true, child: page))),
+        ]);
       },
     );
   }
