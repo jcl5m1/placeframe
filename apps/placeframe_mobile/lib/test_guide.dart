@@ -149,22 +149,9 @@ class TestGuide extends ChangeNotifier {
     if (heard == null || client == null || !await _send(client, t, heard.$1, heard.$2, s)) onFinished?.call(t, s);
   }
 
-  // Ends the running work item with a result: the bar's Passed and Failed buttons (Failed asks what went wrong).
-  Future<void> endWith(String result) async {
-    final t = test;
-    if (t == null) return;
-    final s = started, client = _client;
-    stop(silent: true);
-    var note = '';
-    if (result == 'problem') {
-      final heard = await _askResult(t, 'What went wrong?', freeText: true);
-      note = heard?.$2 ?? '';
-    }
-    if (client == null || !await _send(client, t, result, note, s)) onFinished?.call(t, s);
-  }
-
   // (result, note) from the speech dialog: 'passed' / 'it worked' / 'yes' -> passed; 'failed' / 'problem' / 'no' ->
-  // problem; 'skip' -> skipped. The whole phrase is the note. freeText: any phrase is the note of a problem.
+  // problem; 'skip' -> skipped. The whole phrase is the note. freeText: any phrase is the note of a problem. Results
+  // are collected only at the end of a work item (user feedback 11-29), not from the bar.
   Future<(String, String)?> _askResult(DeviceTest t, String question, {bool freeText = false}) async {
     final a = ask;
     if (a == null) return null;
@@ -245,9 +232,6 @@ class TestGuideBar extends StatelessWidget {
                 OutlinedButton(onPressed: g.repeat, child: const Text('Repeat')),
                 OutlinedButton(onPressed: g.step == 0 ? null : g.back, child: const Text('Back')),
                 FilledButton(onPressed: g.next, child: Text(g.last ? 'Done' : 'Next step')),
-                // End at any step with a result (user feedback 11-29).
-                OutlinedButton(onPressed: () => g.endWith('passed'), child: const Text('Passed')),
-                OutlinedButton(onPressed: () => g.endWith('problem'), child: const Text('Failed')),
                 TextButton(onPressed: g.stop, child: const Text('Stop work item')),
               ]),
             ]),

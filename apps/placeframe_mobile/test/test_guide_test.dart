@@ -164,18 +164,11 @@ void main() {
     g.ask = null;
   });
 
-  test('an unclear answer opens the result page; Failed in the bar asks what went wrong', () async {
-    g.ask = (q) async => q == 'What went wrong?' ? ['it said the wrong room'] : ['the kitchen'];
+  test('an unclear answer opens the result page', () async {
+    g.ask = (q) async => ['the kitchen'];
     await g.start(item, client());
     await g.finish();
     expect(finished, isTrue);
-    finished = false;
-    await g.start(item, client());
-    await g.endWith('problem');
-    final body = jsonDecode(sent.last.body) as Map;
-    expect((body['result'], body['note']), ('problem', 'it said the wrong room'));
-    expect(said.last, 'Saved: failed. Thank you.');
-    expect(finished, isFalse);
     g.ask = null;
   });
 
