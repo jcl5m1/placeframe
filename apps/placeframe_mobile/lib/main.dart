@@ -183,7 +183,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
 class LocalizeScreen extends StatefulWidget {
   // How often a localized phone is queried while its localizations agree (the adaptive rate; shown in Settings).
-  static const trackingIntervalSeconds = 5.0;
+  static const trackingIntervalSeconds = 30.0;
 
   const LocalizeScreen({super.key, required this.config, required this.api});
   final Config config;
