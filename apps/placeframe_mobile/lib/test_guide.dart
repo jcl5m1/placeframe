@@ -27,6 +27,9 @@ class TestGuide extends ChangeNotifier {
   // Says a question, then opens the speech dialog: what the user said, best first (empty: nothing heard). Throws
   // without speech recognition. Set by the app (the directions' voice); null: no voice result, the result page opens.
   Future<List<String>> Function(String question)? ask;
+  // Off (user feedback 11-29: the microphone opening by itself at the end did not work well): the end of a work item
+  // opens the result page. On: the guide asks by voice first.
+  bool askByVoice = false;
   DeviceTestsClient? _client;
   void Function()? onStarted; // e.g. go to the Localize tab, where the steps happen
   // Set by the app: true when what a step waits for is so already (localization runs from the app's start, so the
@@ -141,8 +144,8 @@ class TestGuide extends ChangeNotifier {
     if (t == null) return;
     final s = started, client = _client;
     stop(silent: true);
-    if (ask == null) {
-      say('That was the last step. Expected result: ${t.expect} Now say if it worked as expected.');
+    if (ask == null || !askByVoice) {
+      say('That was the last step. Expected result: ${t.expect} Choose the result on the screen, and add a note.');
       onFinished?.call(t, s);
       return;
     }

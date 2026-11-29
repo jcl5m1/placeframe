@@ -152,9 +152,11 @@ void main() {
       return ['passed it said the kitchen'];
     };
     final c = client();
+    g.askByVoice = true;
     await g.start(item, c);
     g.next();
     await g.finish();
+    g.askByVoice = false;
     expect(questions.single, contains('Did it work? Say passed or failed'));
     final body = jsonDecode(sent.last.body) as Map;
     expect((body['result'], body['note']), ('passed', 'passed it said the kitchen'));
@@ -166,8 +168,10 @@ void main() {
 
   test('an unclear answer opens the result page', () async {
     g.ask = (q) async => ['the kitchen'];
+    g.askByVoice = true;
     await g.start(item, client());
     await g.finish();
+    g.askByVoice = false;
     expect(finished, isTrue);
     g.ask = null;
   });
