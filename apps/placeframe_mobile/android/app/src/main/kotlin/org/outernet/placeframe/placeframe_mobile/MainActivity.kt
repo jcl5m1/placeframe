@@ -46,8 +46,16 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onPause() {
-        ar.stop()
+        // The app's own speech dialog covers the activity: AR keeps running, so the position and the directions go on
+        // after the user said a destination (device test poi-navigate 11-29: the AR session stopped here and never
+        // started again, so no instruction came after a spoken destination).
+        if (voice?.listening != true) ar.pause()
         super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::ar.isInitialized) ar.resume()
     }
 
     @Deprecated("Deprecated in Java")

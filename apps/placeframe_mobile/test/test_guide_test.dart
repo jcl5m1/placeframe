@@ -36,6 +36,7 @@ void main() {
     finished = false;
     finishedStart = null;
     g.say = said.add;
+    g.sayQueued = null;
     g.onStarted = null;
     g.onFinished = (t, s) {
       finished = true;
@@ -92,6 +93,23 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       expect(g.step, 2);
     }
+  });
+
+  testWidgets('the next step after a seen event waits for what is being said (task #283)', (tester) async {
+    final queued = <String>[];
+    g.sayQueued = queued.add;
+    await g.start(DeviceTest({
+      'id': 'go', 'title': 'Go', 'expect': 'ok',
+      'steps': ['Say a destination.', 'Walk.'],
+      'done': ['destination', null],
+    }), null);
+    g.observe({'ev': 'destination', 'label': 'kitchen sink'});
+    await tester.pump(const Duration(seconds: 2));
+    // Not cut: 'Starting directions to the kitchen sink.' is said first.
+    expect(queued.single, startsWith('Step 2 of 2. Walk.'));
+    expect(said, hasLength(1));
+    g.next(); // a tap: answers the button at once
+    expect(said, hasLength(2));
   });
 
   test('a spoken result: passed, failed (with the phrase as the note), skip; unclear is null', () {

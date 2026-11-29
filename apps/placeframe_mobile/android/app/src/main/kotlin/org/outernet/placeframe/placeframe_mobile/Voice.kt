@@ -75,6 +75,9 @@ class Voice(private val activity: Activity) : EventChannel.StreamHandler, TextTo
         main.post { sink?.success(mapOf("event" to "done", "id" to id, "how" to how)) }
     }
 
+    // The speech dialog is open (MainActivity keeps AR running meanwhile).
+    val listening: Boolean get() = pendingListen != null
+
     fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "speak" -> {

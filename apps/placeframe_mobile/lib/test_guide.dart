@@ -18,6 +18,9 @@ class TestGuide extends ChangeNotifier {
 
   // Set by the app: speaks a text (the Localize screen's speech queue), and shows the result page of a test.
   void Function(String text) say = (_) {};
+  // A text that does not answer a button (the next step after the app saw a step done): it waits for what is being
+  // said, for example 'Starting directions to ...' (task #283). Null: [say].
+  void Function(String text)? sayQueued;
   void Function(DeviceTest test, String? started)? onFinished;
   // Says a question, then opens the speech dialog: what the user said, best first (empty: nothing heard). Throws
   // without speech recognition. Set by the app (the directions' voice); null: no voice result, the result page opens.
@@ -66,7 +69,7 @@ class TestGuide extends ChangeNotifier {
     final at = step;
     _auto?.cancel();
     _auto = Timer(autoDelay, () {
-      if (identical(test, t) && step == at) next();
+      if (identical(test, t) && step == at) next(queued: true);
     });
   }
 
@@ -94,7 +97,7 @@ class TestGuide extends ChangeNotifier {
     say(stepPrompt(t, step));
   }
 
-  void next() {
+  void next({bool queued = false}) {
     final t = test;
     if (t == null) return;
     if (last) {
@@ -103,7 +106,7 @@ class TestGuide extends ChangeNotifier {
     }
     step++;
     notifyListeners();
-    say(stepPrompt(t, step));
+    (queued ? sayQueued ?? say : say)(stepPrompt(t, step));
   }
 
   void back() {

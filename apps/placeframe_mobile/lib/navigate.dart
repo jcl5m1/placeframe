@@ -53,6 +53,8 @@ String spokenPoi(String name) {
 class NavigationController extends ChangeNotifier {
   NavigationController({required this.api, required this.config, Voice? voice}) : voice = voice ?? Voice() {
     speaker = Speaker(this.voice, rate: config.speechRate, progress: () => session?.engine.s);
+    // The reassurance ("On route, ...") counts the silence from the last text said, also the texts of other screens.
+    speaker.onStart = (_) => session?.engine.heard(speaker.now);
     feedback = VoiceFeedback(say: (text) => speaker.say(Cue(speaker.now, CueKind.info, text, priority: 3)));
     this.voice.onFeedback = feedback.handle;
     // Which voice speaks (in the log, for device reports and the emulator tests); the engine needs a moment to bind.
@@ -79,13 +81,15 @@ class NavigationController extends ChangeNotifier {
   bool get guiding => destination != null && session?.engine.route != null;
   GuidanceEngine? get engine => session?.engine;
 
-  // The floor plan of the map the phone is localized in (a new map: a new session).
-  void setPlan(String id, Map<String, dynamic> json) {
+  // The floor plan of the map the phone is localized in (a new map: a new session). [mapInfo]: the localization map
+  // (GET /localization-maps), for the compass directions when the map is placed on the globe.
+  void setPlan(String id, Map<String, dynamic> json, {Map<String, dynamic>? mapInfo}) {
     if (id == mapId) return;
     stopRoute(say: false);
     mapId = id;
     plan = NavPlan.fromJson(json);
     session = GuidanceSession(plan!);
+    session!.engine.compass = Compass.fromMap(mapInfo, plan!.up);
     Sim.event({'ev': 'plan', 'map_id': id, 'levels': plan!.levels.length});
     loadPois();
     notifyListeners();
@@ -129,6 +133,12 @@ class NavigationController extends ChangeNotifier {
   }
 
   // An AR odometry pose (10 Hz).
+  // The AR session started again (a new odometry world): the old alignment does not apply to its poses.
+  void arRestarted() {
+    session?.resetAlignment();
+    Sim.event({'ev': 'ar_restarted', 't': _t});
+  }
+
   void onPose(double t, Pose odomFromCamera, bool tracking) {
     final s = session;
     if (s == null) return;
@@ -186,6 +196,9 @@ class NavigationController extends ChangeNotifier {
     }
     destination = target;
     _goal = target.goalSpec;
+    // At once, for a tap and for a spoken destination alike (device test poi-navigate 11-29): the route and its
+    // first instruction follow when the route service answers.
+    speaker.say(Cue(_t, CueKind.info, 'Starting directions to ${target.spoken}.', priority: 3, key: 'go'));
     Sim.event({'ev': 'destination', 'label': target.label, 'kind': target.kind, 'goal': target.goalSpec});
     voice.keepScreenOn(true);
     await _plan(h.$1, h.$2, 'start');
@@ -208,7 +221,7 @@ class NavigationController extends ChangeNotifier {
       Sim.event({'ev': 'route', 't': _t, 'reason': reason, 'length_m': json['length_m'],
           'stairs': route.stairsPieces.length, 'goal': json['goal'],
           if (Sim.enabled) 'polyline': [for (final pt in route.points) [pt.p.x, pt.p.z]]});
-      s.engine.setRoute(route, _t, reason: reason, goal: dest.spoken);
+      s.engine.setRoute(route, _t, reason: reason, goal: dest.spoken, announced: reason == 'start');
     } on ApiException catch (e) {
       Sim.event({'ev': 'route_error', 'reason': reason, 'status': e.status, 'detail': e.detail});
       error = e.detail;

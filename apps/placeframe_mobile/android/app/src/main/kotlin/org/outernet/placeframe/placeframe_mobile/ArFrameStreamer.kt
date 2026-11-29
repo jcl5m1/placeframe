@@ -63,8 +63,16 @@ class ArFrameStreamer(private val activity: Activity) : EventChannel.StreamHandl
     // True when ARCore is supported on this device (it may still need installing from the Play Store).
     fun available(): Boolean = ArCoreApk.getInstance().checkAvailability(activity).isSupported
 
+    // Dart asked for the session (start) and did not stop it: after a pause (the app in the background), the session
+    // starts again on resume. A new session has a new odometry origin; the Dart side sees the gap in the poses.
+    @Volatile private var wanted = false
+
     fun start(interval: Double, jpegQuality: Int) {
+        wanted = true
         if (running) return
+        // A paused session closes on its own thread: wait for it (camera, EGL), so two sessions never overlap.
+        (stopping ?: thread)?.let { if (it.isAlive) it.join(3000) }
+        stopping = null
         when (ArCoreApk.getInstance().requestInstall(activity, true)) {
             ArCoreApk.InstallStatus.INSTALL_REQUESTED -> throw IllegalStateException("Install Google Play Services for AR, then try again")
             ArCoreApk.InstallStatus.INSTALLED -> Unit
@@ -78,7 +86,27 @@ class ArFrameStreamer(private val activity: Activity) : EventChannel.StreamHandl
     }
 
     fun stop() {
+        wanted = false
+        halt()
+    }
+
+    // The activity is paused: stop the camera, start again in resume().
+    fun pause() = halt()
+
+    fun resume() {
+        if (!wanted || running) return
+        try {
+            start(intervalSec, quality)
+        } catch (e: Exception) {
+            main.post { sink?.error("arcore", e.message ?: e.javaClass.simpleName, null) }
+        }
+    }
+
+    private var stopping: HandlerThread? = null
+
+    private fun halt() {
         running = false
+        stopping = thread ?: stopping
         thread?.quitSafely()
         thread = null
         handler = null
@@ -138,10 +166,12 @@ class ArFrameStreamer(private val activity: Activity) : EventChannel.StreamHandl
         } catch (e: Exception) {
             main.post { sink?.error("arcore", e.message ?: e.javaClass.simpleName, null) }
         } finally {
+            running = false // a failed session (camera taken, ...) can start again on resume
             session?.pause()
             session?.close()
             session = null
             tearDownEgl()
+            Looper.myLooper()?.quitSafely() // the thread ends with its session
         }
     }
 

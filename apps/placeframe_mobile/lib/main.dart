@@ -227,6 +227,7 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
   late final _nav = NavigationController(api: widget.api, config: widget.config);
   TrackedLocalization? _tracked; // the server's estimate after the latest frame
   String _sessionId = ''; // one tracking session per start: odometry restarts with the AR session
+  static const _arRestartGapSeconds = 2.0; // a longer gap between AR poses: a new AR session
   static const _showProbability = 0.8; // draw the place and its map points from this probability
   double? _sliceHeight; // phone height the shown map-point slice was cut at
   final _ui = ValueNotifier<int>(0); // bumped on every change; the full-screen localizing page listens
@@ -247,6 +248,8 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
       _nav.speaker.stop();
       _nav.speaker.say(Cue(_nav.speaker.now, CueKind.info, text, priority: 3, key: TestGuide.cueKey));
     };
+    TestGuide.instance.sayQueued = (text) =>
+        _nav.speaker.say(Cue(_nav.speaker.now, CueKind.info, text, priority: 2, key: TestGuide.cueKey));
     IssueReporter.speak = (text) => _nav.speaker.say(Cue(_nav.speaker.now, CueKind.info, text, priority: 3));
     // The guide asks for a work item's result by voice: the question first (the dialog takes the audio), then the
     // speech dialog.
@@ -364,7 +367,18 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
   }
 
   void _onPose(ArPose p) {
-    final previous = _lastPose;
+    var previous = _lastPose;
+    if (!Sim.enabled && previous != null && p.timestamp - previous.timestamp > _arRestartGapSeconds) {
+      // No poses for a while: the AR session was stopped and started again (the app was in the background), so its
+      // odometry has a new origin. A new tracking session; the directions wait for the next fix.
+      debugPrint('PF: AR restarted after ${(p.timestamp - previous.timestamp).toStringAsFixed(1)} s');
+      _sessionId = List.generate(16, (_) => math.Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+      _tracked = null;
+      _lastQueryAgreed = false;
+      _view.reset();
+      _nav.arRestarted();
+      previous = null;
+    }
     // Tracking regained: ARCore may have re-anchored its world while it was lost.
     if (previous != null && previous.tracking != 'normal' && p.tracking == 'normal') _lastQueryAgreed = false;
     if (previous != null && previous.tracking == 'normal' && p.tracking == 'normal') {
@@ -487,7 +501,7 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
       widget.api.floorPlanJson(mapId).then((json) {
         final plan = json == null ? null : FloorPlan.fromJson(json);
         _floorPlans[mapId] = plan;
-        if (json != null) _nav.setPlan(mapId, json);
+        if (json != null) _nav.setPlan(mapId, json, mapInfo: _maps.where((m) => m.id == mapId).firstOrNull?.json);
         debugPrint('PF: floor plan ${mapId.substring(0, 8)}: '
             '${plan == null ? 'none' : '${plan.levels.length} levels (${plan.levels.map((l) => l.name).join(', ')})'}');
         _updateFloorLevel();

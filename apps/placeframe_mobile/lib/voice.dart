@@ -151,6 +151,7 @@ class Speaker {
   double rate;
   final double? Function()? progress; // the user's distance along the route (for stale cues)
   final queue = SpeechQueue();
+  void Function(Cue c)? onStart; // a cue starts to be said
   double now = 0; // AR clock of the latest pose
   int _n = 0;
   String? _currentId;
@@ -182,6 +183,7 @@ class Speaker {
     if (identical(c, _awaited)) _awaitedId = id;
     Sim.event({'ev': 'cue', 'id': id, 't': double.parse(now.toStringAsFixed(2)), 'kind': c.kind.name, 'key': c.key,
         'priority': c.priority, 'haptic': c.haptic.name, 'text': c.text});
+    onStart?.call(c);
     history.insert(0, c.text);
     if (history.length > 20) history.removeLast();
     voice.haptic(c.haptic);
