@@ -47,6 +47,7 @@ def prior_pose_mapping(
     reanchor_dropped: bool = False,
     log: Callable[[str], None] = print,
     progress: Callable[[float], None] | None = None,
+    stage: Callable[[str], None] = lambda _: None,
 ) -> dict[int, Reconstruction]:
     # Mapping from known poses instead of growing the map one frame at a time: every frame starts at its
     # capture-time pose (VIO/AR tracking), points are triangulated from the verified matches, then a few
@@ -68,12 +69,14 @@ def prior_pose_mapping(
         last = round_index == len(ROUND_TOLERANCES)
         _set_tolerances(pipeline_options, strict if last else (max_reprojection_px, max_angle_deg))
         t = perf_counter()
+        stage(f"mapper_triangulate_{round_index}")
         reconstruction = _triangulate(reconstruction, database_path, image_path, work, True, pipeline_options)
         log(
             f"[prior-mapper] round {round_index}: triangulated {reconstruction.num_points3D()} points at "
             f"{max_reprojection_px:.0f}px/{max_angle_deg:.0f}deg ({perf_counter() - t:.0f}s)"
         )
         t = perf_counter()
+        stage(f"mapper_ba_{round_index}")
         solve = _pose_prior_bundle_adjustment(reconstruction, pose_priors, pipeline_options)
         removed = _filter(reconstruction, max_reprojection_px)
         dropped = _drop_unsupported_frames(reconstruction) if last else 0
@@ -98,6 +101,7 @@ def prior_pose_mapping(
             f"{reanchored - dropped} kept ({perf_counter() - t:.0f}s)"
         )
     t = perf_counter()
+    stage("mapper_track_completion")
     # Final pass on the solved poses: extend and merge tracks across all views (each point observed by more
     # images gives the localizer more, stronger matches), as the incremental mapper does continuously.
     reconstruction = _triangulate(reconstruction, database_path, image_path, work, False, pipeline_options)

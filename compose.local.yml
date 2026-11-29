@@ -111,6 +111,8 @@ services:
       - ./docker/reconstructor/src/reconstructor/run_reconstruction.py:/opt/uv/venv/lib/python3.13/site-packages/reconstructor/run_reconstruction.py:ro
       - ./docker/reconstructor/src/reconstructor/checkpoints.py:/opt/uv/venv/lib/python3.13/site-packages/reconstructor/checkpoints.py:ro
       - ./docker/reconstructor/src/reconstructor/progress_publisher.py:/opt/uv/venv/lib/python3.13/site-packages/reconstructor/progress_publisher.py:ro
+      #  memory_log.py — RSS and GPU memory at each build stage ("[memory]" log lines, task #291).
+      - ./docker/reconstructor/src/reconstructor/memory_log.py:/opt/uv/venv/lib/python3.13/site-packages/reconstructor/memory_log.py:ro
       # core: progress output limited to every 5% (encoding, LightGlue matching).
       - ./packages/python/core/src/core/opq.py:/opt/uv/venv/lib/python3.13/site-packages/core/opq.py:ro
       - ./packages/python/core/src/core/lightglue.py:/opt/uv/venv/lib/python3.13/site-packages/core/lightglue.py:ro

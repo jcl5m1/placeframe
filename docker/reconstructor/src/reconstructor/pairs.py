@@ -5,11 +5,12 @@ from pathlib import Path
 from typing import Dict, Optional
 
 import torch
-from numpy import arccos, clip, degrees, einsum, fill_diagonal, float64, stack, where
+from numpy import arange, arccos, asarray, bool_, clip, degrees, einsum, float64, intp, ones, stack, where
 from numpy.linalg import norm
 from numpy.typing import NDArray  # noqa: TID251 — Phase T piece 3 follow-up migration
+from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
-from torch import from_numpy, topk  # type: ignore
+from torch import topk  # type: ignore
 
 from .rig import Rig, Transform
 
@@ -22,6 +23,8 @@ PANORAMIC_SPREAD_DEG = 90.0
 SHARED_CENTRE_TOLERANCE_M = 0.05
 # Two views are only worth matching if their fields of view overlap by at least this much.
 MIN_FOV_OVERLAP_DEG = 20.0
+# pairs_from_poses asks the KD-tree for at most this many (frame, neighbour) candidates at a time.
+KD_QUERY_BUDGET = 4_000_000
 
 
 def generate_image_pairs(rigs: Dict[str, Rig], neighbors_count: int, rotation_thresh_deg: float):
@@ -82,31 +85,48 @@ def pairs_from_poses(
     camera_axes: Optional[dict[tuple[str, str], dict[str, NDArray[float64]]]] = None,
     gate_frames: Optional[dict[tuple[str, str], bool]] = None,
 ):
+    # For each frame: its num_neighbors nearest frames (camera centres) whose optical axes are less than
+    # rotation_thresh_deg apart (a panoramic frame has no heading gate). A KD-tree gives the nearest candidates, and a
+    # frame whose candidates are gated out asks for more (task #291): N x N matrices of distances and angles took
+    # about 0.3 KB x N^2 (1 GB at 3,329 frames, 30 GB at 10,000).
     names = list(images.keys())
+    count = len(names)
+    if count < 2 or num_neighbors < 1:
+        return []
     R_w_c = stack([images[name].rotation for name in names], axis=0)  # noqa: N806 — rotation matrix notation
-    centers = stack([images[name].translation for name in names], axis=0)  # (N, 3)
-
-    # Euclidean distances of camera centres
-    diff = centers[:, None, :] - centers[None, :, :]
-    dists = norm(diff, axis=-1)
-
-    # Principal optical axis (Z direction) in world frame
-    optical_axes = R_w_c[:, :, 2]
-    cosines = clip(optical_axes @ optical_axes.T, -1.0, 1.0)
-    ang_deg = degrees(arccos(cosines))
-
-    scores = -from_numpy(dists)
-    invalid = ang_deg >= rotation_thresh_deg
-    if gate_frames is not None:
-        # Panoramic frames see every heading: pair them by proximity alone.
-        ungated = stack([not gate_frames[name] for name in names])
-        invalid[ungated, :] = False
-        invalid[:, ungated] = False
-    fill_diagonal(invalid, True)
-    invalid = from_numpy(invalid).to(scores.device)  # NEW: convert mask to torch bool tensor
-    selected = pairs_from_score_matrix(scores, invalid, num_neighbors)
-
-    return [(names[i], names[j]) for i, j in selected]
+    centers = stack([images[name].translation for name in names], axis=0).astype(float64)  # (N, 3)
+    optical_axes = R_w_c[:, :, 2]  # principal optical axis (Z direction) in world frame
+    gated = (
+        ones(count, dtype=bool_)
+        if gate_frames is None
+        else asarray([bool(gate_frames[name]) for name in names], dtype=bool_)
+    )
+    tree = cKDTree(centers)
+    wanted = min(num_neighbors, count - 1)
+    selected: list[tuple[int, int]] = []
+    pending = arange(count)
+    k = min(count, wanted + 1)
+    while len(pending):
+        batch_rows = max(1, KD_QUERY_BUDGET // k)
+        retry = []
+        for start in range(0, len(pending), batch_rows):
+            rows = pending[start : start + batch_rows]
+            _, neighbours = tree.query(centers[rows], k=arange(1, k + 1))
+            angles = degrees(
+                arccos(clip(einsum("rd,rkd->rk", optical_axes[rows], optical_axes[neighbours]), -1.0, 1.0))
+            )
+            valid = (neighbours != rows[:, None]) & (
+                (angles < rotation_thresh_deg) | ~gated[rows][:, None] | ~gated[neighbours]
+            )
+            found = valid.sum(axis=1)
+            for r, i in enumerate(rows):
+                if found[r] < wanted and k < count:
+                    retry.append(i)  # too few candidates pass the heading gate: ask for more neighbours
+                    continue
+                selected.extend((int(i), int(j)) for j in neighbours[r][valid[r]][:wanted])
+        pending = asarray(retry, dtype=intp)
+        k = min(count, k * 4)
+    return [(names[i], names[j]) for i, j in sorted(selected)]
 
 
 def pairs_from_retrieval(descriptors: Dict[str, torch.Tensor], num_neighbors: int, min_score: Optional[float] = None):

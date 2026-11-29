@@ -5,7 +5,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from shutil import rmtree
-from typing import Any, Iterator, ValuesView, cast
+from typing import Any, Callable, Iterator, ValuesView, cast
 
 from placeframe_api_client import ReconstructionStatus
 
@@ -69,6 +69,9 @@ MAPPER_BUNDLE_ADJUSTMENT_KEYS = (
     "ba_global_max_num_iterations",
     "ba_use_gpu",
 )
+# Geometric verification runs this many pairs at a time (task #291): with all pairs submitted at once, every pair's
+# match array and TwoViewGeometry stayed in memory until the last pair ended (a second copy of all matches).
+VERIFY_CHUNK_PAIRS = 4096
 
 
 def run_colmap_reconstruction(
@@ -82,7 +85,11 @@ def run_colmap_reconstruction(
     pairs: list[tuple[str, str]],
     match_indices: dict[tuple[str, str], tuple[NDArray[intp], NDArray[intp]]],
     publisher: ReconstructionPublisher,
+    stage: Callable[[str], None] = lambda _: None,
 ):
+    # match_indices and keypoints are emptied after the geometric verification: the database holds them for the mapper,
+    # and the caller does not use them after this call (task #291).
+    stage("database")
     colmap_db_path = root_path / COLMAP_DB_FILE
     if colmap_db_path.exists():
         colmap_db_path.unlink()
@@ -137,25 +144,32 @@ def run_colmap_reconstruction(
         )
 
     # Per-pair so each completion ticks progress; sqlite writes stay on the main thread.
+    stage("verification")
     publisher.set_phase(ReconstructionStatus.VERIFYING_GEOMETRY, len(pairs))
     verification_options = options.two_view_geometry_options()
+    completed = 0
     with ThreadPoolExecutor() as pool:
-        future_to_pair = {
-            pool.submit(
-                estimate_two_view_geometry,
-                image_cameras[a],
-                keypoints[a],
-                image_cameras[b],
-                keypoints[b],
-                stack(match_indices[(a, b)], axis=1).astype(uint32, copy=False),
-                verification_options,
-            ): (a, b)
-            for a, b in pairs
-        }
-        for completed, future in enumerate(as_completed(future_to_pair), start=1):
-            a, b = future_to_pair[future]
-            database.write_two_view_geometry(colmap_image_ids[a], colmap_image_ids[b], future.result())
-            publisher.on_progress(completed)
+        for chunk in _chunks(pairs, VERIFY_CHUNK_PAIRS):
+            future_to_pair = {
+                pool.submit(
+                    estimate_two_view_geometry,
+                    image_cameras[a],
+                    keypoints[a],
+                    image_cameras[b],
+                    keypoints[b],
+                    stack(match_indices.pop((a, b)), axis=1).astype(uint32, copy=False),
+                    verification_options,
+                ): (a, b)
+                for a, b in chunk
+            }
+            for future in as_completed(future_to_pair):
+                a, b = future_to_pair[future]
+                database.write_two_view_geometry(colmap_image_ids[a], colmap_image_ids[b], future.result())
+                completed += 1
+                publisher.on_progress(completed)
+            del future_to_pair
+    match_indices.clear()
+    keypoints.clear()
 
     # Close database
     database.close()
@@ -167,6 +181,7 @@ def run_colmap_reconstruction(
 
     # Phase total is the candidate image count — an upper bound, since COLMAP may drop images that
     # fail to register or get filtered after bundle adjustment.
+    stage("mapper")
     publisher.set_phase(ReconstructionStatus.RECONSTRUCTING, len(colmap_image_ids))
     mapper_config = _mapper_config()
     pipeline_options = options.incremental_pipeline_options()
@@ -197,6 +212,7 @@ def run_colmap_reconstruction(
             incremental_completion=bool(mapper_config.get("incremental_completion", False)),
             reanchor_dropped=bool(mapper_config.get("reanchor_dropped", False)),
             progress=lambda share: publisher.on_progress(int(share * len(colmap_image_ids))),
+            stage=stage,
         )
     else:
         reconstructions = incremental_mapping(
@@ -208,6 +224,7 @@ def run_colmap_reconstruction(
             next_image_callback=progress.on_next_image,
         )
 
+    stage("export")
     # Check that at least one reconstruction was created
     if len(reconstructions) == 0:
         return None
@@ -308,6 +325,11 @@ def run_colmap_reconstruction(
     savez_compressed(str(frame_poses_npz_file_path), positions=frame_positions, orientations=frame_orientations)
 
     return best_reconstruction
+
+
+def _chunks(items: list[Any], size: int) -> Iterator[list[Any]]:
+    for start in range(0, len(items), size):
+        yield items[start : start + size]
 
 
 def gravity_alignment(camera_down: NDArray[float64]) -> tuple[NDArray[float64], float, float] | None:

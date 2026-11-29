@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import json
 import tarfile
-from shutil import rmtree
+from shutil import copyfileobj, rmtree
 from collections.abc import Callable
-from io import BytesIO
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -37,6 +36,7 @@ from torch import Tensor, cuda, from_numpy, inference_mode  # type: ignore
 
 from . import checkpoints
 from .colmap import run_colmap_reconstruction
+from .memory_log import StageMemory
 from .metrics_builder import MetricsBuilder
 from .options_builder import OptionsBuilder
 from .pairs import generate_image_pairs, write_pairs
@@ -88,6 +88,24 @@ def run_reconstruction(
     reconstruction_options: ReconstructionOptions,
     publisher: ReconstructionPublisher,
 ) -> ReconstructionMetrics:
+    memory = StageMemory()
+    try:
+        return _run_reconstruction(reconstruction_id, capture_id, reconstruction_options, publisher, memory)
+    finally:
+        memory.close()
+
+
+# The build frees each large piece of data when no later stage needs it (task #291): the capture archive after the
+# unpack, the descriptors after the matching, the matches and keypoints after the geometric verification (COLMAP's
+# database holds them for the mapper). Before, all of them stayed in memory to the end: about 40% of the mapper peak
+# of a merge.
+def _run_reconstruction(
+    reconstruction_id: UUID,
+    capture_id: UUID,
+    reconstruction_options: ReconstructionOptions,
+    publisher: ReconstructionPublisher,
+    memory: StageMemory,
+) -> ReconstructionMetrics:
 
     settings = get_settings()
     s3_client = create_s3_client(
@@ -98,17 +116,12 @@ def run_reconstruction(
 
     prepare_work_dir(reconstruction_id)
 
+    memory.mark("download_unpack")
     publisher.set_phase(ReconstructionStatus.DOWNLOADING)
     print(
         f"Downloading capture session archive for capture session ID: {capture_id} from bucket {settings.captures_bucket}"
     )
-    bytes = s3_client.get_object(Bucket=settings.captures_bucket, Key=f"{capture_id}.tar")["Body"].read()
-    print(f"Downloaded capture session archive, size: {len(bytes)} bytes")
-    # Download and validate capture session manifest
-    with tarfile.open(fileobj=BytesIO(bytes), mode="r:*") as tar:
-        # A capture is uploaded by any signed-in user: the "data" filter refuses absolute paths, "..", links out of
-        # the folder and device files (Python 3.13 extracts everything by default), task #162.
-        tar.extractall(path=CAPTURE_SESSION_DIRECTORY, filter="data")
+    _download_and_unpack(s3_client, settings.captures_bucket, f"{capture_id}.tar")
 
     with open(CAPTURE_SESSION_DIRECTORY / "manifest.json", "rb") as file:
         capture_session_manifest = CaptureSessionManifest.model_validate_json(file.read().decode("utf-8"))
@@ -146,6 +159,7 @@ def run_reconstruction(
     _aliked_model.dkd.n_limit = options.max_keypoints_per_image()
 
     # Generate image pairs
+    memory.mark("pairs")
     pairs = generate_image_pairs(rigs, options.neighbors_count(), options.rotation_threshold_deg())
     file_name, file_bytes = write_pairs(pairs, WORK_DIR)
     _put_artifact(s3_client, settings.reconstructions_bucket, reconstruction_id, file_name, file_bytes)
@@ -161,13 +175,16 @@ def run_reconstruction(
         for camera in rig.cameras.values()
         for frame_id in rig.frame_poses.keys()
     ]
+    memory.mark("features")
     publisher.set_phase(ReconstructionStatus.EXTRACTING_FEATURES, total=len(image_list))
-    resumed = checkpoints.load_features(s3_client, settings.reconstructions_bucket, reconstruction_id)
-    if resumed is not None:
-        keypoints, descriptors, global_descriptors, sizes = resumed
+    loaded = checkpoints.load_features(s3_client, settings.reconstructions_bucket, reconstruction_id)
+    resumed = loaded is not None
+    if loaded is not None:
+        keypoints, descriptors, global_descriptors, sizes = loaded
         keypoints, descriptors = KeypointsArrays(keypoints), DescriptorsArrays(descriptors)
+    del loaded
     reuse_from = _reuse_base()
-    if resumed is None and reuse_from is not None:
+    if not resumed and reuse_from is not None:
         # A merge into an existing map: the map's images are the same files, so their features are taken from the
         # base map's build; only the new recording's images are extracted.
         base = checkpoints.load_features(s3_client, settings.reconstructions_bucket, reuse_from, reuse=True)
@@ -177,6 +194,7 @@ def run_reconstruction(
                 keypoints[name], descriptors[name] = base[0][name], base[1][name]
                 global_descriptors[name], sizes[name] = base[2][name], base[3][name]
             print(f"[reuse] features of {len(keypoints)}/{len(image_list)} images from {reuse_from}")
+        del base  # also the base map's images that this build does not use
     # Keypoints dropped from features that came from storage (resumed or reused): old index -> new index (-1 =
     # dropped), so the stored matches between those images can be renumbered.
     renumbered: dict[str, NDArray[intp]] = {}  # noqa: TID251
@@ -190,7 +208,7 @@ def run_reconstruction(
 
         # Write image back to disk, so incremental_mapping samples the processed image for point cloud colorization
         image.save(image_path)
-        if resumed is not None or image_name in keypoints:
+        if resumed or image_name in keypoints:
             if person_mask is not None:
                 keep = _outside_mask(keypoints[image_name], person_mask)
                 if not keep.all():
@@ -226,7 +244,8 @@ def run_reconstruction(
                 descriptors[image_name] = descriptors[image_name][keep]
     print(f"[person masks] dropped {dropped_keypoints} keypoints inside person masks in {masked_images} images")
 
-    if resumed is None:
+    if not resumed:
+        memory.mark("features_checkpoint")
         checkpoints.save_features(
             s3_client,
             settings.reconstructions_bucket,
@@ -238,8 +257,11 @@ def run_reconstruction(
         )
 
     # Write global descriptors to storage
-    file_name, file_bytes = write_global_descriptors(WORK_DIR, global_descriptors)
-    _put_artifact(s3_client, settings.reconstructions_bucket, reconstruction_id, file_name, file_bytes)
+    memory.mark("compression")
+    _put_artifact(
+        s3_client, settings.reconstructions_bucket, reconstruction_id, *write_global_descriptors(WORK_DIR, global_descriptors)
+    )
+    del global_descriptors
 
     # Update metrics
     metrics.metrics.average_keypoints_per_image = float(
@@ -269,13 +291,17 @@ def run_reconstruction(
     )
     file_name, file_bytes = write_pq_quantizer(product_quantizer, WORK_DIR)
     _put_artifact(s3_client, settings.reconstructions_bucket, reconstruction_id, file_name, file_bytes)
+    del descriptor_array, file_bytes
 
     # Encode image descriptors
     image_codes = encode_descriptors(opq_matrix, product_quantizer, descriptors)
-    file_name, file_bytes = write_features(WORK_DIR, keypoints, image_codes)
-    _put_artifact(s3_client, settings.reconstructions_bucket, reconstruction_id, file_name, file_bytes)
+    _put_artifact(
+        s3_client, settings.reconstructions_bucket, reconstruction_id, *write_features(WORK_DIR, keypoints, image_codes)
+    )
+    del image_codes
 
     # Match features
+    memory.mark("matching")
     publisher.set_phase(ReconstructionStatus.MATCHING_FEATURES, total=len(pairs))
     matching_t0 = perf_counter()
     match_indices = checkpoints.load_matches(s3_client, settings.reconstructions_bucket, reconstruction_id)
@@ -301,8 +327,12 @@ def run_reconstruction(
         match_indices.update(reused)
         if reused:
             print(f"[reuse] matches of {len(reused)}/{len(pairs)} pairs from {reuse_from}")
+        del reused  # the same arrays as in match_indices: COLMAP frees them after the verification
+        memory.mark("matches_checkpoint")
         checkpoints.save_matches(s3_client, settings.reconstructions_bucket, reconstruction_id, match_indices)
     print(f"matching_features wall_time={perf_counter() - matching_t0:.2f}s pairs={len(pairs)}")
+    # No later stage reads the local descriptors (the map keeps the PQ codes in features.h5).
+    del descriptors
     if cuda.is_available():
         cuda.empty_cache()
 
@@ -320,6 +350,7 @@ def run_reconstruction(
         pairs,
         match_indices,
         publisher,
+        stage=memory.mark,
     )
 
     # Verify reconstruction was successful and write to storage
@@ -328,17 +359,14 @@ def run_reconstruction(
         print("Reconstruction failed, no model was created")
         raise RuntimeError("No model was created")
 
+    memory.mark("upload")
     publisher.set_phase(ReconstructionStatus.UPLOADING)
     check_work_dir(reconstruction_id)
     for file_path in sfm_output_path.rglob("*"):
         if file_path.is_file():
-            _put_artifact(
-                s3_client,
-                settings.reconstructions_bucket,
-                reconstruction_id,
-                f"sfm_model/{file_path.relative_to(sfm_output_path)}",
-                file_path.read_bytes(),
-            )
+            key = f"{reconstruction_id}/sfm_model/{file_path.relative_to(sfm_output_path)}"
+            print(f"Putting object in bucket {settings.reconstructions_bucket} with key {key}")
+            checkpoints.upload_file(s3_client, file_path, settings.reconstructions_bucket, key)
 
     return metrics.metrics
 
@@ -404,6 +432,27 @@ def check_work_dir(reconstruction_id: object, work_dir: Path = WORK_DIR) -> None
     found = owner.read_text() if owner.exists() else None
     if found != str(reconstruction_id):
         raise RuntimeError(f"work folder {work_dir} belongs to build {found}, not {reconstruction_id}")
+
+
+# The capture archive goes to a file and is deleted after the unpack (task #291): it was one bytes object held for the
+# whole build (2.4 GB at 19,974 images). A storage client without download_file streams the body into the file.
+def _download_and_unpack(s3_client: Any, bucket: str, key: str, work_dir: Path = WORK_DIR) -> None:
+    archive = work_dir / "capture.tar"
+    try:
+        if hasattr(s3_client, "download_file"):
+            s3_client.download_file(bucket, key, str(archive))
+        else:
+            body = s3_client.get_object(Bucket=bucket, Key=key)["Body"]
+            with archive.open("wb") as f:
+                copyfileobj(body, f, 16 * 2**20)
+            del body
+        print(f"Downloaded capture session archive, size: {archive.stat().st_size} bytes")
+        with tarfile.open(archive, mode="r:*") as tar:
+            # A capture is uploaded by any signed-in user: the "data" filter refuses absolute paths, "..", links out
+            # of the folder and device files (Python 3.13 extracts everything by default), task #162.
+            tar.extractall(path=work_dir / CAPTURE_SESSION_DIRECTORY.name, filter="data")
+    finally:
+        archive.unlink(missing_ok=True)
 
 
 def _store_capture_location(
