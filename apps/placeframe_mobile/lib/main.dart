@@ -302,7 +302,16 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
       _selected.retainAll(_maps.map((m) => m.id));
       // The maps selected last time (kept on the phone); the default map only before anything was ever selected.
       final saved = widget.config.selectedMaps;
-      if (_selected.isEmpty && saved != null) _selected.addAll(saved.where((id) => _maps.any((m) => m.id == id)));
+      if (_selected.isEmpty && saved != null) {
+        for (final id in saved) {
+          final m = _maps.where((m) => m.id == id).firstOrNull;
+          if (m == null) continue;
+          // An inactive map (replaced by a rebuild): the active map of the same place instead, with its floor plan.
+          final use = m.active ? m : MapInfo.activeReplacement(m, _maps) ?? m;
+          if (use != m) debugPrint('PF: saved map ${m.name} is inactive: using ${use.name}');
+          _selected.add(use.id);
+        }
+      }
       if (_selected.isEmpty && saved == null && Config.defaultMap.isNotEmpty) {
         // The newest matching map: a rebuilt map keeps its predecessor's name with a suffix.
         final matches = _maps.where((m) => m.active && m.name.contains(Config.defaultMap)).toList()
@@ -352,14 +361,34 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
       _running = true;
       _status = 'Point the camera at the mapped space…';
     });
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    localizingNow.value = true;
     if (!mounted) return;
-    IssueReporter.maybe?.screen = 'Localizing';
     Sim.event({'ev': 'localizing'});
+    await _showRunPage();
+  }
+
+  // The localizing page. Only its Stop button stops localizing (user feedback 11-29, #283: the odometry stopped
+  // while the user went through the menus): the back gesture leaves it running, the Localize tab shows that it runs
+  // and opens the page again, and the other tabs, Settings and What to test can be used meanwhile.
+  bool _stopAsked = false, _pageOpen = false;
+
+  Future<void> _showRunPage() async {
+    if (_pageOpen || !mounted) return;
+    _pageOpen = true;
+    _stopAsked = false;
+    IssueReporter.maybe?.screen = 'Localizing';
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     await Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog: true, builder: _runPage));
+    _pageOpen = false;
     IssueReporter.maybe?.screen = 'Localize';
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    await _stop(); // the page was closed (stop button or back)
+    if (_stopAsked) {
+      await _stop();
+    } else if (_running) {
+      Sim.event({'ev': 'localizing_page_left'});
+      debugPrint('PF: localizing page left; localization goes on');
+      _changed();
+    }
   }
 
   // No AR pose for a while: say so once, and start the AR session again (it ends when the camera is taken).
@@ -413,6 +442,7 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
     _poseSub = null;
     if (_running) await ArFrames.stop();
     if (mounted) setState(() => _running = false);
+    localizingNow.value = false;
   }
 
   void _changed() {
@@ -714,7 +744,15 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
     String v3(List<double> v) => v.map((x) => x.toStringAsFixed(2)).join(', ');
     return Scaffold(
       appBar: AppBar(
-        automaticallyImplyLeading: false, // one way out: Stop (or the system back gesture)
+        // Back: the Localize tab, localization goes on (the tab can open this page again); Stop: it ends.
+        leading: Semantics(
+          button: true,
+          label: 'Back to the menus. Localizing goes on.',
+          excludeSemantics: true,
+          onTap: () => Navigator.of(context).pop(),
+          child: IconButton(icon: const Icon(Icons.arrow_back), tooltip: 'Back to the menus. Localizing goes on.',
+              onPressed: () => Navigator.of(context).pop()),
+        ),
         // The map it localized in; before that, which map(s) it is searching.
         title: ValueListenableBuilder<int>(
           valueListenable: _ui,
@@ -730,7 +768,10 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
         ),
         actions: [
           const ReportIssueButton(screenName: 'Localizing'),
-          TextButton.icon(icon: const Icon(Icons.stop), label: const Text('Stop'), onPressed: () => Navigator.of(context).pop()),
+          TextButton.icon(icon: const Icon(Icons.stop), label: const Text('Stop'), onPressed: () {
+            _stopAsked = true;
+            Navigator.of(context).pop();
+          }),
         ],
       ),
       body: ValueListenableBuilder<int>(
@@ -892,6 +933,19 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
           ),
       ],
       const SizedBox(height: 12),
+      if (_running && !_pageOpen)
+        Semantics(
+          button: true,
+          label: 'Localizing goes on. Open the localizing page',
+          excludeSemantics: true,
+          onTap: _showRunPage,
+          child: FilledButton.tonalIcon(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, 56)),
+            onPressed: _showRunPage,
+            icon: const Icon(Icons.my_location),
+            label: const Text('Localizing goes on: open the localizing page'),
+          ),
+        ),
       if (_status != null) Text(_status!, style: Theme.of(context).textTheme.titleMedium),
       if (_lastFrame != null) Text('Tracking: ${_lastFrame!.tracking} · ${_lastFrame!.width}×${_lastFrame!.height}'),
       if (_attempts > 0) Text('Localized $_successes of $_attempts frames'),
@@ -927,6 +981,9 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
 }
 
 // ------------------------------------------------------------------------------------------------ capture
+
+// True while the Localize screen runs the AR session (also with its page closed).
+final localizingNow = ValueNotifier<bool>(false);
 
 class CaptureScreen extends StatefulWidget {
   const CaptureScreen({super.key, required this.config, required this.api});
@@ -1011,6 +1068,8 @@ class _CaptureScreenState extends State<CaptureScreen> {
   }
 
   Future<void> _record() async {
+    // One AR session for the app: a capture would take it from the localization (and stop it at its end).
+    if (localizingNow.value) return setState(() => _message = 'Localizing runs. Stop localizing on the Localize tab first.');
     if (!await cameraAllowed()) return setState(() => _message = 'Camera permission is needed');
     final session = await CaptureSession.start();
     try {

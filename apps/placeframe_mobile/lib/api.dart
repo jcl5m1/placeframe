@@ -21,6 +21,27 @@ class MapInfo {
   // Placed on the globe (from the capture's GPS); unplaced maps keep their position at the Earth's centre.
   bool get placed => ['position_x', 'position_y', 'position_z'].any((k) => ((json[k] as num?) ?? 0) != 0);
   String get reconstructionId => json['reconstruction_id'] as String;
+  List<double> get position => [for (final k in ['position_x', 'position_y', 'position_z']) (json[k] as num?)?.toDouble() ?? 0];
+
+  // The active map of the same place as [old] (an inactive map, for example one that a rebuild replaced): the
+  // newest active map placed within 150 m of it, else the newest active map whose name starts with the same word.
+  // Null when there is none (task #283: the phone kept an inactive lakehouse map selected).
+  static MapInfo? activeReplacement(MapInfo old, List<MapInfo> maps) {
+    final active = maps.where((m) => m.active && m.id != old.id).toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    if (old.placed) {
+      final p = old.position;
+      for (final m in active) {
+        if (!m.placed) continue;
+        final q = m.position;
+        final d2 = [for (var i = 0; i < 3; i++) (p[i] - q[i]) * (p[i] - q[i])].reduce((a, b) => a + b);
+        if (d2 < 150 * 150) return m;
+      }
+    }
+    String word(String n) => n.trim().split(RegExp(r'\s+')).first.toLowerCase();
+    final w = word(old.name);
+    return active.where((m) => w.isNotEmpty && word(m.name) == w).firstOrNull;
+  }
 }
 
 // The server's tracked estimate for a localization session (POST /localize/track): the most probable place after

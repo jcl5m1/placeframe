@@ -39,4 +39,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('houses'), findsNothing);
   });
+
+  test('an inactive saved map gives way to the active map of the same place (task #283)', () {
+    MapInfo m(String id, String name, bool active, String created, [double x = 0]) => MapInfo({
+          'id': id, 'name': name, 'active': active, 'created_at': created, 'reconstruction_id': 'r$id',
+          'position_x': x, 'position_y': 0, 'position_z': 0,
+        });
+    final old = m('603f9bd9', 'lakehouse + 2 recordings (2026-11-23)', false, '2026-11-23', 1000);
+    final maps = [
+      old,
+      m('43f3fe81', 'lakehouse + 2 recordings v261128-213458', true, '2026-11-28', 1010),
+      m('aaaa', 'fairhills', true, '2026-11-29', 90000),
+      m('bbbb', 'lakehouse old copy', true, '2026-11-01'),
+    ];
+    expect(MapInfo.activeReplacement(old, maps)!.id, '43f3fe81');
+    // Unplaced: the newest active map whose name starts with the same word.
+    final unplaced = m('cccc', 'Lakehouse test', false, '2026-11-20');
+    expect(MapInfo.activeReplacement(unplaced, maps)!.id, '43f3fe81');
+    expect(MapInfo.activeReplacement(m('dddd', 'garage', false, '2026-11-20'), maps), isNull);
+  });
 }

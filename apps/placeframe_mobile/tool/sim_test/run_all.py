@@ -598,6 +598,39 @@ def t_where_am_i(rn: Runner):
     ], ev, (a, rn.speaker.offset()))
 
 
+def t_menus_keep_tracking(rn: Runner):
+    """Task #283: leave the localizing page for the menus (Settings) and come back: the AR poses and the
+    localization go on; only the page's Stop button ends them."""
+    i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
+    a = rn.speaker.offset()
+    cert = rn.wait_certain(i)
+    back = rn.tap_retry("Back to the menus. Localizing goes on.")
+    left = rn.log.wait(i, lambda e: e["ev"] == "localizing_page_left", 10)
+    j = rn.log.mark()
+    settings = rn.tap_retry("Settings")
+    time.sleep(4)
+    rn.tap_retry("Localize")
+    k = rn.log.mark()
+    reopen = rn.tap_retry("Localizing goes on. Open the localizing page")
+    time.sleep(3)
+    rn.tap_retry("Where am I?")  # a cue for the speech check: the directions still know the position
+    cue = rn.log.wait(k, lambda e: e["ev"] == "cue" and e["kind"] == "position", 15)
+    if cue:
+        rn.log.wait(k, lambda e: e["ev"] == "tts_done" and e["id"] == cue["id"], 15)
+    ev = rn.log.since(i)
+    away = [e for e in rn.log.since(j) if e["ev"] == "pose"]
+    after = [e for e in rn.log.since(k) if e["ev"] == "pose"]
+    rn.record("menus_keep_tracking", [
+        ("position certain", cert is not None, f"t={cert['t']:.1f} s" if cert else "never"),
+        ("back to the menus leaves localizing on", bool(back and left), f"{back} / {bool(left)}"),
+        ("poses go on while Settings is open", bool(settings) and len(away) >= 6, f"{len(away)} poses"),
+        ("the localizing page opens again, poses go on", bool(reopen) and len(after) >= 3, f"{len(after)} poses"),
+        ("not stopped", not any(e["ev"] == "localizing" for e in rn.log.since(j)), "no new start"),
+        ("'Where am I?' after coming back says the room", bool(cue and "You are" in cue["text"]),
+         cue["text"] if cue else "no cue"),
+    ], ev, (a, rn.speaker.offset()))
+
+
 def t_poi_list(rn: Runner):
     pois = {LAKEHOUSE: test_pois(LAKEHOUSE)}
     i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}},
@@ -763,7 +796,7 @@ def t_startup(rn: Runner, log: Log):
     ], log.since(i), None)
 
 
-TESTS = ["startup", "where_am_i", "poi_list", "stt_room", "stt_poi", "stt_stairs", "walked_lakehouse",
+TESTS = ["startup", "where_am_i", "menus_keep_tracking", "poi_list", "stt_room", "stt_poi", "stt_stairs", "walked_lakehouse",
          "walked_fairhills_stairs"]
 
 
@@ -776,6 +809,7 @@ def run_tests(rn: Runner, log: Log, only: set[str] | None):
     steps = [
         ("startup", lambda: t_startup(rn, log)),
         ("where_am_i", lambda: t_where_am_i(rn)),
+        ("menus_keep_tracking", lambda: t_menus_keep_tracking(rn)),
         ("poi_list", lambda: t_poi_list(rn)),
         ("stt_room", lambda: t_stt(rn, "stt_room_bathroom", LAKEHOUSE, lh_start, "bathroom", "bathroom", "room")),
         ("stt_poi", lambda: t_stt(rn, "stt_poi_sofa", LAKEHOUSE, lh_start, "Take me to the sofa.", "sofa", "poi")),
