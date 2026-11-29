@@ -265,7 +265,7 @@ void main() {
     expect(wrong.$3.text, "Wrong way. Turn around, to 6 o'clock.");
   });
 
-  test('uncertain position: said once, no turn instructions or re-routes until it is certain again', () {
+  test('a short loss while guiding (11 s) is silent; no turn instructions or re-routes until it is certain again', () {
     final e = GuidanceEngine(plan)..setRoute(NavRoute.fromJson(lRoute(), plan), 0);
     final w = Walk(e);
     // Certain for 3 s, then no fix: the error estimate grows past 1.5 m; certain again at 14 s.
@@ -273,15 +273,39 @@ void main() {
         ? good
         : LocState(known: true, tracking: true, errorM: 0.3 + 0.3 * (t - 3), probability: 0.99, fixAge: t);
     w.along(const [P2(0, 0), P2(10, 0), P2(10, 6.5)], loc: loc, offset: (t) => t > 6 && t < 14 ? const P2(0, 2.5) : const P2(0, 0));
-    final unc = w.cues.where((c) => c.$3.text.startsWith('Position uncertain')).toList();
-    expect(unc, hasLength(1));
-    expect(unc.single.$3.haptic, Haptic.alert);
-    final found = w.first((c) => c.text == 'Position found.')!;
-    expect(found.$1, greaterThan(14));
-    // Nothing about turns between the two, and no re-route although the position was 2.5 m off.
-    expect(w.cues.where((c) => c.$1 > unc.single.$1 && c.$1 < found.$1 && c.$3.kind == CueKind.turn), isEmpty);
+    for (final c in w.cues) {
+      printOnFailure('${c.$1.toStringAsFixed(1)} ${c.$2} ${c.$3.text}');
+    }
+    expect(w.cues.where((c) => c.$3.kind == CueKind.position), isEmpty); // user issue 20261129-221521-456f7d
+    expect(w.cues.where((c) => c.$1 > 9.5 && c.$1 < 15.5 && c.$3.kind == CueKind.turn), isEmpty); // uncertain from 9 s
     expect(e.reroutes, 0);
     expect(e.state, GuidanceState.arrived);
+  });
+
+  test('a loss of more than 30 s while guiding: one warning, then "Tracking is back." once', () {
+    final e = GuidanceEngine(plan)..setRoute(NavRoute.fromJson(lRoute(), plan), 0);
+    final out = <(double, Cue)>[];
+    void run(double t0, double t1, LocState Function(double t) loc) {
+      for (var t = t0; t < t1; t += 0.2) {
+        for (final c in e.update(t, p3: [2, 0, 0], forward3: [1, 0, 0], level: 0, loc: loc(t))) {
+          out.add((t, c));
+        }
+      }
+    }
+    run(0, 2, (t) => good);
+    out.clear();
+    run(2, 40, (t) => const LocState(known: true, tracking: false));
+    final warn = out.where((c) => c.$2.key == 'lost').toList();
+    expect(warn.single.$2.text, GuidanceEngine.lostText);
+    expect(warn.single.$1, closeTo(32, 0.3));
+    run(40, 45, (t) => good);
+    final back = out.where((c) => c.$2.text == 'Tracking is back.').toList();
+    expect(back, hasLength(1));
+    expect(back.single.$2.cancels, contains(locBad)); // cuts the warning if it is still playing
+    out.clear();
+    run(45, 50, (t) => const LocState(known: true, tracking: false)); // short: silent
+    run(50, 55, (t) => good);
+    expect(out.where((c) => c.$2.kind == CueKind.position), isEmpty);
   });
 
   test('stairs: early warning, "stairs up now" before the first step, the level reached', () {

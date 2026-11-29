@@ -116,7 +116,7 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
   static const _poseStallSeconds = 3.0;
   Timer? _watchdog;
   DateTime _lastPoseWall = DateTime.now();
-  bool _stallSaid = false, _putDown = false;
+  bool _stallSaid = false, _stallWarned = false, _putDown = false;
   StreamSubscription<bool>? _stillSub;
   static const _showProbability = 0.8; // draw the place and its map points from this probability
   double? _sliceHeight; // phone height the shown map-point slice was cut at
@@ -374,11 +374,11 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
       _stallSaid = true;
       debugPrint('PF: no AR pose for ${gap.toStringAsFixed(1)} s');
       Sim.event({'ev': 'tracking_stopped'});
-      // Said only while guiding (#288 change): else the next request that needs the position says it.
-      if (nav.guiding) {
-        nav.speaker.say(GuidanceEngine.bad(nav.speaker.now,
-            'Tracking stopped. Hold the phone up, with the camera to the front, and move it slowly.', key: 'stalled'));
-      }
+    }
+    // Said only while guiding, after 30 s (user issue 20261129-221521-456f7d); shorter gaps stay silent.
+    if (!_stallWarned && nav.guiding && gap >= GuidanceEngine.lostWarnSeconds) {
+      _stallWarned = true;
+      nav.speaker.say(GuidanceEngine.bad(nav.speaker.now, GuidanceEngine.lostText, key: 'stalled'));
     }
     if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed && gap.round() % 5 == 0) {
       ArFrames.start(intervalSeconds: _frameIntervalSeconds).catchError((Object e) => debugPrint('PF: AR restart: $e'));
@@ -436,6 +436,11 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
     if (_stallSaid) {
       _stallSaid = false;
       debugPrint('PF: AR poses again');
+    }
+    if (_stallWarned) {
+      _stallWarned = false;
+      nav.speaker.say(Cue(nav.speaker.now, CueKind.position, 'Tracking is back.',
+          priority: 1, key: 'certain', tag: locGood, cancels: const {locBad}));
     }
     if (!Sim.enabled && previous != null && p.timestamp - previous.timestamp > _arRestartGapSeconds) {
       // No poses for a while: the AR session was stopped and started again (the app was in the background), so its

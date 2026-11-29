@@ -958,7 +958,7 @@ class GuidanceEngine {
   RerouteRequest? _reroute;
   int reroutes = 0;
   // Localization state as announced: certain or not, with the time the other state started to hold.
-  bool _certain = false, _everCertain = false, _trackingLost = false;
+  bool _certain = false, _everCertain = false;
   double? _flipSince;
   int? _level;
   P2? _pos;
@@ -1123,18 +1123,15 @@ class GuidanceEngine {
 
   // ---------------------------------------------------------------- internals
 
+  // One rule for tracking speech (user issue 20261129-221521-456f7d): not guiding, nothing is said about losing or
+  // finding the position (an action that waits for it says it, NavigationController.whenLocalized); while guiding,
+  // only a loss longer than lostWarnSeconds is said, and then "Tracking is back." once when it comes back.
+  static const lostWarnSeconds = 30.0;
+  static const lostText = 'Tracking lost for a while. Hold the phone up and turn slowly.';
+  double? _lostSince;
+  bool _lostWarned = false;
+
   void _updateLoc(double t, LocState loc, List<Cue> out) {
-    if (!loc.tracking) {
-      if (!_trackingLost) {
-        _trackingLost = true;
-        // Only while guiding with the phone held up (#288 change: put down or face down is a quiet pause).
-        if (route != null && state == GuidanceState.guiding && !paused) {
-          out.add(bad(t, 'Camera tracking lost. Stop. Hold the phone up and move it slowly.', priority: 2, key: 'tracking'));
-        }
-      }
-    } else if (_trackingLost) {
-      _trackingLost = false;
-    }
     final c = config;
     final fresh = _needFixAfter == null || loc.fixAge != null && t - loc.fixAge! > _needFixAfter!;
     final good = fresh &&
@@ -1143,47 +1140,45 @@ class GuidanceEngine {
         loc.probability >= c.minProbability &&
         loc.errorM <= (_certain ? c.uncertainM : c.certainM) &&
         (loc.fixAge ?? double.infinity) <= c.maxFixAgeSeconds;
+    final guiding = route != null && state != GuidanceState.arrived && state != GuidanceState.idle;
+    if (!good) {
+      _lostSince ??= t;
+      if (guiding && !paused && !_lostWarned && t - _lostSince! >= lostWarnSeconds) {
+        _lostWarned = true;
+        out.add(bad(t, lostText, key: 'lost'));
+      }
+    } else {
+      _lostSince = null;
+    }
     if (good == _certain) {
       _flipSince = null;
-      // Not guiding, a lost position is not said (#288 change, user issue 20261129-210952-50d967): the host says
-      // it when the user asks for something that needs the position (NavigationController.whenLocalized).
       return;
     }
     if (good && !_everCertain) {
-      // The first good state counts at once, and is said (user issue 20261129-205650-ed9bf0: audio when the
-      // localization is good).
-      _certain = _everCertain = true;
+      _certain = _everCertain = true; // the first good state counts at once, quietly
       _needFixAfter = null;
-      if (!_startPending && !quiet) out.add(_found(t)); // with a route waiting, its start instruction says it
       return;
     }
     _flipSince ??= t;
     if (t - _flipSince! < (good ? c.certainSeconds : c.uncertainSeconds)) return;
     _certain = good;
     _flipSince = null;
-    if (good) _needFixAfter = null;
-    // "Uncertain" is said only while guiding (else when the user asks for something, NavigationController); "found" after every
-    // loss (#283 follow-up: also when nothing was said about the loss).
     if (!good) {
       _offSince = null;
-      if (route == null || state == GuidanceState.arrived) return;
-      if (paused) return; // put down: a quiet pause
-      final why = loc.known ? 'Position uncertain.' : 'Position not found yet.';
-      out.add(bad(t, '$why Stop, and point the phone forward at the room. Turn slowly.', key: 'uncertain'));
-    } else {
-      if (!quiet) out.add(_found(t));
-      quiet = false;
-      if (route != null && state == GuidanceState.guiding && !_startPending) {
-        _offSince = null;
-        _routeSetAt = t; // a new fix can move the position: give the off-route check time
-      }
+      return;
+    }
+    _needFixAfter = null;
+    quiet = false;
+    if (_lostWarned) {
+      _lostWarned = false;
+      out.add(Cue(t, CueKind.position, 'Tracking is back.',
+          haptic: Haptic.tick, priority: 1, key: 'certain', tag: locGood, cancels: const {locBad}));
+    }
+    if (route != null && state == GuidanceState.guiding && !_startPending) {
+      _offSince = null;
+      _routeSetAt = t; // a new fix can move the position: give the off-route check time
     }
   }
-
-  // Once per change to a good localization; priority 1: it never cuts an instruction, it waits (SpeechQueue keeps
-  // position cues longer).
-  Cue _found(double t) => Cue(t, CueKind.position, 'Position found.',
-      haptic: Haptic.tick, priority: 1, key: 'certain', tag: locGood, cancels: const {locBad});
 
   // A cue about a lost or uncertain position: it cancels a "Position found." that is no longer true.
   static Cue bad(double t, String text, {String key = '', int priority = 3, Haptic haptic = Haptic.alert}) =>

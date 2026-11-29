@@ -196,8 +196,7 @@ void main() {
         LocState(known: true, tracking: true, errorM: 0.3, probability: 0.99, fixAge: t - at);
     const bad = LocState(known: true, tracking: true, errorM: 0.3, probability: 0.2, fixAge: 1);
     run(0, 5, (t) => fixAt(t, t));
-    expect(out.single.text, 'Position found.');
-    out.clear();
+    expect(out, isEmpty); // the first fix is quiet too (user issue 20261129-221521-456f7d)
     run(5, 30, (t) => bad);
     expect(e.certain, isFalse);
     expect(out, isEmpty); // not guiding: nothing about the loss
@@ -247,7 +246,7 @@ void main() {
     expect(q2.finished(2), same(loss));
   });
 
-  test('position found is said at the first fix and after every loss; a 30 s old fix stays good (issue 205650)', () {
+  test('not guiding, finding and losing the position is quiet; a 30 s old fix stays good (issues 205650, 221521)', () {
     final e = GuidanceEngine(plan);
     final out = <(double, Cue)>[];
     void run(double t0, double t1, LocState Function(double t) loc) {
@@ -259,19 +258,15 @@ void main() {
     }
     LocState fix(double t, double at) => LocState(known: true, tracking: true, errorM: 0.3, probability: 0.99, fixAge: t - at);
     run(0, 1, (t) => fix(t, 0));
-    expect(out.single.$2.text, 'Position found.');
-    expect(out.single.$2.priority, 1);
-    // Tracking mode: one query per 30 s. The position stays certain between the fixes, and nothing is said.
-    out.clear();
+    expect(e.certain, isTrue);
+    // Tracking mode: one query per 30 s. The position stays certain between the fixes.
     run(1, 95, (t) => fix(t, (t / 30).floor() * 30.0));
     expect(e.certain, isTrue);
-    expect(out, isEmpty);
-    // A short loss (nothing said while not guiding): found again is said, once.
-    run(95, 99, (t) => const LocState(known: true, tracking: true, errorM: 0.3, probability: 0.3, fixAge: 1));
+    run(95, 140, (t) => const LocState(known: true, tracking: true, errorM: 0.3, probability: 0.3, fixAge: 1));
     expect(e.certain, isFalse);
+    run(140, 150, (t) => fix(t, 140));
+    expect(e.certain, isTrue);
     expect(out, isEmpty);
-    run(99, 110, (t) => fix(t, 99));
-    expect(out.map((c) => c.$2.text), ['Position found.']);
   });
 
   test('"Position found." never cuts an instruction: it waits for it', () {
