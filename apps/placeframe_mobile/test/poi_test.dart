@@ -177,8 +177,10 @@ void main() {
       final r = c('Rename kitchen sink to sink');
       expect((r.kind, r.name, r.newName), (PoiCommandKind.rename, 'kitchen sink', 'sink'));
       expect(c('add a point called back door').name, 'back door');
-      expect(c('Coffee machine').kind, PoiCommandKind.add);
-      expect(c('Coffee machine').name, 'Coffee machine');
+      expect(c('add coffee machine').kind, PoiCommandKind.add);
+      expect(c('Coffee machine').kind, PoiCommandKind.unknown); // no add word: not a new point
+      expect(c('least points').kind, PoiCommandKind.list);
+      expect(c('lists point').kind, PoiCommandKind.list);
     });
   });
 

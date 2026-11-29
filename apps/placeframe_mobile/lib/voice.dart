@@ -26,6 +26,8 @@ class Voice {
   static const _events = EventChannel('placeframe/voice/events');
   StreamSubscription<dynamic>? _sub;
   void Function(String id)? onDone;
+  // Called when the microphone opens: speech was cut, so the speech queue must not wait for its end (Speaker).
+  void Function()? onListen;
   bool native = true;
   // Voice feedback (#127, lib/voice_feedback.dart): a phrase with 'feedback' or 'report an issue' goes here instead
   // of to the screen that asked; listen() then returns nothing, and lastWasFeedback tells the screen not to say
@@ -107,6 +109,9 @@ class Voice {
   // The system speech dialog: what the user said (best first), empty when cancelled. Throws when the phone has no
   // speech recognition.
   Future<List<String>> listen({String prompt = 'Where to?'}) async {
+    // Silence first: the microphone must not hear the app's own voice (user feedback 11-29).
+    await stop();
+    onListen?.call();
     final r = await _channel.invokeMethod<List<dynamic>>('listen', {'prompt': prompt});
     final said = [for (final s in r ?? const []) s as String];
     Sim.event({'ev': 'listen_result', 'phrases': said});
@@ -130,6 +135,16 @@ class Voice {
 class Speaker {
   Speaker(this.voice, {this.rate = 1.0, this.progress}) {
     voice.onDone = _done;
+    voice.onListen = _cut;
+  }
+
+  // The speech dialog cut what was being said: no 'done' comes for it. Without this, the next cues (for example
+  // 'Starting directions' after a spoken destination) wait behind it and are dropped as stale.
+  void _cut() {
+    queue.clear();
+    _currentId = null;
+    _awaitDone?.complete();
+    _awaitDone = _awaited = _awaitedId = null;
   }
 
   final Voice voice;

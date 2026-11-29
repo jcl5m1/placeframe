@@ -398,7 +398,7 @@ double similarity(String a, String b) {
 
 // A spoken command for the points: "add kitchen sink", "list points", "delete kitchen sink",
 // "rename kitchen sink to sink". Anything else is a name for a new point.
-enum PoiCommandKind { add, list, delete, rename }
+enum PoiCommandKind { add, list, delete, rename, unknown }
 
 class PoiCommand {
   const PoiCommand(this.kind, [this.name = '', this.newName = '']);
@@ -407,7 +407,8 @@ class PoiCommand {
 
   static PoiCommand parse(String phrase) {
     final s = phrase.trim().toLowerCase().replaceAll(RegExp(r'[.!?]+$'), '');
-    if (RegExp(r'^(list|read|say|what are|which are|tell me)\b.*\b(points?|places?)\b').hasMatch(s) ||
+    // 'list' is often heard as 'least', 'lists' or 'listed'.
+    if (RegExp(r'^(list|lists|listed|least|read|say|what are|which are|tell me)\b.*\b(points?|places?)\b').hasMatch(s) ||
         const {'list', 'my points', 'points', 'list points', 'list my points'}.contains(s)) {
       return const PoiCommand(PoiCommandKind.list);
     }
@@ -415,8 +416,9 @@ class PoiCommand {
     if (m != null) return PoiCommand(PoiCommandKind.rename, m.group(1)!, m.group(2)!);
     m = RegExp(r'^(?:delete|remove|forget|erase)\s+(?:point\s+)?(.+)$').firstMatch(s);
     if (m != null) return PoiCommand(PoiCommandKind.delete, m.group(1)!);
+    // A point is added only with an add word: a misheard command must not become a point (user feedback 11-29).
     m = RegExp(r'^(?:add|save|mark|new point|drop)\s+(?:a\s+)?(?:point\s+)?(?:called\s+|named\s+)?(.+)$').firstMatch(s);
-    return PoiCommand(PoiCommandKind.add, m != null ? m.group(1)! : phrase.trim());
+    return m != null ? PoiCommand(PoiCommandKind.add, m.group(1)!) : PoiCommand(PoiCommandKind.unknown, phrase.trim());
   }
 }
 
@@ -432,6 +434,8 @@ class PoiSpeech {
       'Saved: $name${room == null || room.isEmpty ? '' : ', in $room'}. ${count(n)}';
   static String renamed(String from, String to) => 'Renamed $from to $to.';
   static String deleted(String name, int n) => 'Deleted: $name. ${count(n)}';
+  static String notUnderstood(String phrase) => 'I did not understand: $phrase. Say: list points, add and a name, '
+      'delete and a name, or rename a name to a new name.';
   static String notFound(String name) => 'I did not find a point called $name. Say "list points" to hear them.';
   static const noName = 'I could not hear a name. Please try again.';
   static const notLocalized = 'Not localized yet, so I cannot place the point. Hold the phone up, and turn slowly.';

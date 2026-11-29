@@ -88,7 +88,7 @@ class _PoiPanelState extends State<PoiPanel> {
   Future<void> _command() async {
     final store = _current;
     if (store == null) return _tell(PoiSpeech.noMap);
-    final said = await _hear('Say: list points, delete a name, rename a name to a new name, or a new name',
+    final said = await _hear('Say: list points, add a name, delete a name, or rename a name to a new name',
         typeFallback: false);
     if (said == null) return;
     final c = PoiCommand.parse(said);
@@ -97,6 +97,8 @@ class _PoiPanelState extends State<PoiPanel> {
         _tell(PoiSpeech.list(store.pois, here: widget.where()?.p3));
       case PoiCommandKind.add:
         await _add(c.name);
+      case PoiCommandKind.unknown:
+        _tell(PoiSpeech.notUnderstood(c.name));
       case PoiCommandKind.delete:
         final poi = store.match([c.name]);
         if (poi == null) return _tell(PoiSpeech.notFound(c.name));
