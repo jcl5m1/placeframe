@@ -13,7 +13,9 @@ class TestGuide extends ChangeNotifier {
   TestGuide._();
   static final instance = TestGuide._();
   static const cueKey = 'test_guide'; // the key of the guide's own spoken texts (observe ignores them)
-  static const autoDelay = Duration(milliseconds: 1500); // after the step's event, before the next step is said
+  // After the step's event, before the next step is said; the next step cuts what is being said, so a done step stops
+  // its instructions at once (user note 11-29: it kept speaking after the condition was met).
+  static const autoDelay = Duration(milliseconds: 300);
   Timer? _auto;
 
   // Set by the app: speaks a text (the Localize screen's speech queue), and shows the result page of a test.

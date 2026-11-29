@@ -78,7 +78,7 @@ void main() {
       expect(said.single, contains('Step 1 of 3. Tap Start localizing. The next step starts by itself'));
       g.observe({'ev': 'certain', 'certain': true}); // not this step's event
       g.observe({'ev': 'localizing'});
-      await tester.pump(const Duration(milliseconds: 1400));
+      await tester.pump(const Duration(milliseconds: 200));
       expect(g.step, 0); // waits a moment after the event
       await tester.pump(const Duration(milliseconds: 200));
       expect(g.step, 1);
