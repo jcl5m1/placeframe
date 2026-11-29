@@ -105,4 +105,11 @@ class ArFrames {
 
   // Every pose the platform reports: with each image, and pose-only events in between (Android: 10 Hz).
   static Stream<ArPose> get poses => Sim.enabled ? Sim.poses : _all.map(ArPose.fromMap);
+
+  // The phone put down and still (true) or picked up again (false), from the accelerometer (Android, task #288);
+  // only the changes. Empty in simulation builds.
+  static const _motion = EventChannel('placeframe/motion');
+  static Stream<bool> get still => Sim.enabled
+      ? const Stream.empty()
+      : _motion.receiveBroadcastStream().map((e) => (e as Map<dynamic, dynamic>)['still'] == true);
 }

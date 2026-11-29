@@ -959,8 +959,21 @@ class GuidanceEngine {
   (double, double)? _progressMark; // (time, sMax) of the last progress along the route
   final Map<double, int> _helps = {}; // turn distance -> times the stuck help was said
   bool _announced = false; // the host said "Starting directions to ..." already
+  double? _needFixAfter; // relocalize(): certain again only with a fix newer than this
+  double? _lostIdleAt; // uncertain while not guiding, since
+  bool paused = false; // the phone is put down (task #288): the position lost is not said
 
   bool get certain => _certain;
+
+  // The phone was picked up again (task #288): the position counts as lost until a new fix agrees, and then
+  // "Position found." is said.
+  void relocalize(double t) {
+    _certain = false;
+    _saidUncertain = true;
+    _needFixAfter = t;
+    _flipSince = null;
+    _lostIdleAt = null;
+  }
 
   // Something else was said (the host's own texts): the reassurance counts the silence from here.
   void heard(double t) => _lastCueAt = t;
@@ -1107,13 +1120,21 @@ class GuidanceEngine {
       _trackingLost = false;
     }
     final c = config;
-    final good = loc.known &&
+    final fresh = _needFixAfter == null || loc.fixAge != null && t - loc.fixAge! > _needFixAfter!;
+    final good = fresh &&
+        loc.known &&
         loc.tracking &&
         loc.probability >= c.minProbability &&
         loc.errorM <= (_certain ? c.uncertainM : c.certainM) &&
         (loc.fixAge ?? double.infinity) <= c.maxFixAgeSeconds;
     if (good == _certain) {
       _flipSince = null;
+      // Not guiding (task #288: tracking must not fail silently): the position lost for 6 s is said once.
+      if (!good && !paused && _lostIdleAt != null && !_saidUncertain && t - _lostIdleAt! >= 6) {
+        _saidUncertain = true;
+        out.add(Cue(t, CueKind.position, 'Position lost. Hold the phone up, with the camera to the front, and turn slowly.',
+            haptic: Haptic.alert, priority: 3, key: 'lost'));
+      }
       return;
     }
     if (good && !_everCertain) {
@@ -1125,10 +1146,15 @@ class GuidanceEngine {
     if (t - _flipSince! < (good ? c.certainSeconds : c.uncertainSeconds)) return;
     _certain = good;
     _flipSince = null;
+    _lostIdleAt = null;
+    if (good) _needFixAfter = null;
     // Said only while guiding (before, the screen shows the localization state); "found" only after "uncertain".
     if (!good) {
       _offSince = null;
-      if (route == null || state == GuidanceState.arrived) return;
+      if (route == null || state == GuidanceState.arrived) {
+        _lostIdleAt = t;
+        return;
+      }
       _saidUncertain = true;
       final why = loc.known ? 'Position uncertain.' : 'Position not found yet.';
       out.add(Cue(t, CueKind.position, '$why Stop, and point the phone forward at the room. Turn slowly.',

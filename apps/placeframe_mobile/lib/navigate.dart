@@ -139,6 +139,12 @@ class NavigationController extends ChangeNotifier {
     Sim.event({'ev': 'ar_restarted', 't': _t});
   }
 
+  // The phone was picked up again (task #288): "Position found." follows the next agreed fix.
+  void relocalize() {
+    session?.engine.relocalize(_t);
+    Sim.event({'ev': 'relocalize', 't': _t});
+  }
+
   void onPose(double t, Pose odomFromCamera, bool tracking) {
     final s = session;
     if (s == null) return;

@@ -18,6 +18,7 @@ class MainActivity : FlutterActivity() {
         val v = Voice(this)
         voice = v
         EventChannel(messenger, "placeframe/voice/events").setStreamHandler(v)
+        EventChannel(messenger, "placeframe/motion").setStreamHandler(Motion(this))
         MethodChannel(messenger, "placeframe/voice").setMethodCallHandler { call, result ->
             try {
                 v.handle(call, result)

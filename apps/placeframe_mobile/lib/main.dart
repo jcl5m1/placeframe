@@ -228,6 +228,13 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
   TrackedLocalization? _tracked; // the server's estimate after the latest frame
   String _sessionId = ''; // one tracking session per start: odometry restarts with the AR session
   static const _arRestartGapSeconds = 2.0; // a longer gap between AR poses: a new AR session
+  // Task #288: tracking must not fail silently. No AR pose for _poseStallSeconds: said, and the session is started
+  // again; the phone put down and still: localization pauses; picked up: it starts again, and both are said.
+  static const _poseStallSeconds = 3.0;
+  Timer? _watchdog;
+  DateTime _lastPoseWall = DateTime.now();
+  bool _stallSaid = false, _putDown = false;
+  StreamSubscription<bool>? _stillSub;
   static const _showProbability = 0.8; // draw the place and its map points from this probability
   double? _sliceHeight; // phone height the shown map-point slice was cut at
   final _ui = ValueNotifier<int>(0); // bumped on every change; the full-screen localizing page listens
@@ -335,8 +342,12 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
     } catch (e) {
       return setState(() => _status = 'AR tracking unavailable: $e');
     }
-    _sub = ArFrames.frames.listen(_onFrame);
-    _poseSub = ArFrames.poses.listen(_onPose);
+    _sub = ArFrames.frames.listen(_onFrame, onError: (Object e) => debugPrint('PF: AR frames error: $e'));
+    _poseSub = ArFrames.poses.listen(_onPose, onError: (Object e) => debugPrint('PF: AR error: $e'));
+    _lastPoseWall = DateTime.now();
+    _stallSaid = _putDown = false;
+    if (!Sim.enabled) _watchdog = Timer.periodic(const Duration(seconds: 1), (_) => _checkStall());
+    _stillSub = ArFrames.still.listen(_onStill, onError: (Object e) => debugPrint('PF: no motion sensor: $e'));
     setState(() {
       _running = true;
       _status = 'Point the camera at the mapped space…';
@@ -351,7 +362,50 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
     await _stop(); // the page was closed (stop button or back)
   }
 
+  // No AR pose for a while: say so once, and start the AR session again (it ends when the camera is taken).
+  void _checkStall() {
+    if (!_running || _putDown) return;
+    final gap = DateTime.now().difference(_lastPoseWall).inMilliseconds / 1000;
+    if (gap < _poseStallSeconds) return;
+    if (!_stallSaid) {
+      _stallSaid = true;
+      debugPrint('PF: no AR pose for ${gap.toStringAsFixed(1)} s');
+      Sim.event({'ev': 'tracking_stopped'});
+      _nav.speaker.say(Cue(_nav.speaker.now, CueKind.position,
+          'Tracking stopped. Hold the phone up, with the camera to the front, and move it slowly.',
+          priority: 3, haptic: Haptic.alert, key: 'stalled'));
+    }
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed && gap.round() % 5 == 0) {
+      ArFrames.start(intervalSeconds: _frameIntervalSeconds).catchError((Object e) => debugPrint('PF: AR restart: $e'));
+    }
+  }
+
+  // The phone put down (still and flat) or picked up again (lib/ar_frames.dart ArFrames.still).
+  void _onStill(bool still) {
+    if (!_running || still == _putDown) return;
+    _putDown = still;
+    Sim.event({'ev': still ? 'put_down' : 'picked_up'});
+    _nav.session?.engine.paused = still;
+    if (still) {
+      _nav.speaker.say(Cue(_nav.speaker.now, CueKind.position, 'Phone put down. Localization paused.',
+          priority: 3, key: 'put_down'));
+    } else {
+      _lastQueryAgreed = false; // query at once
+      _lastSentAt = -1e9;
+      _lastPoseWall = DateTime.now();
+      _stallSaid = false;
+      _nav.relocalize();
+      _nav.speaker.say(Cue(_nav.speaker.now, CueKind.position, 'Phone picked up. Finding your position. Hold the phone up, '
+          'with the camera to the front.', priority: 3, key: 'picked_up'));
+    }
+    _changed();
+  }
+
   Future<void> _stop() async {
+    _watchdog?.cancel();
+    _watchdog = null;
+    await _stillSub?.cancel();
+    _stillSub = null;
     _nav.stopRoute(say: false);
     await _sub?.cancel();
     await _poseSub?.cancel();
@@ -368,6 +422,11 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
 
   void _onPose(ArPose p) {
     var previous = _lastPose;
+    _lastPoseWall = DateTime.now();
+    if (_stallSaid) {
+      _stallSaid = false;
+      debugPrint('PF: AR poses again');
+    }
     if (!Sim.enabled && previous != null && p.timestamp - previous.timestamp > _arRestartGapSeconds) {
       // No poses for a while: the AR session was stopped and started again (the app was in the background), so its
       // odometry has a new origin. A new tracking session; the directions wait for the next fix.
@@ -405,6 +464,10 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
 
   Future<void> _onFrame(ArFrame f) async {
     _lastFrame = f;
+    if (_putDown) {
+      _status = 'Paused: the phone is put down. Pick it up to localize again.';
+      return _changed();
+    }
     if (!f.trackingOk) {
       _status = 'Waiting for AR tracking: move the phone slowly'; // the server needs the odometry pose
       return _changed();

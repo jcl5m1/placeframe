@@ -184,6 +184,40 @@ void main() {
         'You are in the hallway. Facing north, the doorway to the kitchen, 8 metres ahead. Main level.');
   });
 
+  test('tracking must not fail silently (task #288): position lost said when not guiding; picked up: found again', () {
+    final e = GuidanceEngine(plan);
+    final out = <Cue>[];
+    void run(double t0, double t1, LocState Function(double t) loc) {
+      for (var t = t0; t < t1; t += 0.2) {
+        out.addAll(e.update(t, p3: [2, 0, 0], forward3: [1, 0, 0], level: 0, loc: loc(t)));
+      }
+    }
+    LocState fixAt(double t, double at) =>
+        LocState(known: true, tracking: true, errorM: 0.3, probability: 0.99, fixAge: t - at);
+    run(0, 5, (t) => fixAt(t, t));
+    expect(e.certain, isTrue);
+    run(5, 20, (t) => const LocState(known: true, tracking: true, errorM: 0.3, probability: 0.2, fixAge: 1));
+    expect(out.where((c) => c.key == 'lost').single.text, startsWith('Position lost.'));
+    expect(out.where((c) => c.key == 'lost').single.t, closeTo(13, 0.5)); // 2 s to flip, then 6 s
+    run(20, 25, (t) => fixAt(t, t));
+    expect(out.last.text, 'Position found.');
+    // Picked up: the old fix does not count; a new one does, and is said.
+    out.clear();
+    e.relocalize(25);
+    run(25, 30, (t) => fixAt(t, 24));
+    expect(e.certain, isFalse);
+    expect(out, isEmpty);
+    run(30, 33, (t) => fixAt(t, 30));
+    expect(e.certain, isTrue);
+    expect(out.single.text, 'Position found.');
+    // Put down: the lost position is not said.
+    out.clear();
+    e.paused = true;
+    run(33, 50, (t) => const LocState(known: true, tracking: true, errorM: 0.3, probability: 0.2, fixAge: 1));
+    expect(e.certain, isFalse);
+    expect(out.where((c) => c.key == 'lost'), isEmpty);
+  });
+
   test('a destination chosen by voice or tap: the start says the route length after "Starting directions"', () {
     final e = GuidanceEngine(plan)..setRoute(NavRoute.fromJson(lRoute(), plan), 0, announced: true);
     final c = e.update(0, p3: [0, 0, 0], forward3: [1, 0, 0], level: 0, loc: good);
