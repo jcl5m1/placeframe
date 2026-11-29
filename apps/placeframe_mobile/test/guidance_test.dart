@@ -313,7 +313,8 @@ void main() {
     final e = GuidanceEngine(plan)..setRoute(NavRoute.fromJson(lRoute(), plan), 0);
     e.update(0, p3: [2, 0, 0], forward3: [1, 0, 0], level: 0, loc: good);
     expect(e.whereAmI(0.2).single.text,
-        "You are in the hallway. Main level. Walk 8 metres, straight ahead. Then turn left.");
+        "You are in the hallway. Facing the doorway to the kitchen, 8 metres ahead. Main level. "
+        "Walk 8 metres, straight ahead. Then turn left.");
   });
 
   test('spoken room names: synonyms, numbers, the nearest first', () {

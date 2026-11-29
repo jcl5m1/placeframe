@@ -56,6 +56,32 @@ double distToSegment(P2 q, P2 a, P2 b) {
   return q.dist(a + d * t);
 }
 
+// Signed area test: which side of a->b the point c is on.
+double _cross(P2 a, P2 b, P2 c) => (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
+
+bool segmentsCross(P2 a, P2 b, P2 c, P2 d) {
+  final d1 = _cross(c, d, a), d2 = _cross(c, d, b), d3 = _cross(a, b, c), d4 = _cross(a, b, d);
+  return (d1 > 0) != (d2 > 0) && (d3 > 0) != (d4 > 0);
+}
+
+double segmentDist(P2 a, P2 b, P2 c, P2 d) {
+  if (segmentsCross(a, b, c, d)) return 0;
+  return [distToSegment(a, c, d), distToSegment(b, c, d), distToSegment(c, a, b), distToSegment(d, a, b)]
+      .reduce(math.min);
+}
+
+// Distance along the ray q + t*dir (dir a unit vector) to the segment c-d, or null when the ray misses it.
+double? rayHit(P2 q, P2 dir, P2 c, P2 d) {
+  final e = d - c;
+  final den = dir.x * e.z - dir.z * e.x;
+  if (den.abs() < 1e-9) return null;
+  final w = c - q;
+  final t = (w.x * e.z - w.z * e.x) / den, u = (w.x * dir.z - w.z * dir.x) / den;
+  return t >= 0 && u >= 0 && u <= 1 ? t : null;
+}
+
+P2 unitOf(double headingDeg) => P2(math.cos(headingDeg * math.pi / 180), math.sin(headingDeg * math.pi / 180));
+
 double distToPolygon(List<P2> poly, P2 q) {
   var best = double.infinity;
   for (var i = 0; i < poly.length; i++) {
@@ -67,6 +93,7 @@ double distToPolygon(List<P2> poly, P2 q) {
 List<P2> _pts(Object? v) => [for (final p in (v is List ? v : const [])) P2.json(p)];
 Iterable<Map<String, dynamic>> _maps(Object? v) => (v is List ? v : const []).whereType<Map<String, dynamic>>();
 double? _num(Object? v) => (v as num?)?.toDouble();
+List<(P2, P2)> _segments(List<P2> line) => [for (var i = 1; i < line.length; i++) (line[i - 1], line[i])];
 
 // ------------------------------------------------------------------------------------------------ floor plan
 
@@ -114,13 +141,45 @@ class NavLevel {
               (rooms: [for (final r in (l['rooms'] as List)) r as String], center: P2.json(l['center']),
                width: _num(l['width_m']) ?? 0.9)
         ],
-        stairIds = {for (final s in (j['stairs'] as List? ?? const [])) s as String};
+        stairIds = {for (final s in (j['stairs'] as List? ?? const [])) s as String},
+        walls = [for (final w in _maps(j['walls'])) ..._segments(_pts(w['polyline']))],
+        openings = [
+          for (final o in _maps(j['openings']))
+            (center: P2.json(o['center']), door: o['type'] == 'door', width: _num(o['width_m']) ?? 0.8)
+        ],
+        // Things a walking person runs into: from the floor (or a table top) up to above the knee; not lamps or
+        // shelves high on a wall.
+        objects = [
+          for (final o in _maps(j['objects']))
+            if (_pts(o['corners']).length >= 3 && (_num(o['top_m']) ?? 1) >= 0.2 && (_num(o['bottom_m']) ?? 0) < 1.5)
+              (id: o['id'] as String? ?? '', label: (o['label'] as String?) ?? 'object', corners: _pts(o['corners']))
+        ],
+        hazards = [
+          for (final h in _maps(j['hazards']))
+            if (h['type'] == 'low_obstacle' && h['center'] != null)
+              (id: h['id'] as String? ?? '', label: (h['label'] as String?) ?? 'object', center: P2.json(h['center']),
+               objectId: h['object_id'] as String?)
+        ],
+        walkable = [
+          for (final w in _maps(j['walkable']))
+            (outer: _pts(w['outer']), holes: [for (final h in (w['holes'] as List? ?? const [])) _pts(h)])
+        ];
   final int index;
   final String name;
   final double floorHeight;
   final List<NavRoom> rooms;
   final List<({List<String> rooms, P2 center, double width})> links;
   final Set<String> stairIds;
+  // The #42 floor plan's geometry, for "what is ahead" and the way around an obstacle (task #283).
+  final List<(P2, P2)> walls; // wall segments
+  final List<({P2 center, bool door, double width})> openings;
+  final List<({String id, String label, List<P2> corners})> objects;
+  final List<({String id, String label, P2 center, String? objectId})> hazards;
+  final List<({List<P2> outer, List<List<P2>> holes})> walkable;
+
+  // On the walkable floor (#42); true when the level has no walkable areas (nothing to say otherwise).
+  bool walkableAt(P2 q) =>
+      walkable.isEmpty || walkable.any((w) => pointInPolygon(w.outer, q) && !w.holes.any((h) => pointInPolygon(h, q)));
 }
 
 class NavStairs {
@@ -756,6 +815,11 @@ class GuidanceConfig {
     this.correctionDeg = 40,
     this.correctionSeconds = 2.5,
     this.correctionCooldownSeconds = 8,
+    this.reassureSilenceSeconds = 12,
+    this.reassureGapSeconds = 20,
+    this.stuckSeconds = 8,
+    this.stuckProgressM = 0.5,
+    this.stuckCooldownSeconds = 12,
   });
   final double turnWarnM; // "In 3 metres, turn left": at least this far ahead ...
   final double turnNowM; // "Turn left now": this far before the turn point
@@ -769,6 +833,50 @@ class GuidanceConfig {
   final double maxFixAgeSeconds;
   final double uncertainSeconds, certainSeconds; // the state must hold this long before it is announced
   final double correctionDeg, correctionSeconds, correctionCooldownSeconds; // "bear to 1 o'clock"
+  // "On route, 8 metres to the turn.": after this many seconds without a cue while the user walks the right way, and
+  // not again within reassureGapSeconds (task #283).
+  final double reassureSilenceSeconds, reassureGapSeconds;
+  // Stuck at a turn: less than stuckProgressM of progress along the route in stuckSeconds, near a turn; help again
+  // after stuckCooldownSeconds at most (task #283).
+  final double stuckSeconds, stuckProgressM, stuckCooldownSeconds;
+}
+
+// Compass names of plan headings, for a map placed on the globe (the localization map's pose: ECEF from map, as
+// gps_placement.py of placeframe-insta360 writes it).
+class Compass {
+  Compass(this.ecefFromMap, this.up);
+
+  // From a localization map (GET /localization-maps): null when the map is not placed.
+  static Compass? fromMap(Map<String, dynamic>? m, List<double> up) {
+    if (m == null) return null;
+    double d(String k) => (m[k] as num?)?.toDouble() ?? 0;
+    final t = [d('position_x'), d('position_y'), d('position_z')];
+    if (t.every((v) => v == 0)) return null;
+    final q = [d('rotation_x'), d('rotation_y'), d('rotation_z'), m['rotation_w'] == null ? 1.0 : d('rotation_w')];
+    final n = math.sqrt(q.fold(0.0, (a, v) => a + v * v));
+    if (n < 1e-9) return null;
+    return Compass(Pose([for (final v in q) v / n], t), up);
+  }
+
+  final Pose ecefFromMap;
+  final List<double> up;
+  static const names = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+
+  // Degrees clockwise from north of a plan heading (degrees from +x towards +z on the floor).
+  double bearing(double planHeadingDeg) {
+    final h = unitOf(planHeadingDeg);
+    // The direction on the floor plane: no component along gravity_up.
+    final d = [h.x, up[1].abs() < 1e-6 ? 0.0 : -(up[0] * h.x + up[2] * h.z) / up[1], h.z];
+    final e = (Pose(ecefFromMap.q, const [0, 0, 0]) * Pose(Pose.identity.q, d)).t;
+    final p = ecefFromMap.t;
+    final lon = math.atan2(p[1], p[0]), lat = math.atan2(p[2], math.sqrt(p[0] * p[0] + p[1] * p[1]));
+    final east = [-math.sin(lon), math.cos(lon), 0.0];
+    final north = [-math.sin(lat) * math.cos(lon), -math.sin(lat) * math.sin(lon), math.cos(lat)];
+    double dot(List<double> a, List<double> b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    return (math.atan2(dot(e, east), dot(e, north)) * 180 / math.pi + 360) % 360;
+  }
+
+  String name(double planHeadingDeg) => names[(bearing(planHeadingDeg) / 45).round() % 8];
 }
 
 // How sure the session is of the position: from the tracker (probability, sigma) and the odometry since the last
@@ -846,14 +954,27 @@ class GuidanceEngine {
   double? _facing; // plan heading the user faces (camera forward, or walking direction), degrees
   LocState _loc = const LocState(known: false, tracking: true);
   Cue? lastInstruction;
+  Compass? compass; // set by the host when the map is placed on the globe ("facing north-east")
+  double? _lastCueAt, _lastReassureAt, _lastHelpAt;
+  (double, double)? _progressMark; // (time, sMax) of the last progress along the route
+  final Map<double, int> _helps = {}; // turn distance -> times the stuck help was said
+  bool _announced = false; // the host said "Starting directions to ..." already
 
   bool get certain => _certain;
+
+  // Something else was said (the host's own texts): the reassurance counts the silence from here.
+  void heard(double t) => _lastCueAt = t;
   P2? get position => _pos;
   int? get level => _level;
 
   // A new route (start, or after re-routing). The first instruction follows at the next pose.
-  void setRoute(NavRoute r, double t, {String reason = 'start', String? goal}) {
+  void setRoute(NavRoute r, double t, {String reason = 'start', String? goal, bool announced = false}) {
     route = r;
+    _announced = announced;
+    _progressMark = null;
+    _helps.clear();
+    _lastReassureAt = null;
+    _lastCueAt = t;
     if (goal != null) goalName = goal;
     if (goalName.isEmpty) goalName = (r.requestedRoom ?? r.goalRoom)?.spokenName ?? 'your destination';
     state = GuidanceState.guiding;
@@ -888,6 +1009,12 @@ class GuidanceEngine {
   // One pose. p3: the phone in the map frame (null while not localized); forward3: the camera's forward direction
   // in the map frame; level: from the session's level choice.
   List<Cue> update(double t, {List<double>? p3, List<double>? forward3, int? level, required LocState loc}) {
+    final out = _update(t, p3: p3, forward3: forward3, level: level, loc: loc);
+    if (out.isNotEmpty) _lastCueAt = t;
+    return out;
+  }
+
+  List<Cue> _update(double t, {List<double>? p3, List<double>? forward3, int? level, required LocState loc}) {
     _loc = loc;
     final out = <Cue>[];
     _updateLoc(t, loc, out);
@@ -924,6 +1051,8 @@ class GuidanceEngine {
     _eventsAhead(t, r, out);
     _turns(t, r, out);
     _corrections(t, r, out);
+    _stuck(t, r, out);
+    _reassure(t, r, out);
     return out;
   }
 
@@ -933,8 +1062,9 @@ class GuidanceEngine {
     if (q == null || k == null || !_loc.known) {
       return [Cue(t, CueKind.position, 'Position unknown. Hold the phone up, with the camera to the front.', priority: 2)];
     }
+    _lastCueAt = t;
     final place = plan.roomAt(k, q).text;
-    final parts = <String>[if (!_certain) 'Position uncertain.', place];
+    final parts = <String>[if (!_certain) 'Position uncertain.', place, facingText(k, q)];
     if (plan.levels.length > 1) parts.add('${_cap(plan.levelName(k))} level.');
     final r = route;
     if (r != null && state == GuidanceState.guiding) parts.add(nextInstruction());
@@ -943,7 +1073,10 @@ class GuidanceEngine {
   }
 
   // "Repeat": the next instruction, with distances from here.
-  List<Cue> repeat(double t) => [Cue(t, CueKind.info, nextInstruction(), priority: 2, key: 'repeat')];
+  List<Cue> repeat(double t) {
+    _lastCueAt = t;
+    return [Cue(t, CueKind.info, nextInstruction(), priority: 2, key: 'repeat')];
+  }
 
   String nextInstruction() {
     final r = route;
@@ -1072,7 +1205,9 @@ class GuidanceEngine {
         ? 'New route, $total$viaStairs.'
         : r.goalMoved
             ? 'There is no walkable way to $goalName on the plan. To ${_goalPhrase(r, where: true)}, $total$viaStairs.'
-            : 'To $goalName, $total$viaStairs.';
+            : _announced
+                ? '${_cap(total)} to go$viaStairs.'
+                : 'To $goalName, $total$viaStairs.';
     // A turn within 2 m of the start is part of the first direction: point to the route 3 m ahead.
     final close = r.turns.where((x) => x.s <= s + 2.0).lastOrNull;
     final first = r.turns.where((x) => x.s > s + 2.0).firstOrNull;
@@ -1347,6 +1482,261 @@ class GuidanceEngine {
     }
   }
 
+  // ---------------------------------------------------------------- reassurance, stuck help, what is ahead (#283)
+
+  String _evKey(RouteEvent e) => 'ev:${e.kind}:${e.id}:${e.s.toStringAsFixed(1)}';
+
+  // Silent for a while and walking the right way: "On route, 8 metres to the turn." Not when an instruction is due
+  // soon, and not more often than every reassureGapSeconds.
+  void _reassure(double t, NavRoute r, List<Cue> out) {
+    final c = config;
+    if (out.isNotEmpty || state != GuidanceState.guiding || _onStairs(r)) return;
+    if (t - (_lastCueAt ?? _routeSetAt ?? t) < c.reassureSilenceSeconds) return;
+    if (_lastReassureAt != null && t - _lastReassureAt! < c.reassureGapSeconds) return;
+    final w = _walkHeading();
+    if (w == null || lateral > 0.8 || _offSince != null || plan.turn(r.headingAt(s), w).abs() > 35) return;
+    final now = math.max(c.turnNowM, speed * 1.3);
+    final due = math.max(c.turnWarnM, _lead + now + 0.5) + 2.0;
+    final tp = r.turns.where((x) => x.s > s && x.word != 'jog').firstOrNull;
+    final st = r.stairsPieces.where((p) => p.s0 > s).firstOrNull;
+    final ev = r.events.where((e) => e.s > s && e.kind != 'room' && !_fired.contains(_evKey(e))).firstOrNull;
+    final next = [r.length, if (tp != null) tp.s, if (st != null) st.s0, if (ev != null) ev.s].reduce(math.min);
+    if (next - s < due || r.length - s < math.max(4.0, _lead + 1.5) + 2.0) return;
+    _lastReassureAt = t;
+    final (at, what) = [
+      (r.length, _goalPhrase(r)),
+      if (tp != null) (tp.s, 'the turn'),
+      if (st != null) (st.s0, 'the stairs'),
+    ].reduce((a, b) => a.$1 <= b.$1 ? a : b);
+    final d = at - s;
+    out.add(_say(t, CueKind.info, d > 30 ? 'On route. Keep going.' : 'On route, ${metres(d)} to $what.',
+        haptic: Haptic.tick, priority: 0, key: 'reassure'));
+  }
+
+  // Near a turn without progress for stuckSeconds (standing, or turning back and forth): the way around an
+  // obstacle when one blocks the way ahead, else the turn again, with its clock direction.
+  void _stuck(double t, NavRoute r, List<Cue> out) {
+    final c = config;
+    if (out.isNotEmpty || state != GuidanceState.guiding || _onStairs(r) || _pos == null || _level == null) return;
+    final m = _progressMark;
+    if (m == null || sMax > m.$2 + c.stuckProgressM) {
+      _progressMark = (t, sMax);
+      return;
+    }
+    if (t - m.$1 < c.stuckSeconds || _routeSetAt != null && t - _routeSetAt! < c.stuckSeconds) return;
+    if (_lastHelpAt != null && t - _lastHelpAt! < c.stuckCooldownSeconds) return;
+    final i = r.turns.indexWhere((x) => x.word != 'jog' && x.s - s <= 3.0 && x.s - s >= -1.5);
+    if (i < 0) return;
+    final tp = r.turns[i];
+    final n = _helps[tp.s] ?? 0;
+    if (n >= 3) return;
+    _helps[tp.s] = n + 1;
+    _lastHelpAt = _lastCorrection = t;
+    _progressMark = (t, sMax);
+    out.add(_say(t, CueKind.turn, helpText(r, i), haptic: Haptic.turn, priority: 3, key: 'stuck', instruction: true));
+  }
+
+  // The help for turn i from where the user is now (public for the tests).
+  String helpText(NavRoute r, int i) {
+    final tp = r.turns[i];
+    final q = _pos!, k = _level!;
+    final f = _facing ?? _walkHeading() ?? headingOf(q, r.pointAt(tp.aim));
+    final lv = plan.level(k);
+    final blocked = _blocker(lv, q, q + unitOf(f) * 1.0, r);
+    if (blocked != null) {
+      final way = _wayAround(lv, q, f, r, tp);
+      return way == null ? 'Obstacle ahead. Step back 1 metre. ${_turnAgain(r, tp)}' : 'Obstacle ahead. $way';
+    }
+    return _turnAgain(r, tp);
+  }
+
+  // The turn said more clearly: where it is, the turn word and the clock direction of the way on.
+  String _turnAgain(NavRoute r, TurnPoint tp) {
+    final ahead = tp.s - s;
+    final word = _turnPhrase(tp.word);
+    if (ahead > 1.0) {
+      final d = _dirToward(r, tp.s);
+      return 'Not yet. Walk ${metres(ahead)}${d == null ? '' : ', $d'}. Then $word.';
+    }
+    final dir = _dirToward(r, tp.aim);
+    final clock = dir == null ? '' : dir == 'straight ahead' ? ', straight ahead' : ', $dir';
+    return 'The turn is here. ${_cap(word)}$clock. Then walk ${metres(tp.after)}.';
+  }
+
+  // Objects that the route goes through are not real obstacles (#42 object boxes can overlap the walked floor).
+  NavRoute? _skipFor;
+  Set<String> _skip = const {};
+  Set<String> _routeObjects(NavRoute r) {
+    if (identical(_skipFor, r)) return _skip;
+    final out = <String>{};
+    for (var x = 0.0; x <= r.length; x += 0.25) {
+      final p = r.pointAt(x);
+      for (final k in r.pieceAt(x).levels) {
+        for (final o in plan.level(k).objects) {
+          if (pointInPolygon(o.corners, p)) out.add(o.id);
+        }
+      }
+    }
+    _skipFor = r;
+    return _skip = out;
+  }
+
+  // What stops a walk from a to b on the level: 'wall', an object label, 'edge' (off the walkable floor), or null.
+  String? _blocker(NavLevel lv, P2 a, P2 b, NavRoute r) {
+    final len = a.dist(b);
+    if (len < 1e-6) return null;
+    final u = (b - a) * (1 / len);
+    final a2 = a + u * math.min(0.2, len / 2); // the user may stand close to a wall or in a box (position error)
+    for (final w in lv.walls) {
+      if (segmentDist(a2, b, w.$1, w.$2) < 0.12) return 'wall';
+    }
+    final skip = _routeObjects(r);
+    for (final o in lv.objects) {
+      if (skip.contains(o.id) || pointInPolygon(o.corners, a)) continue;
+      if (pointInPolygon(o.corners, b) || _segments([...o.corners, o.corners.first]).any((e) => segmentDist(a2, b, e.$1, e.$2) < 0.1)) {
+        return o.label;
+      }
+    }
+    for (final h in lv.hazards) {
+      if (h.objectId != null && skip.contains(h.objectId)) continue;
+      if (h.center.dist(a) > 0.3 && distToSegment(h.center, a2, b) < 0.3) return h.label;
+    }
+    if (lv.walkable.isNotEmpty && lv.walkableAt(a)) {
+      for (var x = 0.25; x < len + 0.01; x += 0.25) {
+        if (!lv.walkableAt(a + u * math.min(x, len))) return 'edge';
+      }
+    }
+    return null;
+  }
+
+  // A clear way back to the route past the obstacle: one leg ("Go to 10 o'clock, 2 metres.") or a step to the side,
+  // then a leg ("Step left, then forward 2 metres."). Directions are relative to the facing f, which a side step
+  // keeps. Null when no clear way is found.
+  String? _wayAround(NavLevel lv, P2 q, double f, NavRoute r, TurnPoint tp) {
+    final targets = <(double, P2)>[
+      for (var x = math.max(s, tp.s - 3); x <= math.min(r.length, tp.s + 4); x += 0.25)
+        if (r.pieceAt(x).kind == PieceKind.walk && r.pieceAt(x).levels.contains(lv.index)) (x, r.pointAt(x))
+    ];
+    String then(double x) => x < tp.s - 0.3 ? ' Then ${_turnPhrase(tp.word)}.' : '';
+    String clock(P2 from, P2 to) {
+      final h = clockHour(plan.turn(f, headingOf(from, to)));
+      return h == 12 ? 'forward' : 'to $h o\'clock';
+    }
+    (double, String)? best;
+    void offer(double cost, String text) {
+      if (best == null || cost < best!.$1) best = (cost, text);
+    }
+    for (final (x, p) in targets) {
+      final d = q.dist(p);
+      if (d < 0.6 || d > 4 || _blocker(lv, q, p, r) != null) continue;
+      final c = clock(q, p);
+      offer(d - 0.5 * (x - s), c == 'forward' ? 'Go forward ${metres(d)}.${then(x)}' : 'Go $c, ${metres(d)}.${then(x)}');
+    }
+    for (final side in const [90.0, -90.0, 45.0, -45.0]) {
+      for (final step in const [0.5, 0.8, 1.2]) {
+        final m = q + unitOf(f + side * plan.hand) * step;
+        if (!lv.walkableAt(m) || _blocker(lv, q, m, r) != null) continue;
+        final first = side.abs() == 90
+            ? 'Step ${side > 0 ? 'left' : 'right'}${step >= 1 ? ' 1 metre' : ''}'
+            : 'Step ${clock(q, m)}';
+        for (final (x, p) in targets) {
+          final d = m.dist(p);
+          if (d < 0.5 || d > 4 || _blocker(lv, m, p, r) != null) continue;
+          final c = clock(m, p);
+          offer(step + d + 0.3 - 0.5 * (x - s),
+              '$first, then ${c == 'forward' ? 'forward ${metres(d)}' : 'go $c, ${metres(d)}'}.${then(x)}');
+        }
+      }
+    }
+    return best?.$2;
+  }
+
+  // "Facing the doorway to the kitchen, 3 metres ahead." for "Where am I?": the doorway, room or object within 30
+  // degrees of the facing (a ray cast in the #42 plan against the #61 room bounds, doors and walls); else the wall
+  // ahead; else the nearest opening or wall. With the compass direction when the map is placed on the globe.
+  String facingText(int k, P2 q) {
+    final f = _facing;
+    if (f == null) return 'To hear what is ahead, point the phone forward.';
+    final lv = plan.level(k);
+    final here = plan.roomAt(k, q).room;
+    final dir = unitOf(f);
+    final comp = compass?.name(f);
+    final lead = comp == null ? 'Facing ' : 'Facing $comp, ';
+    double? wallAhead;
+    for (final w in lv.walls) {
+      final h = rayHit(q, dir, w.$1, w.$2);
+      if (h != null && (wallAhead == null || h < wallAhead)) wallAhead = h;
+    }
+    bool wallBefore(P2 c) {
+      final d = q.dist(c);
+      if (d < 0.4) return false;
+      final end = q + (c - q) * ((d - 0.3) / d);
+      return lv.walls.any((w) => segmentsCross(q, end, w.$1, w.$2));
+    }
+    double rel(P2 c) => plan.turn(f, headingOf(q, c)).abs();
+    final doors = <(P2, String)>[
+      for (final l in lv.links) (l.center, _doorName(l.rooms, here)),
+      for (final o in lv.openings)
+        if (!lv.links.any((l) => l.center.dist(o.center) < 0.8)) (o.center, o.door ? 'a door' : 'an opening'),
+    ];
+    (double, double, String)? best; // (score, distance, text)
+    void offer(double score, double d, String text) {
+      if (best == null || score < best!.$1) best = (score, d, text);
+    }
+    for (final (c, name) in doors) {
+      final d = q.dist(c);
+      if (d < 0.5 || d > 8 || rel(c) > 30 || wallBefore(c)) continue;
+      offer(d * 0.9, d, name);
+    }
+    for (var x = 0.3; x <= math.min(8.0, wallAhead ?? 8.0); x += 0.2) {
+      final p = q + dir * x;
+      final room = lv.rooms.where((r) => r.contains(p)).firstOrNull;
+      if (room == null || room.id == here?.id) continue;
+      if (room.name != 'room' && room.name != here?.name) offer(x, x, room.spoken);
+      break;
+    }
+    for (final o in lv.objects) {
+      final d = distToPolygon(o.corners, q);
+      if (d > 3 || pointInPolygon(o.corners, q)) continue;
+      var c = const P2(0, 0);
+      for (final p in o.corners) {
+        c = c + p * (1 / o.corners.length);
+      }
+      if (rel(c) > 30 || wallBefore(c)) continue;
+      offer(d + 0.3, d, 'the ${o.label}');
+    }
+    final b = best;
+    if (b != null && (wallAhead == null || b.$2 <= wallAhead + 0.3)) return '$lead${b.$3}, ${metres(b.$2)} ahead.';
+    if (wallAhead != null && wallAhead <= 3) return '${lead}a wall, ${metres(wallAhead)} ahead.';
+    final head = comp == null ? 'Nothing near ahead.' : 'Facing $comp. Nothing near ahead.';
+    String at(P2 c) {
+      final h = clockHour(plan.turn(f, headingOf(q, c)));
+      return h == 12 ? 'straight ahead' : 'at $h o\'clock';
+    }
+    final door = doors.where((d) => q.dist(d.$1) <= 6).fold<(P2, String)?>(
+        null, (a, d) => a == null || q.dist(d.$1) < q.dist(a.$1) ? d : a);
+    if (door != null) return '$head ${_cap(door.$2)} is ${at(door.$1)}, ${metres(q.dist(door.$1))}.';
+    (P2, double)? wall;
+    for (final w in lv.walls) {
+      final d = distToSegment(q, w.$1, w.$2);
+      if (d <= 4 && (wall == null || d < wall.$2)) {
+        final e = w.$2 - w.$1, l2 = e.dot(e);
+        final tt = l2 == 0 ? 0.0 : ((q - w.$1).dot(e) / l2).clamp(0.0, 1.0);
+        wall = (w.$1 + e * tt, d);
+      }
+    }
+    if (wall != null) return '$head The nearest wall is ${at(wall.$1)}, ${metres(wall.$2)}.';
+    return head;
+  }
+
+  String _doorName(List<String> ids, NavRoom? here) {
+    final a = plan.roomById(ids.first), b = plan.roomById(ids.last);
+    if (a == null || b == null) return 'a doorway';
+    if (here?.id == a.id) return 'the doorway to ${b.spoken}';
+    if (here?.id == b.id) return 'the doorway to ${a.spoken}';
+    return 'the doorway between ${a.spoken} and ${b.spoken}';
+  }
+
   bool _cool(double t) => _lastCorrection == null || t - _lastCorrection! >= config.correctionCooldownSeconds;
 
   Cue _say(double t, CueKind kind, String text,
@@ -1450,6 +1840,14 @@ class GuidanceSession {
   List<double>? _lastOdom;
   int? _level;
   List<double>? mapPosition; // the latest pose in the map (camera position)
+
+  // A new AR session: its odometry has a new origin, so the alignment waits for the next fix.
+  void resetAlignment() {
+    _align = null;
+    _probability = 0;
+    _fixAt = null;
+    _lastOdom = null;
+  }
 
   // A /localize/track answer for the frame taken at [t] (AR clock).
   void onResponse(double t, {required double probability, double? sigmaM, bool frameAgreed = false, Pose? odomFromMap}) {
