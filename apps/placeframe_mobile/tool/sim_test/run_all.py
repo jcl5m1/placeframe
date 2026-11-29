@@ -689,8 +689,8 @@ def t_tests_card(rn: Runner):
     # Auto-advance (user feedback 11-29): no Next step taps. Localization started by itself (task #304), so the
     # guide goes to step 2 by itself, and the app's own "Position found." (or a position known already) to step 3.
     # A step done already is passed by itself; when the position is known before step 2 is said, step 3 replaces it
-    # in the speech queue (same key), so either counts.
-    step2 = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith(("Step 2 of", "Step 3 of")), 20)
+    # in the speech queue (same key), so either counts; both come after the long intro.
+    step2 = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith(("Step 2 of", "Step 3 of")), 90)
     step3 = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith("Step 3 of"), 90)
     stop = rn.tap_retry("Stop work item", 10)
     stopped = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"] == "Work item stopped.", 15)
