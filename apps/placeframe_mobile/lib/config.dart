@@ -65,6 +65,12 @@ class Config {
 
   // Spoken directions: the route style ("direct" across open rooms, or "edges": along the walls) and the speech
   // rate (1.0 = the system's normal rate).
+  // Barge-in (user 11-29): the user can interrupt a question, the suggestions or "Where am I?" by speaking. The
+  // microphone is open only while such a text is said (a few seconds), and only the sound level is used on the phone:
+  // nothing is recorded or sent. Cost: a few percent of one CPU core while it listens. On by default.
+  bool get bargeIn => _prefs.getBool('bargeIn') ?? true;
+  set bargeIn(bool v) => _prefs.setBool('bargeIn', v);
+
   String get directionsStyle => _prefs.getString('directionsStyle') ?? 'direct';
   set directionsStyle(String v) => _prefs.setString('directionsStyle', v);
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import 'api.dart';
 import 'config.dart';
@@ -55,6 +56,7 @@ String spokenPoi(String name) {
 class NavigationController extends ChangeNotifier {
   NavigationController({required this.api, required this.config, Voice? voice}) : voice = voice ?? Voice() {
     speaker = Speaker(this.voice, rate: config.speechRate, progress: () => session?.engine.s);
+    speaker.onBarge = _onBarge; // on after the microphone permission (_ensureMic)
     // The reassurance ("On route, ...") counts the silence from the last text said, also the texts of other screens.
     speaker.onStart = (_) => session?.engine.heard(speaker.now);
     feedback = VoiceFeedback(say: (text) => speaker.say(Cue(speaker.now, CueKind.info, text, priority: 3)));
@@ -311,6 +313,7 @@ class NavigationController extends ChangeNotifier {
   }
 
   void whereAmI() {
+    unawaited(_ensureMic());
     final e = engine;
     Sim.event({'ev': 'where_am_i', 't': _t, 'level': e?.level, 'p': e?.position == null ? null : [e!.position!.x, e.position!.z]});
     if (e == null) {
@@ -368,15 +371,49 @@ class NavigationController extends ChangeNotifier {
     return d;
   }
 
+  // The user spoke over a question, the suggestions or "Where am I?" (barge-in): the speech stopped. A question or
+  // the suggestions listen next anyway (sayAndWait ends with the cut); after "Where am I?" the app listens for a
+  // destination at once.
+  void _onBarge(Cue c) {
+    Sim.event({'ev': 'barge', 'key': c.key});
+    if (c.key == 'where') unawaited(_listenNow());
+  }
+
+  Future<void> _listenNow() async {
+    List<String> said;
+    try {
+      said = await voice.listen(prompt: 'Yes?');
+    } catch (_) {
+      return;
+    }
+    if (said.isNotEmpty) await _resolve(said, retry: true);
+  }
+
+  // The microphone permission for barge-in, asked once (Config.bargeIn).
+  bool? _micOk;
+  Future<void> _ensureMic() async {
+    if (!config.bargeIn || Sim.enabled) {
+      speaker.bargeIn = false;
+      return;
+    }
+    try {
+      _micOk ??= await Permission.microphone.request().isGranted;
+    } catch (_) {
+      _micOk = false;
+    }
+    speaker.bargeIn = _micOk!;
+  }
+
   // "Speak a destination" (on the Localize tab, task #285, and on the destination screen): asks, listens, and
   // starts directions to what was said. Null when directions start; otherwise the message for the screen (empty:
   // nothing heard, or the phrase was voice feedback, which was answered already).
   Future<String?> speakDestination() async {
+    await _ensureMic();
     List<String> said;
     try {
       // The prompt first, then the dialog: the dialog takes the audio focus (the prompt was ducked and cut on the
       // emulator), and the microphone must not hear the prompt.
-      await speaker.sayAndWait(Cue(speaker.now, CueKind.info, 'Where would you like to go?', priority: 3));
+      await speaker.sayAndWait(Cue(speaker.now, CueKind.info, 'Where would you like to go?', priority: 3, key: 'ask'));
       said = await voice.listen(prompt: 'Where would you like to go?');
     } catch (_) {
       const text = 'Speech recognition is not available on this phone.';

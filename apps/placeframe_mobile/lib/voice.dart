@@ -19,6 +19,10 @@ class Voice {
         Sim.event({'ev': 'tts_${e['event']}', 'id': e['id'], if (e['how'] != null) 'how': e['how']});
       }
       if (e['event'] == 'done') onDone?.call(e['id'] as String? ?? '');
+      if (e['event'] == 'barge') {
+        Sim.event({'ev': 'barge_in'});
+        onBarge?.call();
+      }
     }, onError: (Object _) {});
   }
 
@@ -26,6 +30,18 @@ class Voice {
   static const _events = EventChannel('placeframe/voice/events');
   StreamSubscription<dynamic>? _sub;
   void Function(String id)? onDone;
+  // The user spoke over the app (BargeIn.kt): the app's speech was stopped already.
+  void Function()? onBarge;
+
+  // Listens for the user's voice over the app's speech (true), or stops (false). False when not possible.
+  Future<bool> bargeIn(bool on) async {
+    try {
+      return await _channel.invokeMethod<bool>('bargeIn', {'on': on}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   // Called when the microphone opens: speech was cut, so the speech queue must not wait for its end (Speaker).
   void Function()? onListen;
   bool native = true;
@@ -150,6 +166,7 @@ class Speaker {
   Speaker(this.voice, {this.rate = 1.0, this.progress}) {
     voice.onDone = _done;
     voice.onListen = _cut;
+    voice.onBarge = _barged;
   }
 
   // The speech dialog cut what was being said: no 'done' comes for it. Without this, the next cues (for example
@@ -157,6 +174,7 @@ class Speaker {
   void _cut() {
     queue.clear();
     _currentId = null;
+    _bargeCue = null; // the native listen stopped the barge-in microphone
     _awaitDone?.complete();
     _awaitDone = _awaited = _awaitedId = null;
   }
@@ -220,7 +238,34 @@ class Speaker {
     voice.speakGuide(g, id, rate: rate);
   }
 
+  // Barge-in (Config.bargeIn): while a cue with one of these keys is said, the microphone listens for the user's
+  // voice; [onBarge] then gets the cue that was cut.
+  static const bargeKeys = {'ask', 'suggest', 'where'};
+  bool bargeIn = false;
+  void Function(Cue c)? onBarge;
+  Cue? _bargeCue;
+
+  void _bargeFor(Cue? c) {
+    final on = bargeIn && c != null && bargeKeys.contains(c.key);
+    if (on == (_bargeCue != null)) {
+      _bargeCue = on ? c : null;
+      return;
+    }
+    _bargeCue = on ? c : null;
+    voice.bargeIn(on);
+  }
+
+  void _barged() {
+    final c = _bargeCue;
+    _bargeCue = null;
+    if (c == null) return;
+    voice.bargeIn(false); // stopped on the native side already: keep both sides in step
+    // The native side stopped the speech already; its 'done' (cut) follows and ends the cue as usual.
+    onBarge?.call(c);
+  }
+
   void _start(Cue c) {
+    _bargeFor(c);
     final id = 'cue${_n++}';
     _currentId = id;
     if (identical(c, _awaited)) _awaitedId = id;
@@ -245,6 +290,7 @@ class Speaker {
     }
     if (id != _currentId) return; // a cut utterance
     _currentId = null;
+    _bargeFor(null);
     final next = queue.finished(now, progress: progress?.call());
     if (next != null) {
       _start(next);
@@ -256,6 +302,7 @@ class Speaker {
   void stop() {
     queue.clear();
     _currentId = null;
+    _bargeFor(null);
     voice.stop();
   }
 }

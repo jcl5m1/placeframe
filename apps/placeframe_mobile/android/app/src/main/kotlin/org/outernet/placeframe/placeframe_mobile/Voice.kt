@@ -94,6 +94,11 @@ class Voice(private val activity: Activity) : EventChannel.StreamHandler, TextTo
         return altVoice
     }
 
+    private val barge = BargeIn(activity) {
+        tts?.stop()
+        sink?.success(mapOf("event" to "barge"))
+    }
+
     // The speech dialog is open (MainActivity keeps AR running meanwhile).
     val listening: Boolean get() = pendingListen != null
 
@@ -152,7 +157,15 @@ class Voice(private val activity: Activity) : EventChannel.StreamHandler, TextTo
                 val am = activity.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
                 result.success(am.isEnabled && am.isTouchExplorationEnabled)
             }
+            "bargeIn" -> {
+                // Listen for the user's voice over the app's speech (BargeIn.kt), or stop listening.
+                if (call.argument<Boolean>("on") == true) result.success(barge.start()) else {
+                    barge.stop()
+                    result.success(true)
+                }
+            }
             "listen" -> {
+                barge.stop() // the speech dialog needs the microphone
                 // The system speech dialog; the result comes back in onActivityResult.
                 pendingListen?.success(null)
                 pendingListen = result
@@ -200,6 +213,7 @@ class Voice(private val activity: Activity) : EventChannel.StreamHandler, TextTo
     }
 
     fun shutdown() {
+        barge.stop()
         tts?.shutdown()
         tts = null
     }

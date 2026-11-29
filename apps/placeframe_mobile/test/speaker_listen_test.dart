@@ -7,6 +7,13 @@ import 'package:placeframe_mobile/voice.dart';
 class _Voice extends Voice {
   final spoken = <String>[];
   final guide = <String>[];
+  final barge = <bool>[];
+  @override
+  Future<bool> bargeIn(bool on) async {
+    barge.add(on);
+    return true;
+  }
+
   @override
   Future<bool> speakGuide(String text, String id, {double rate = 1.0}) async {
     guide.add(text);
@@ -61,5 +68,26 @@ void main() {
     v.onDone!('cue2');
     expect(v.guide, hasLength(2));
     expect(v.guide.last, 'Step 3 of 3. Tap Where am I?. Newer text.');
+  });
+
+  test('barge-in: the microphone listens only while a question, suggestions or Where am I? is said', () {
+    final v = _Voice();
+    final s = Speaker(v)..bargeIn = true;
+    final cut = <Cue>[];
+    s.onBarge = cut.add;
+    s.say(Cue(0, CueKind.turn, 'Turn left.', priority: 3));
+    expect(v.barge, isEmpty); // not for directions
+    v.onDone!('cue0');
+    final q = Cue(1, CueKind.info, "I could not find kitchn. Did you mean the kitchen?", priority: 3, key: 'suggest');
+    s.say(q);
+    expect(v.barge, [true]);
+    v.onBarge!(); // the user speaks: the native side stopped the speech
+    expect(cut.single, same(q));
+    v.onDone!('cue1'); // its 'cut' end
+    expect(v.barge, [true, false]);
+    // Off in the settings: never.
+    final off = Speaker(_Voice())..bargeIn = false;
+    off.say(Cue(2, CueKind.position, 'You are in the kitchen.', priority: 3, key: 'where'));
+    expect((off.voice as _Voice).barge, isEmpty);
   });
 }
