@@ -435,6 +435,9 @@ class NavigationController extends ChangeNotifier {
           : qw.map((a) => lw.map((b) => similarity(a, b)).reduce(math.max)).reduce((a, b) => a + b) / qw.length;
       best = math.max(best, 0.9 * words);
       if (d.room != null && canonicalRoomNames(q, vocab).contains(d.room!.name)) best = math.max(best, 0.85);
+      // Every word of a point's name was said ('kitchen sink' -> the point 'sink'): a strong match.
+      final nameWords = name.split(' ').where((w) => w.isNotEmpty).toSet();
+      if (d.kind == 'poi' && nameWords.isNotEmpty && nameWords.every(q.split(' ').contains)) best = math.max(best, 0.95);
       return best;
     }
     final scored = <(double, Destination)>[];
@@ -444,16 +447,20 @@ class NavigationController extends ChangeNotifier {
         final q = normalizePoiName(ph.toLowerCase().replaceFirst(_command, ''));
         if (q.isNotEmpty) s0 = math.max(s0, score(d, q));
       }
-      if (s0 >= 0.55) scored.add((s0, d));
+      // A point of interest is named (or reviewed) by a person, rooms by the floor plan: on a close call the point
+      // comes first (user feedback 11-29: 'kitchen sink' should offer the point 'sink' before 'kitchen 1').
+      if (s0 >= 0.55) scored.add((d.kind == 'poi' ? s0 + poiBonus : s0, d));
     }
     scored.sort((a, b) => b.$1.compareTo(a.$1));
     return [for (final x in scored.take(max)) x.$2];
   }
 
+  static const poiBonus = 0.15;
+
   static String suggestionText(String said, List<Destination> s) {
     final names = [for (final d in s) d.label];
     final list = names.length == 1 ? names.first : '${names.sublist(0, names.length - 1).join(', ')}, or ${names.last}';
-    return "No '$said'. Did you mean $list?";
+    return 'I could not find $said. Did you mean $list?';
   }
 
   // "the first one", "second", "yes" (one suggestion), or a name close to one of them; null: none of them.

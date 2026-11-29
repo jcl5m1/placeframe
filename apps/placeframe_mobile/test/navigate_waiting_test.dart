@@ -78,6 +78,16 @@ void main() {
     return (nav, v, poses);
   }
 
+  test('a point of interest comes before rooms in the suggestions', () async {
+    final (nav, _, poses) = await setup();
+    poses(1);
+    await PoiStore.forMap(nav.mapId!).add('sink', [1, 0, 1], level: 0);
+    final s = nav.suggest(['kitchen sink']);
+    expect(s, isNotEmpty);
+    expect(s.first.label, 'sink');
+    expect(s.first.kind, 'poi');
+  });
+
   test('a destination asked for before the position is known: remembered, then started without asking again', () async {
     final (nav, v, poses) = await setup();
     poses(1);
@@ -114,8 +124,8 @@ void main() {
     expect(s.first.label, 'kitchen');
     final bath = nav.suggest(['take me to the bath room']);
     expect(bath.map((d) => d.label), containsAll(['bathroom 1', 'bathroom 2']));
-    expect(NavigationController.suggestionText('bath room', bath), "No 'bath room'. Did you mean ${bath[0].label}, or ${bath[1].label}?");
-    expect(NavigationController.suggestionText('kitchn', s.take(1).toList()), "No 'kitchn'. Did you mean kitchen?");
+    expect(NavigationController.suggestionText('bath room', bath), 'I could not find bath room. Did you mean ${bath[0].label}, or ${bath[1].label}?');
+    expect(NavigationController.suggestionText('kitchn', s.take(1).toList()), 'I could not find kitchn. Did you mean kitchen?');
     expect(nav.suggest(['xylophone']), isEmpty);
     // Answers.
     expect(NavigationController.pickSuggestion(['the first one'], bath), same(bath[0]));
