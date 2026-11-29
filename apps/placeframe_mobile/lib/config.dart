@@ -38,7 +38,14 @@ class Config {
   String get username => _prefs.getString('username') ?? testUser;
   set username(String v) => _prefs.setString('username', v.trim());
 
-  String get mapperUrl => _prefs.getString('mapperUrl') ?? testMapperUrl;
+  // Never empty when a server is set (user blocked 11-29: a build without PF_MAPPER_URL had no work items and no
+  // feedback): the saved setting, else the build's value, else the map-updater next to the server.
+  String get mapperUrl {
+    final saved = (_prefs.getString('mapperUrl') ?? '').trim();
+    if (saved.isNotEmpty) return saved;
+    if (testMapperUrl.isNotEmpty) return testMapperUrl;
+    return serverUrl.isEmpty ? '' : '$serverUrl/mapper/api';
+  }
   set mapperUrl(String v) => _prefs.setString('mapperUrl', v.trim().replaceAll(RegExp(r'/+$'), ''));
 
   // The maps selected for localizing, kept between runs; null until maps were ever selected on this phone.
