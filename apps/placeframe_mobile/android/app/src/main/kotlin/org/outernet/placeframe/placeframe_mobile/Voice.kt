@@ -75,6 +75,25 @@ class Voice(private val activity: Activity) : EventChannel.StreamHandler, TextTo
         main.post { sink?.success(mapOf("event" to "done", "id" to id, "how" to how)) }
     }
 
+    private var appVoice: android.speech.tts.Voice? = null
+    private var altVoice: android.speech.tts.Voice? = null
+    private var altChecked = false
+
+    // An offline voice of the app voice's language other than the app's voice, or null.
+    private fun guideVoice(t: TextToSpeech): android.speech.tts.Voice? {
+        if (altChecked) return altVoice
+        altChecked = true
+        val base = appVoice ?: return null
+        altVoice = try {
+            t.voices?.filter { it.locale == base.locale && it.name != base.name && !it.isNetworkConnectionRequired &&
+                !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
+                ?.sortedBy { it.name }?.firstOrNull()
+        } catch (e: Exception) {
+            null
+        }
+        return altVoice
+    }
+
     // The speech dialog is open (MainActivity keeps AR running meanwhile).
     val listening: Boolean get() = pendingListen != null
 
@@ -86,6 +105,12 @@ class Voice(private val activity: Activity) : EventChannel.StreamHandler, TextTo
                 val text = call.argument<String>("text") ?: ""
                 val id = call.argument<String>("id") ?: ""
                 t.setSpeechRate((call.argument<Double>("rate") ?: 1.0).toFloat())
+                // The work item guide: its own pitch and, when the phone has one, another voice of the same language.
+                t.setPitch((call.argument<Double>("pitch") ?: 1.0).toFloat())
+                val alt = call.argument<Boolean>("alt_voice") == true
+                if (appVoice == null) appVoice = t.voice
+                val want = if (alt) guideVoice(t) ?: appVoice else appVoice
+                if (want != null && want != t.voice) t.voice = want
                 audio.requestAudioFocus(focus)
                 val mode = if (call.argument<Boolean>("flush") == true) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
                 val params = Bundle().apply { putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, id) }

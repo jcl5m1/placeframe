@@ -33,15 +33,10 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
   static const trackingIntervalSeconds = 30.0;
 
   LocalizationSession({required this.config, required this.api}) {
-    // The test guide (#236) speaks through the directions' speech queue: one voice, works with the screen off. Each
-    // guide text answers a button the user pressed, so it cuts what is being said; queued behind a long text it
-    // would be dropped as stale.
-    TestGuide.instance.say = (text) {
-      nav.speaker.stop();
-      nav.speaker.say(Cue(nav.speaker.now, CueKind.info, text, priority: 3, key: TestGuide.cueKey));
-    };
-    TestGuide.instance.sayQueued = (text) =>
-        nav.speaker.say(Cue(nav.speaker.now, CueKind.info, text, priority: 2, key: TestGuide.cueKey));
+    // The work item guide (#236) speaks in its own voice and never over the app (user, device test where-am-i 11-29:
+    // the instructions interrupted the app): it waits until the app is silent, and the app's speech cuts it.
+    TestGuide.instance.say = nav.speaker.sayGuide;
+    TestGuide.instance.sayQueued = nav.speaker.sayGuide;
     IssueReporter.speak = (text) => nav.speaker.say(Cue(nav.speaker.now, CueKind.info, text, priority: 3));
     // The guide asks for a work item's result by voice: the question first (the dialog takes the audio), then the
     // speech dialog.

@@ -64,6 +64,20 @@ class Voice {
     return false;
   }
 
+  // The work item guide's voice (test_guide.dart, user feedback 11-29): another voice of the same language when the
+  // phone has one, and a higher pitch, so the test steps sound different from the app.
+  static const guidePitch = 1.3, guideRate = 0.95;
+  Future<bool> speakGuide(String text, String id, {double rate = 1.0}) async {
+    if (native) {
+      try {
+        return await _channel.invokeMethod<bool>('speak',
+                {'text': text, 'id': id, 'flush': true, 'rate': rate * guideRate, 'pitch': guidePitch, 'alt_voice': true}) ==
+            true;
+      } catch (_) {}
+    }
+    return speak(text, id, rate: rate);
+  }
+
   Future<void> stop() async {
     try {
       await _channel.invokeMethod<void>('stop');
@@ -173,8 +187,37 @@ class Speaker {
   }
 
   void say(Cue c) {
+    // The app's own speech always wins over the work item guide: a guide text being said is cut, and said again
+    // when the app is silent.
+    if (_guideId != null) {
+      _guidePending ??= _guideText;
+      _guideId = null;
+    }
     final start = queue.offer(c, now, progress: progress?.call());
     if (start != null) _start(start);
+  }
+
+  // The work item guide (test_guide.dart): never cuts or queues over the app's speech. Its text waits until the app
+  // is silent (only the newest waits), and is said in the guide's own voice (Voice.speakGuide).
+  String? _guidePending, _guideText, _guideId;
+  bool get silent => _currentId == null && queue.speaking == null;
+
+  void sayGuide(String text) {
+    _guidePending = text;
+    _maybeGuide();
+  }
+
+  void _maybeGuide() {
+    final g = _guidePending;
+    if (g == null || !silent) return;
+    if (_guideId != null) return; // the guide is speaking: the newest text follows when it ends
+    _guidePending = null;
+    final id = 'guide${_n++}';
+    _guideId = id;
+    _guideText = g;
+    Sim.event({'ev': 'cue', 'id': id, 't': double.parse(now.toStringAsFixed(2)), 'kind': 'guide', 'key': 'test_guide',
+        'priority': -1, 'haptic': 'none', 'text': g});
+    voice.speakGuide(g, id, rate: rate);
   }
 
   void _start(Cue c) {
@@ -191,6 +234,11 @@ class Speaker {
   }
 
   void _done(String id) {
+    if (id == _guideId) {
+      _guideId = null;
+      _maybeGuide();
+      return;
+    }
     if (id == _awaitedId) {
       _awaitDone?.complete();
       _awaitDone = _awaited = _awaitedId = null;
@@ -198,7 +246,11 @@ class Speaker {
     if (id != _currentId) return; // a cut utterance
     _currentId = null;
     final next = queue.finished(now, progress: progress?.call());
-    if (next != null) _start(next);
+    if (next != null) {
+      _start(next);
+    } else {
+      _maybeGuide();
+    }
   }
 
   void stop() {

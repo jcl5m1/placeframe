@@ -226,8 +226,9 @@ class TestGuideBar extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              // Not a live region: the guide speaks the step itself, so TalkBack must not take the focus or say it
+              // over the app (user feedback 11-29).
               Semantics(
-                liveRegion: true,
                 child: Text(
                     t.steps.isEmpty ? 'Work item: ${t.title}' : 'Work item: ${t.title}\n${TestGuide.stepText(t, g.step)}',
                     style: Theme.of(context).textTheme.bodyLarge),
