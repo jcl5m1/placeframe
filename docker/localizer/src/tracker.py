@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from math import exp, pi, sqrt
 from threading import Lock
 from time import monotonic
+from typing import Any
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -73,6 +74,7 @@ class Candidate:
     confidence: float
     num_inliers: int
     source: str  # "retrieval" or "prior" (images near the predicted pose)
+    landmarks: Any = None  # landmarks.FrameLandmarks of the candidate (task #352); the tracker does not use it
 
 
 @dataclass

@@ -29,6 +29,7 @@ from scipy.spatial.transform import Rotation
 from torch import Tensor, cuda, inference_mode, manual_seed, topk  # type: ignore
 
 from .build_metrics import build_localization_metrics
+from .landmarks import FrameLandmarks, gate_result, unique_inlier_ids
 from core.calibration import CalibrationArtifact
 from .map import Map
 from .pose_gate import PoseGate
@@ -54,7 +55,9 @@ local_feature_matcher: Callable[
 
 
 class LocalizationError(ValueError):
-    pass
+    def __init__(self, message: str, landmarks: FrameLandmarks | None = None):
+        super().__init__(message)
+        self.landmarks = landmarks  # what the frame matched before it failed (task #352); ids empty
 
 
 def load_models():
@@ -82,7 +85,7 @@ def localize_image_against_reconstruction(
     ransac_threshold: float | None,
     pipeline_version: str,
     calibration: CalibrationArtifact,
-) -> tuple[Transform, LocalizationMetrics]:
+) -> tuple[Transform, LocalizationMetrics, FrameLandmarks]:
 
     set_random_seed(LOCALIZER_RANDOM_SEED)
     manual_seed(LOCALIZER_RANDOM_SEED)
@@ -174,9 +177,20 @@ def localize_image_against_reconstruction(
             query_keypoint_indices.append(int(query_image_keypoint_index))
             point3d_indices.append(int(point2D.point3D_id))
 
+    # The frame's landmark record (task #352, landmarks.py); completed below, ids only for an accepted pose.
+    landmarks = FrameLandmarks(
+        inlier_point3d_ids=[],
+        n_matches=num_matches,
+        n_correspondences=len(point3d_indices),
+        n_inliers=0,
+        confidence=None,
+        pose_gate="not_run",
+        pose_accepted=False,
+    )
+
     # Verify we have enough correspondences
     if not query_keypoint_indices:
-        raise LocalizationError("No matching keypoints found")
+        raise LocalizationError("No matching keypoints found", landmarks)
 
     # Create COLMAP camera model
     width, height, *params = canonicalize_intrinsics(camera)
@@ -202,7 +216,7 @@ def localize_image_against_reconstruction(
 
     # Check if pose estimation was successful
     if pnp_result is None:
-        raise LocalizationError("Pose estimation failed")
+        raise LocalizationError("Pose estimation failed", landmarks)
 
     # Change basis if needed
     cam_from_world = cast(Rigid3d, pnp_result["cam_from_world"])
@@ -232,16 +246,20 @@ def localize_image_against_reconstruction(
         map,
     )
 
+    landmarks.n_inliers = metrics.num_inliers
+    landmarks.confidence = float(metrics.confidence_loose)
     if metrics.confidence_loose < calibration.loose_min or metrics.confidence_tight < calibration.tight_min:
         raise LocalizationError(
             f"Confidence below gate: "
             f"loose={metrics.confidence_loose:.3f} (min {calibration.loose_min}), "
-            f"tight={metrics.confidence_tight:.3f} (min {calibration.tight_min})"
+            f"tight={metrics.confidence_tight:.3f} (min {calibration.tight_min})",
+            landmarks,
         )
 
     # Plausibility gate (LOCALIZER_POSE_GATE, pose_gate.py; off when unset): refuses a confident pose whose inliers
     # cover a small part of the image, or that lies far from every retrieved image with a low inlier ratio, the
     # marks of a place mistaken for another (task #160).
+    refusals: list[str] = []
     if POSE_GATE.active:
         refusals = POSE_GATE.refusals(
             num_inliers=metrics.num_inliers,
@@ -250,8 +268,13 @@ def localize_image_against_reconstruction(
             camera_centre=-cam_from_world.rotation.matrix().T @ asarray(cam_from_world.translation),
             retrieved_centres=vstack([map.images[image_id].projection_center() for image_id in matched_image_ids]),
         )
-        if refusals:
-            raise LocalizationError(f"Pose not plausible ({metrics.num_inliers} inliers): " + "; ".join(refusals))
+    landmarks.pose_gate = gate_result(POSE_GATE, refusals)
+    if refusals:
+        raise LocalizationError(
+            f"Pose not plausible ({metrics.num_inliers} inliers): " + "; ".join(refusals), landmarks
+        )
+    landmarks.pose_accepted = True
+    landmarks.inlier_point3d_ids = unique_inlier_ids(point3d_indices, pnp_result["inlier_mask"])
 
     timings["total"] = perf_counter() - t0
     print("localize timings(ms): " + " ".join(f"{k}={v * 1000:.0f}" for k, v in timings.items()))
@@ -259,4 +282,4 @@ def localize_image_against_reconstruction(
     # Success
     print(transform.model_dump_json(indent=2))
     print(metrics.model_dump_json(indent=2))
-    return transform, metrics
+    return transform, metrics, landmarks

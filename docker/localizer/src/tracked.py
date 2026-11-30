@@ -30,6 +30,7 @@ from torch import Tensor, cuda, inference_mode, manual_seed, topk  # type: ignor
 
 from . import localize
 from .build_metrics import build_localization_metrics
+from .landmarks import FrameLandmarks, gate_result, unique_inlier_ids
 from .map import Map
 from .torch_ops import amax, from_numpy, matmul, permute, stack, to, transpose
 from .tracker import Candidate, Matrix4
@@ -163,15 +164,56 @@ def localize_candidates(
             result, points2d, points3d, colmap_camera, num_matches, width, height, pipeline_version, calibration, map
         )
         cam_from_world = cast(Rigid3d, result["cam_from_world"])
+        landmarks = candidate_landmarks(
+            map, metrics, cam_from_world, point_ids, result["inlier_mask"], num_matches, source, group
+        )
         camera_from_map = np.eye(4)
         camera_from_map[:3, :3] = cam_from_world.rotation.matrix()
         camera_from_map[:3, 3] = cam_from_world.translation
         map_from_camera = np.linalg.inv(camera_from_map) @ _UPRIGHT_FROM_SENSOR.get(camera.orientation, np.eye(4))
         candidates.append(
-            Candidate(cast(Matrix4, map_from_camera), float(metrics.confidence_loose), metrics.num_inliers, source)
+            Candidate(
+                cast(Matrix4, map_from_camera), float(metrics.confidence_loose), metrics.num_inliers, source, landmarks
+            )
         )
     release_gpu_memory()
     return candidates
+
+
+def candidate_landmarks(
+    map: Map,
+    metrics: Any,
+    cam_from_world: Rigid3d,
+    point_ids: list[int],
+    inlier_mask: Any,
+    num_matches: int,
+    source: str,
+    group: list[int],
+) -> FrameLandmarks:
+    """The candidate's landmark record (task #352, landmarks.py), with what the #160 gate would decide for it (the
+    tracker does not refuse a candidate with the gate). main.py sets the reconstruction and pose_accepted."""
+    gate = localize.POSE_GATE
+    refusals = (
+        gate.refusals(
+            num_inliers=metrics.num_inliers,
+            num_correspondences=metrics.num_correspondences,
+            coverage=metrics.inlier_coverage,
+            camera_centre=-cam_from_world.rotation.matrix().T @ np.asarray(cam_from_world.translation),
+            retrieved_centres=_image_geometry(map).centers[group],
+        )
+        if gate.active
+        else []
+    )
+    return FrameLandmarks(
+        inlier_point3d_ids=unique_inlier_ids(point_ids, inlier_mask),
+        n_matches=num_matches,
+        n_correspondences=len(point_ids),
+        n_inliers=metrics.num_inliers,
+        confidence=float(metrics.confidence_loose),
+        pose_gate=gate_result(gate, refusals),
+        pose_accepted=False,
+        source=source,
+    )
 
 
 # The map's retrieval descriptors stay on the GPU (one copy per loaded map) instead of being uploaded per query.
