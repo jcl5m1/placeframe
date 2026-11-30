@@ -79,4 +79,27 @@ void main() {
     expect(find.text('Next step'), findsOneWidget);
     expect(find.text('page'), findsOneWidget);
   });
+
+  testWidgets('a result sent leaves the card at once and comes back with a new version (#322)', (tester) async {
+    // The map-updater's list still says open (not loaded again yet): the card goes by what the phone sent.
+    tests = [t('r1', 'open'), t('r2', 'open')];
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ListView(children: [TestsCard(client: client())]))));
+    await tester.pumpAndSettle();
+    expect(find.text('2 work items to do'), findsOneWidget);
+    final nav = tester.state<NavigatorState>(find.byType(Navigator));
+    nav.push(MaterialPageRoute<void>(
+        builder: (_) => DeviceTestScreen(test: DeviceTest(t('r1', 'open')), client: client(), afterGuide: true)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Passed'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 work item to do'), findsOneWidget);
+    expect(find.textContaining('Next: Test r2.'), findsOneWidget);
+    // The agents change r1 after a fix (a new version): it is to do again.
+    tests = [t('r1', 'open')..['version'] = 2, t('r2', 'open')];
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('2 work items to do'), findsOneWidget);
+    expect(find.textContaining('Next: Test r1.'), findsOneWidget);
+  });
 }

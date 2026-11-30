@@ -194,11 +194,26 @@ class TestGuide extends ChangeNotifier {
     }
     final word = result == 'passed' ? 'passed' : result == 'problem' ? 'failed' : 'skipped';
     say('Saved: $word. Thank you.');
-    onResult?.call();
+    resultSent(t);
     return true;
   }
 
   void Function()? onResult; // a result was sent (the first screen's list loads again)
+
+  // The work items with a result sent from this phone: id -> the version the result is for (#322). Such a work item
+  // leaves the card and the list at once, before the map-updater's list loads again; it comes back when its version
+  // changes.
+  final Map<String, int> _sent = {};
+
+  // A result (passed, problem or skipped) went to the map-updater: the work item is done for its version.
+  void resultSent(DeviceTest t) {
+    _sent[t.id] = t.version;
+    notifyListeners();
+    onResult?.call();
+  }
+
+  // Not to do now: the map-updater has a result for this version, or this phone just sent one.
+  bool finished(DeviceTest t) => !t.needsYou || _sent[t.id] == t.version;
 
   void _speak(String text) {
     if (spoken) say(text);

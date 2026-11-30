@@ -45,6 +45,7 @@ void main() {
     expect(sent.first.headers['Authorization'], 'Bearer tok');
     expect(find.text('1 of 2 work items to do here. Work items for other places are not shown.'), findsOneWidget);
     expect(find.text('To do'), findsOneWidget);
+    expect(find.text('Done (1). A work item comes back when the agents change it.'), findsOneWidget);
 
     await tester.tap(find.text('Where am I?'));
     await tester.pumpAndSettle();
@@ -64,6 +65,10 @@ void main() {
     expect(jsonDecode(post.body), containsPair('result', 'problem'));
     expect(jsonDecode(post.body), containsPair('note', 'It said the hall'));
     expect(find.text('Work items'), findsOneWidget); // back on the list, which loads again
+    // The result is sent: the work item is done at once (#322), also before the map-updater's list has it.
+    expect(find.text('0 of 2 work items to do here. Work items for other places are not shown.'), findsOneWidget);
+    expect(find.text('Done (2). A work item comes back when the agents change it.'), findsOneWidget);
+    expect(find.text('Result sent'), findsOneWidget);
   });
 
   testWidgets('the place choice is kept', (tester) async {

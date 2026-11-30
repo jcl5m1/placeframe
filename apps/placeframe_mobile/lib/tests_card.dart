@@ -25,7 +25,7 @@ class TestsCard extends StatefulWidget {
 class _TestsCardState extends State<TestsCard> with WidgetsBindingObserver {
   DeviceTestsClient? get _client => widget.client ?? DeviceTestsClient.fromReporter();
   TestGuide get _guide => widget.guide ?? TestGuide.instance;
-  List<DeviceTest>? _needed; // null: not known yet
+  List<DeviceTest>? _tests; // the map-updater's list; null: not known yet
   String _place = 'lakehouse';
   String? _error;
   Timer? _timer;
@@ -59,7 +59,7 @@ class _TestsCardState extends State<TestsCard> with WidgetsBindingObserver {
       final r = await c.list(_place);
       if (!mounted) return;
       setState(() {
-        _needed = r.tests.where((t) => t.needsYou).toList();
+        _tests = r.tests;
         _error = null;
       });
       Sim.event({'ev': 'tests_card', 'place': _place, 'needed': [for (final t in _needed!) t.id]});
@@ -68,8 +68,12 @@ class _TestsCardState extends State<TestsCard> with WidgetsBindingObserver {
     }
   }
 
+  // The work items to do now: no result for their version, also none just sent from this phone (#322).
+  List<DeviceTest>? get _needed => _tests?.where((t) => !_guide.finished(t)).toList();
+
   Future<void> _openList() async {
-    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DeviceTestsScreen(client: _client)));
+    await Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => DeviceTestsScreen(client: _client, guide: widget.guide)));
     await _load();
   }
 

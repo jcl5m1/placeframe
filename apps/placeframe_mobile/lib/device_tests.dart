@@ -32,7 +32,11 @@ class DeviceTest {
   String? doneOf(int step) => step < done.length ? done[step] : null;
   int? get minutes => (json['minutes'] as num?)?.round();
   bool? get walk => json['walk'] as bool?; // null: not known
-  bool get needsYou => status == 'open'; // not yet done by the user (a problem waits for the agents)
+  // The work item's version: the map-updater asks again for a result when it changes (after a fix).
+  int get version => (json['version'] as num?)?.toInt() ?? 1;
+  // No result yet for this version. Any result (passed, problem, skipped) makes it done (#322: a problem waits for
+  // the agents, who change the version after a fix). See also TestGuide.finished (a result just sent).
+  bool get needsYou => status == 'open';
   // 'About 3 minutes, walking' / 'About 1 minute, no walking'.
   String get effort =>
       [
@@ -97,13 +101,20 @@ class DeviceTestsClient {
 }
 
 const placeKey = 'pf_device_tests_place';
-const statusText = {'open': 'To do', 'problem': 'Problem reported', 'skipped': 'Skipped', 'passed': 'Passed'};
+const statusText = {
+  'open': 'To do',
+  'problem': 'Problem reported',
+  'skipped': 'Skipped',
+  'passed': 'Passed',
+  'sent': 'Result sent',
+};
 
 String placeName(String p) => p == 'any' ? 'Anywhere' : p[0].toUpperCase() + p.substring(1);
 
 class DeviceTestsScreen extends StatefulWidget {
-  const DeviceTestsScreen({super.key, this.client});
+  const DeviceTestsScreen({super.key, this.client, this.guide});
   final DeviceTestsClient? client; // tests; default: the issue reporter's server and login
+  final TestGuide? guide; // tests; default TestGuide.instance
 
   @override
   State<DeviceTestsScreen> createState() => _DeviceTestsScreenState();
@@ -111,6 +122,7 @@ class DeviceTestsScreen extends StatefulWidget {
 
 class _DeviceTestsScreenState extends State<DeviceTestsScreen> {
   late final DeviceTestsClient? _client = widget.client ?? DeviceTestsClient.fromReporter();
+  TestGuide get _guide => widget.guide ?? TestGuide.instance;
   String _place = 'lakehouse';
   List<DeviceTest> _tests = [];
   List<String> _places = ['lakehouse'];
@@ -152,7 +164,41 @@ class _DeviceTestsScreenState extends State<DeviceTestsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final open = _tests.where((t) => t.status != 'passed').length;
+    // A work item with a result (from the map-updater, or just sent from this phone) is done (#322): it leaves the
+    // work items to do and shows under Done, until its version changes.
+    return ListenableBuilder(listenable: _guide, builder: (context, _) => _build(context));
+  }
+
+  Widget _tile(DeviceTest t, {required bool done}) {
+    final status = done && t.needsYou ? 'sent' : t.status;
+    return Card(
+      child: ListTile(
+        title: Text(t.title),
+        subtitle: Text([statusText[status] ?? status, if (t.effort.isNotEmpty) t.effort].join(' · ')),
+        leading: Icon(switch (status) {
+          'passed' => Icons.check_circle,
+          'problem' => Icons.error,
+          'skipped' => Icons.remove_circle_outline,
+          'sent' => Icons.check,
+          _ => Icons.radio_button_unchecked,
+        }, color: switch (status) {
+          'passed' => Colors.green,
+          'problem' => Colors.redAccent,
+          _ => null,
+        }),
+        onTap: () async {
+          final changed = await Navigator.of(context).push<bool>(
+              MaterialPageRoute(builder: (_) => DeviceTestScreen(test: t, client: _client!, guide: widget.guide)));
+          if (changed == true) await _load();
+        },
+      ),
+    );
+  }
+
+  Widget _build(BuildContext context) {
+    final todo = [for (final t in _tests) if (!_guide.finished(t)) t];
+    final done = [for (final t in _tests) if (_guide.finished(t)) t];
+    final open = todo.length;
     return Scaffold(
       appBar: AppBar(title: const Text('Work items'), actions: [
         IconButton(tooltip: 'Refresh the list', onPressed: _load, icon: const Icon(Icons.refresh)),
@@ -178,28 +224,13 @@ class _DeviceTestsScreenState extends State<DeviceTestsScreen> {
               : _error ?? '$open of ${_tests.length} work items to do here. Work items for other places are not shown.'),
         ),
         const SizedBox(height: 8),
-        for (final t in _tests)
-          Card(
-            child: ListTile(
-              title: Text(t.title),
-              subtitle: Text([statusText[t.status] ?? t.status, if (t.effort.isNotEmpty) t.effort].join(' · ')),
-              leading: Icon(switch (t.status) {
-                'passed' => Icons.check_circle,
-                'problem' => Icons.error,
-                'skipped' => Icons.remove_circle_outline,
-                _ => Icons.radio_button_unchecked,
-              }, color: switch (t.status) {
-                'passed' => Colors.green,
-                'problem' => Colors.redAccent,
-                _ => null,
-              }),
-              onTap: () async {
-                final changed = await Navigator.of(context).push<bool>(
-                    MaterialPageRoute(builder: (_) => DeviceTestScreen(test: t, client: _client!)));
-                if (changed == true) await _load();
-              },
-            ),
-          ),
+        for (final t in todo) _tile(t, done: false),
+        if (done.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text('Done (${done.length}). A work item comes back when the agents change it.',
+              style: Theme.of(context).textTheme.titleMedium),
+          for (final t in done) _tile(t, done: true),
+        ],
       ]),
     );
   }
@@ -235,6 +266,7 @@ class _DeviceTestScreenState extends State<DeviceTestScreen> {
     });
     try {
       await widget.client.result(widget.test.id, result, _note.text.trim(), started: widget.started);
+      _guide.resultSent(widget.test); // done: it leaves the card and the list at once (#322)
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (e) {
