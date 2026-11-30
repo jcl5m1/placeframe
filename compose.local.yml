@@ -167,6 +167,8 @@ services:
       #  localize.py, pose_gate.py — the plausibility gate (LOCALIZER_POSE_GATE above; task #160).
       - ./docker/localizer/src/localize.py:/app/docker/localizer/src/localize.py:ro
       - ./docker/localizer/src/pose_gate.py:/app/docker/localizer/src/pose_gate.py:ro
+      #  landmarks.py — the landmark record of each localized frame for the API's query recorder (task #352).
+      - ./docker/localizer/src/landmarks.py:/app/docker/localizer/src/landmarks.py:ro
       #  tiles.py, map_cache.py — tile routing of tracked frames and the byte limit of the loaded maps (task #295).
       - ./docker/localizer/src/tiles.py:/app/docker/localizer/src/tiles.py:ro
       - ./docker/localizer/src/map_cache.py:/app/docker/localizer/src/map_cache.py:ro
