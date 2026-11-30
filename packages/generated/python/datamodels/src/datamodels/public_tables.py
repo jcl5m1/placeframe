@@ -141,11 +141,12 @@ class CameraProfile(Base):
     __tablename__ = "camera_profiles"
     __table_args__ = (
         CheckConstraint(
-            "COALESCE(array_length(distortion, 1), 0) =\nCASE model\n    WHEN 'PINHOLE'::text THEN 0\n    ELSE 4\nEND",
+            "COALESCE(array_length(distortion, 1), 0) = ANY (\nCASE model\n    WHEN 'PINHOLE'::text THEN ARRAY[0]\n    WHEN 'OPENCV'::text THEN ARRAY[4, 5]\n    WHEN 'OPENCV_FISHEYE'::text THEN ARRAY[4]\n    WHEN 'DOUBLE_SPHERE'::text THEN ARRAY[2]\n    WHEN 'UNIFIED'::text THEN ARRAY[5]\n    ELSE NULL::integer[]\nEND)",
             name="camera_profiles_distortion_length",
         ),
         CheckConstraint(
-            "model = ANY (ARRAY['PINHOLE'::text, 'OPENCV'::text, 'OPENCV_FISHEYE'::text])", name="camera_profiles_model"
+            "model = ANY (ARRAY['PINHOLE'::text, 'OPENCV'::text, 'OPENCV_FISHEYE'::text, 'DOUBLE_SPHERE'::text, 'UNIFIED'::text])",
+            name="camera_profiles_model",
         ),
         CheckConstraint(
             "orientation = ANY (ARRAY['TOP_LEFT'::text, 'TOP_RIGHT'::text, 'BOTTOM_RIGHT'::text, 'BOTTOM_LEFT'::text, 'LEFT_TOP'::text, 'RIGHT_TOP'::text, 'RIGHT_BOTTOM'::text, 'LEFT_BOTTOM'::text])",
