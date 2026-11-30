@@ -896,8 +896,29 @@ class Compass {
 
 // How sure the session is of the position: from the tracker (probability, sigma) and the odometry since the last
 // agreed fix (ARCore drifts about 1-3 % of the distance walked).
+// One "localized" rule for the status line and the spoken directions (task #319, lib/localization.dart): the
+// tracker is sure of the alignment (probability >= 0.8), and the position is not odometry only. Odometry only: no
+// map fix yet, or the last map fix is more than 3 m of walking ago, or at least 10 s old while the last frame sent
+// did not agree with the map.
+class LocalizationRule {
+  static const odometryOnlySeconds = 10.0, odometryOnlyMetres = 3.0, minProbability = 0.8;
+
+  static bool odometryOnly({required double? fixAge, required double walkedSinceFix, required bool lastFrameMissed}) =>
+      fixAge == null || walkedSinceFix > odometryOnlyMetres || fixAge >= odometryOnlySeconds && lastFrameMissed;
+
+  static bool localized({required bool aligned, required double probability, required double? fixAge,
+          required double walkedSinceFix, required bool lastFrameMissed}) =>
+      aligned &&
+      probability >= minProbability &&
+      !odometryOnly(fixAge: fixAge, walkedSinceFix: walkedSinceFix, lastFrameMissed: lastFrameMissed);
+}
+
 class LocState {
-  const LocState({required this.known, required this.tracking, this.errorM = 0, this.probability = 0, this.fixAge});
+  const LocState(
+      {required this.known, required this.tracking, this.errorM = 0, this.probability = 0, this.fixAge, this.localized});
+  // The host's LocalizationRule decision (the status line's): when set, the engine is certain exactly when it is true
+  // (and AR tracking is normal). Null (the replay, older hosts): the engine's own error estimate and fix age.
+  final bool? localized;
   final bool known; // an alignment exists: the map position can be computed
   final bool tracking; // AR tracking normal
   final double errorM; // estimate, metres
@@ -1162,9 +1183,10 @@ class GuidanceEngine {
     final good = fresh &&
         loc.known &&
         loc.tracking &&
-        loc.probability >= c.minProbability &&
-        loc.errorM <= (_certain ? c.uncertainM : c.certainM) &&
-        (loc.fixAge ?? double.infinity) <= c.maxFixAgeSeconds;
+        (loc.localized ??
+            loc.probability >= c.minProbability &&
+                loc.errorM <= (_certain ? c.uncertainM : c.certainM) &&
+                (loc.fixAge ?? double.infinity) <= c.maxFixAgeSeconds);
     final guiding = route != null && state != GuidanceState.arrived && state != GuidanceState.idle;
     if (!good) {
       _lostSince ??= t;
@@ -1988,10 +2010,14 @@ class GuidanceSession {
     }
   }
 
+  // The host's LocalizationRule decision for the next poses (null: the session's own estimate).
+  bool? localized;
+
   LocState loc(double t, bool tracking) => LocState(
         known: _align != null,
         tracking: tracking,
         probability: _probability,
+        localized: localized,
         fixAge: _fixAt == null ? null : t - _fixAt!,
         errorM: (_sigma ?? 0.3) + driftPerMetre * _walkedSinceFix + driftPerSecond * (_fixAt == null ? 0 : t - _fixAt!),
       );

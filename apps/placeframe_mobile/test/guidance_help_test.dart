@@ -329,6 +329,30 @@ void main() {
     expect(bear.first.$1, lessThan(7)); // within about 2 s of being 1 m off (at 4 s)
   });
 
+  test('one localized rule (#319): the status line and the spoken directions agree', () {
+    // The rule as lib/localization.dart uses it for 'Localized' / 'Odometry only'.
+    bool rule(double? age, double walked, bool missed) => LocalizationRule.localized(
+        aligned: true, probability: 0.99, fixAge: age, walkedSinceFix: walked, lastFrameMissed: missed);
+    expect(rule(5, 1, true), isTrue); // a fresh fix
+    expect(rule(25, 0.5, false), isTrue); // a still phone queried every 30 s, the frames agree: still localized
+    expect(rule(12, 1, true), isFalse); // 10 s or more and the last frame did not agree
+    expect(rule(4, 3.5, false), isFalse); // more than 3 m walked since the fix
+    expect(rule(null, 0, false), isFalse); // no map fix yet
+    // The engine follows the host's decision exactly (after its 1.5-2 s debounce), whatever its own estimate says.
+    final e = GuidanceEngine(plan);
+    final states = <(double, double?, double, bool)>[
+      for (var t = 0.0; t < 20; t += 0.2) (t, t, 0.5, false), // fresh enough: localized
+      for (var t = 20.0; t < 40; t += 0.2) (t, 12, 1.0, true), // odometry only
+      for (var t = 40.0; t < 60; t += 0.2) (t, 2, 0.2, false), // localized again
+    ];
+    for (final (t, age, walked, missed) in states) {
+      final loc = LocState(known: true, tracking: true, errorM: 5, probability: 0.99, fixAge: age,
+          localized: rule(age, walked, missed));
+      e.update(t, p3: [2, 0, 0], forward3: [1, 0, 0], level: 0, loc: loc);
+      if (t % 20 > 3) expect(e.certain, loc.localized, reason: 't=$t');
+    }
+  });
+
   test('a destination chosen by voice or tap: the start says the route length after "Starting directions"', () {
     final e = GuidanceEngine(plan)..setRoute(NavRoute.fromJson(lRoute(), plan), 0, announced: true);
     final c = e.update(0, p3: [0, 0, 0], forward3: [1, 0, 0], level: 0, loc: good);

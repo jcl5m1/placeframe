@@ -79,20 +79,23 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
   // Task #319 (user issue 20261129-194809-739075): the tracker stays sure which alignment is right (98-99%) also
   // when no frame agrees with the map for a long time, for example in an area that the map does not cover (44 s and
   // 29 m on 11-29). Then the position comes from odometry only, and the status says so, with no '% sure': the last
-  // map fix is more than _odometryOnlyMetres of walking ago, or older than _odometryOnlySeconds and the last frame
+  // map fix is more than LocalizationRule.odometryOnlyMetres of walking ago, or older than odometryOnlySeconds and the last frame
   // sent did not agree. (While the frames agree, a still phone in the adaptive rate is queried only every 30 s: that
   // stays "Localized".) [mapConfidence]: the map-based confidence, the mean localizer confidence of the last
   // _recentQueries frames sent (0 for a frame that did not agree).
-  static const _recentQueries = 8, _odometryOnlySeconds = 10.0, _odometryOnlyMetres = 3.0;
+  static const _recentQueries = 8; // the odometry-only thresholds: LocalizationRule (lib/guidance.dart)
   final List<double> _recent = [];
   int _missesInRow = 0;
   double get mapConfidence => _recent.isEmpty ? 0 : _recent.reduce((a, b) => a + b) / _recent.length;
   bool get odometryOnly {
     final now = lastPose?.timestamp, t = lastFixT;
     if (confidentAlignment == null) return false;
-    if (t == null || now == null || walkedSinceFix > _odometryOnlyMetres) return true;
-    return now - t >= _odometryOnlySeconds && _missesInRow > 0;
+    return LocalizationRule.odometryOnly(
+        fixAge: t == null || now == null ? null : now - t, walkedSinceFix: walkedSinceFix, lastFrameMissed: _missesInRow > 0);
   }
+
+  // The status line's "Localized", for the spoken directions too (#319: one rule, so the screen and the voice agree).
+  bool get localized => confidentAlignment != null && !odometryOnly;
 
   // 'Localized · map 87% · fix 12 s ago · 3.2 m walked', or 'Odometry only · last map fix 44 s ago, 29 m' (#319);
   // else the status.
@@ -508,6 +511,7 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
     }
     lastPose = p;
     poses++;
+    nav.session?.localized = localized;
     nav.onPose(p.timestamp, p.worldFromCamera, p.trackingOk);
     if (p.tracking != 'normal') return _changed();
     view.addPose(p.worldFromCamera, p.timestamp);
