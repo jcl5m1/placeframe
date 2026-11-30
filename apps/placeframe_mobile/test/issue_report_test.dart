@@ -213,6 +213,44 @@ void main() {
       }
     });
 
+    testWidgets("only trigger words ('feedback feedback', 'report'): asks again; nothing sent (#338)", (tester) async {
+      for (final a in [['feedback feedback'], ['report'], ['feedback', 'feedback feedback']]) {
+        answer = a;
+        asked.clear();
+        await open(tester, IssueReportScreen(reporter: reporter(), micFirst: true, listen: listen));
+        expect(asked, ['What is the problem?', 'What is the problem?'], reason: '$a');
+        expect(find.textContaining('Nothing was heard'), findsOneWidget);
+        await tester.pump(IssueReportScreen.autoSendDelay * 2);
+        expect(sent, isEmpty);
+      }
+    });
+
+    testWidgets("only 'feedback' first, then a real answer: that answer is sent (#338)", (tester) async {
+      final answers = [
+        ['feedback'],
+        ['feedback the map is wrong']
+      ];
+      Future<List<String>> listen2(String q) async {
+        asked.add(q);
+        return answers.removeAt(0);
+      }
+
+      await open(tester, IssueReportScreen(reporter: reporter(), micFirst: true, listen: listen2));
+      expect(asked, ['What is the problem?', 'What is the problem?']);
+      await tester.pump(IssueReportScreen.autoSendDelay);
+      await tester.pumpAndSettle();
+      expect((jsonDecode(sent.single.body) as Map)['text'], 'the map is wrong');
+    });
+
+    testWidgets("typed 'feedback' alone: Send report does not send", (tester) async {
+      await open(tester, IssueReportScreen(reporter: reporter()));
+      await tester.enterText(find.byType(TextField), 'feedback');
+      await tester.tap(find.text('Send report'));
+      await tester.pumpAndSettle();
+      expect(sent, isEmpty);
+      expect(find.text('Write what went wrong first.'), findsOneWidget);
+    });
+
     testWidgets('switch off: no microphone at the start, Speak fills the text without sending', (tester) async {
       await open(tester, IssueReportScreen(reporter: reporter(), listen: listen));
       expect(asked, isEmpty);
