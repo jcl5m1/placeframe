@@ -188,9 +188,10 @@ class PlaceframeApi {
   }
 
   // One frame of a tracked session: the image, its camera and its odometry pose (OpenCV camera axes, sensor image
-  // orientation; the server turns the image upright and accounts for it).
+  // orientation; the server turns the image upright and accounts for it). [positionHint]: the phone's GPS fix
+  // ({latitude, longitude, altitude, horizontal_accuracy}, see positionHint in localization.dart), or none.
   Future<TrackedLocalization> localizeTracked(Uint8List jpeg, Map<String, dynamic> cameraConfig, List<String> mapIds,
-      String sessionId, Pose odomFromCamera) async {
+      String sessionId, Pose odomFromCamera, {Map<String, dynamic>? positionHint}) async {
     final req = http.MultipartRequest('POST', _uri('/localize/track'))
       ..headers.addAll(await _headers())
       ..fields['map_ids'] = jsonEncode(mapIds)
@@ -198,6 +199,7 @@ class PlaceframeApi {
       ..fields['session_id'] = sessionId
       ..fields['odometry_from_camera'] = jsonEncode(odomFromCamera.toTransformJson())
       ..files.add(http.MultipartFile.fromBytes('image', jpeg, filename: 'frame.jpg'));
+    if (positionHint != null) req.fields['position_hint'] = jsonEncode(positionHint);
     final r = await http.Response.fromStream(await _client.send(req));
     if (r.statusCode >= 400) throw ApiException(r.statusCode, r.body);
     return TrackedLocalization(jsonDecode(r.body) as Map<String, dynamic>);

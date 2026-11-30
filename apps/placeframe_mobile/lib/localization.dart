@@ -592,7 +592,10 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
   Future<TrackedLocalization> _localize(ArFrame f) async {
     if (_serverTracks) {
       try {
-        return await api.localizeTracked(f.jpeg, f.cameraConfig, _runningMaps.toList(), _sessionId, f.worldFromCamera);
+        final hint = positionHint(fix, DateTime.now());
+        if (hint == null) _refreshFix();
+        return await api.localizeTracked(f.jpeg, f.cameraConfig, _runningMaps.toList(), _sessionId, f.worldFromCamera,
+            positionHint: hint);
       } on ApiException catch (e) {
         if (e.status != 404 && e.status != 405) rethrow;
         _serverTracks = false;
@@ -606,6 +609,29 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
       if (e.status != 422) rethrow; // 422: no localization in this frame
       return TrackedLocalization.fromSingleFrame(f.worldFromCamera, const []);
     }
+  }
+
+  // A new GPS fix for the position hint of later frames, in the background: a frame never waits for GPS. Only with
+  // the location permission already given (no dialog in the middle of localizing), at most every 30 s.
+  bool _fixing = false;
+  DateTime? _fixTried;
+  void _refreshFix() {
+    final now = DateTime.now();
+    if (Sim.enabled || _fixing || (_fixTried != null && now.difference(_fixTried!).inSeconds < 30)) return;
+    _fixing = true;
+    _fixTried = now;
+    () async {
+      try {
+        final allowed = await Geolocator.checkPermission();
+        if (allowed != LocationPermission.always && allowed != LocationPermission.whileInUse) return;
+        fix = await Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(accuracy: LocationAccuracy.best, timeLimit: Duration(seconds: 15)));
+      } catch (e) {
+        debugPrint('PF: no GPS fix for the position hint: $e');
+      } finally {
+        _fixing = false;
+      }
+    }();
   }
 
   void _onTracked(ArFrame f, TrackedLocalization tr) {
@@ -817,6 +843,23 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
     final room = plan == null || k == null ? null : plan.roomAt(k, P2(p[0], p[2])).room?.spoken;
     return PoiPlace(id, p, level: k, room: room);
   }
+}
+
+// The GPS fix sent with a tracked frame (task #354; the API's position_hint): on a tiled place, a frame without a
+// prediction (the first one, or after the track was lost) is then matched against the tiles near the phone. Only a
+// fix younger than [maxAgeSeconds] and more accurate than [maxAccuracyMetres]; else none (the server's behaviour
+// without a hint).
+Map<String, dynamic>? positionHint(Position? fix, DateTime now,
+    {double maxAgeSeconds = 60, double maxAccuracyMetres = 50}) {
+  if (fix == null || fix.accuracy <= 0 || fix.accuracy >= maxAccuracyMetres) return null;
+  final age = now.difference(fix.timestamp).inMilliseconds / 1000;
+  if (age.abs() >= maxAgeSeconds) return null;
+  return {
+    'latitude': fix.latitude,
+    'longitude': fix.longitude,
+    'altitude': fix.altitude,
+    'horizontal_accuracy': fix.accuracy,
+  };
 }
 
 // Android needs the runtime camera permission before ARCore opens the camera; on iOS ARKit asks for it itself.
