@@ -6,6 +6,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -45,6 +46,11 @@ class Voice(private val activity: Activity) : EventChannel.StreamHandler, TextTo
 
     companion object {
         const val LISTEN_REQUEST = 4301
+        const val LISTEN_SILENCE_MS = 2500L // silence before the recognizer ends the phrase
+        const val LISTEN_MINIMUM_MS = 3000L
+        const val CHIME_VOLUME = 80 // of 100
+        const val CHIME_MS = 150
+        const val CHIME_LEAD_MS = 250L // chime, then the dialog opens
     }
 
     init {
@@ -173,13 +179,23 @@ class Voice(private val activity: Activity) : EventChannel.StreamHandler, TextTo
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_PROMPT, call.argument<String>("prompt") ?: "Where to?")
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                    // Wait longer before the end of speech (user note 11-29: it stopped listening too soon). The
+                    // recognizer may ignore these hints; they are the documented way to ask for it.
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, LISTEN_SILENCE_MS)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, LISTEN_SILENCE_MS)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, LISTEN_MINIMUM_MS)
                 }
-                try {
-                    activity.startActivityForResult(intent, LISTEN_REQUEST)
-                } catch (e: Exception) {
-                    pendingListen = null
-                    result.error("no_recognizer", "No speech recognition on this phone", null)
-                }
+                // A chime says the microphone opens (user note 11-29); the dialog opens after it, so the chime is
+                // not heard by the microphone.
+                chime(ToneGenerator.TONE_PROP_BEEP)
+                Handler(Looper.getMainLooper()).postDelayed({
+                    try {
+                        activity.startActivityForResult(intent, LISTEN_REQUEST)
+                    } catch (e: Exception) {
+                        pendingListen = null
+                        result.error("no_recognizer", "No speech recognition on this phone", null)
+                    }
+                }, CHIME_LEAD_MS)
             }
             else -> result.notImplemented()
         }
@@ -190,11 +206,22 @@ class Voice(private val activity: Activity) : EventChannel.StreamHandler, TextTo
         if (requestCode != LISTEN_REQUEST) return false
         val r = pendingListen ?: return true
         pendingListen = null
+        chime(ToneGenerator.TONE_PROP_ACK) // the microphone closed
         val texts = if (resultCode == Activity.RESULT_OK) {
             data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) ?: arrayListOf()
         } else arrayListOf<String>()
         r.success(texts)
         return true
+    }
+
+    private fun chime(tone: Int) {
+        try {
+            val g = ToneGenerator(AudioManager.STREAM_MUSIC, CHIME_VOLUME)
+            g.startTone(tone, CHIME_MS)
+            Handler(Looper.getMainLooper()).postDelayed({ g.release() }, CHIME_MS + 200L)
+        } catch (e: RuntimeException) {
+            // No tone generator (rare): the dialog still opens.
+        }
     }
 
     private fun vibrator(): Vibrator? = if (Build.VERSION.SDK_INT >= 31) {
