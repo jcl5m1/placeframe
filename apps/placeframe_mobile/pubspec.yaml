@@ -43,6 +43,8 @@ dependencies:
   permission_handler: ^13.0.2
   flutter_appauth: ^13.0.0
   device_info_plus: ^13.3.0
+  qr_flutter: ^4.1.0
+  screen_brightness: ^2.1.12
 
 dev_dependencies:
   flutter_test:
