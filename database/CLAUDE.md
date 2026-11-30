@@ -54,3 +54,12 @@ sqlacodegen renders array columns as `mapped_column(ARRAY(Double(...)))`, but th
 The custom generator in `build/src/build_scripts/placeframe/sqlacodegen_generator.py` intercepts `ARRAY` columns in `render_column_type()` and emits `ARRAY[<python_type>](<inner>)` — pyright back-infers the inner type from `ARRAY`'s `_T`. One narrow `cast(TypeEngine[Any], coltype.item_type)` at the seam (item_type is itself typed `TypeEngine[Unknown]`); generated file ships clean. No suppressions added.
 
 If a future migration adds another typed-array column, the generator handles it automatically.
+
+## `access` schema (image access log)
+
+`02_schemas.sql` and `50_access_image_reads.sql` declare `access.image_reads`, the append-only log of image byte reads written by the image access service (a separate deployment that creates the table with `CREATE ... IF NOT EXISTS`). It is declared here so pg-schema-diff sees it as desired state; an undeclared schema makes every migration plan `DROP TABLE access.image_reads` + `DROP SCHEMA access`, which the hazard list blocks, so the migrator fails.
+
+- **Keep the declaration identical to the live table.** The plan against the live database must be empty for `access`. Any change to the table goes here first, and into the service's own DDL to match.
+- **Roles and grants are not here.** The insert-only role `image_access` and its `USAGE`/`INSERT` grants are created by the service's setup as the postgres admin; pg-schema-diff does not manage privileges.
+- **Ownership.** On a database where the service created the table first, `access` and `image_reads` are owned by `postgres`, and the migrator (connecting as `<db>_owner`) cannot `ALTER` them. A migration that changes this table needs the owner transferred to `<db>_owner` first. On a fresh database the migrator creates them and `<db>_owner` owns them.
+- **No datamodels.** `generate-datamodels` reflects only `public` and `auth`; nothing in `packages/generated/` covers `access`.
