@@ -34,7 +34,19 @@ from scipy.spatial.transform import Rotation
 #     app sends frames in bursts about 30 s apart, and the phone's odometry can re-anchor in a gap without a step that
 #     _predict sees; then the first strong fix after the gap is a correct relocalization;
 #   - the shown one is not established: fewer than ESTABLISHED_FIXES fixes, or 2 fixes and none of
-#     ESTABLISHED_CONFIDENCE (the first lock follows the most probable hypothesis at once).
+#     ESTABLISHED_CONFIDENCE (the first lock follows the most probable hypothesis at once);
+#   - the shown one is stale (no fix since the last frame gap, GAP_S) and the other one agreed with
+#     STALE_SWITCH_FRAMES frames and has a fix of STALE_CONFIDENCE.
+#
+# After a frame gap (task #347): in the gaps between bursts, the phone's odometry often turns its world frame (on
+# 11-29: 9 of 24 pairs of strong fixes on the two sides of a gap differ by more than 15 deg, 7 by more than 1 m; in a
+# burst 8 of 109, most of them false matches). The turn is about the phone, so the old alignment is near the truth
+# at first and goes wrong as the phone moves. In session e32f09f7 the shown alignment was 1-3 m wrong for 3.5 minutes
+# (21:08:48-21:12:12Z): the phone was still at a place with few matches; the only correct frames (62 and 63 inliers)
+# were too weak for the rules above, a seed started at MIN_UNKNOWN, and the confident request retrieved only 6
+# images near the wrong prediction (the 62-inlier image was not in them). Thus a stale shown hypothesis (no fix
+# since the last gap) is not confident, seeds from candidates of STALE_CONFIDENCE start at STALE_UNKNOWN, and
+# the switch rule above applies. A gap is not a re-anchor: the shown one stays until a fix shows the new alignment.
 # The shown hypothesis is not dropped while it is shown, and its own probability is returned (it falls while the
 # other one gets support, so the client sees the doubt).
 
@@ -66,6 +78,14 @@ HOLD_S = 10.0
 STRONG_CONFIDENCE = 0.5  # about 100 inliers
 ESTABLISHED_FIXES = 3
 ESTABLISHED_CONFIDENCE = 0.9  # about 600 inliers
+# After a frame gap (task #347, the rule at the top of this file). On the 39 tracked sessions of 11-29 (offline replay):
+# GAP_S 5 gave 2 wrong jumps (frames 5 s apart in one burst), 10-15 none, 20 one relocalization less. STALE_UNKNOWN
+# 0.05-0.2 gave the same result. Without one of the three changes (STALE_UNKNOWN 0.01, STALE_SWITCH_FRAMES 0 or 3,
+# STALE_CONFIDENCE 0.4) the fix in e32f09f7 does not come; STALE_CONFIDENCE 0.2 delayed one relocalization by 3.6 s.
+GAP_S = 10.0  # no frame for this time: a gap, the odometry can re-anchor in it
+STALE_UNKNOWN = 0.1  # the start probability of a seed from a candidate of STALE_CONFIDENCE while the shown one is stale
+STALE_SWITCH_FRAMES = 2  # 0: off
+STALE_CONFIDENCE = 0.3  # about 50 inliers
 
 
 @dataclass
@@ -109,6 +129,11 @@ class Tracker:
     shown: Hypothesis | None = None
     switches: int = 0  # changes of the shown hypothesis after the first lock
     held: int = 0  # frames in which a more probable hypothesis was not shown
+    gap_end: float | None = None  # time of the first frame after the last frame gap (GAP_S)
+
+    def stale(self, h: Hypothesis | None) -> bool:
+        """True if `h` has no fix since the last frame gap: the odometry can have re-anchored, so `h` can be wrong."""
+        return h is not None and self.gap_end is not None and (h.last_fix is None or h.last_fix < self.gap_end)
 
     @property
     def best(self) -> Hypothesis | None:
@@ -124,7 +149,11 @@ class Tracker:
     @property
     def confident(self) -> bool:
         best = self.best
-        return best is not None and best.probability >= CONFIDENT_PROBABILITY and best.fixes >= 3
+        # A stale track is not confident: the localizer then retrieves the full RETRIEVAL_TOP_K images (tracked.py), not
+        # only the images near a prediction that can be wrong after a re-anchor.
+        return (
+            best is not None and best.probability >= CONFIDENT_PROBABILITY and best.fixes >= 3 and not self.stale(best)
+        )
 
     def predicted_map_from_camera(self, odom_from_camera: Matrix4, min_probability: float = 0.5) -> Matrix4 | None:
         best = self.best
@@ -136,6 +165,7 @@ class Tracker:
         self.last_seen = monotonic()
         self._predict(odom_from_camera[:3, 3], self.last_seen if now is None else now)
         clutter = 1 / MAP_VOLUME_M3
+        stale = self.stale(self.best)
         selected: dict[int, Candidate] = {}
         likelihoods: list[float] = []
         for h in self.hypotheses:
@@ -179,7 +209,10 @@ class Tracker:
                 Hypothesis(
                     odom_from_camera @ np.linalg.inv(c.map_from_camera),
                     _measurement_variance(c.confidence),
-                    self.unknown * clutter * p * scale,
+                    (max(self.unknown, STALE_UNKNOWN) if stale and c.confidence >= STALE_CONFIDENCE else self.unknown)
+                    * clutter
+                    * p
+                    * scale,  # after a gap, a good candidate starts from more than MIN_UNKNOWN
                     last_fix=self.last_time,
                     strongest=c.confidence,
                 ),
@@ -217,7 +250,11 @@ class Tracker:
         )
         if kept is None or top is None or top is kept or not established:
             self.shown = top
-        elif top.streak >= SWITCH_FRAMES or (not recent and top.strongest >= STRONG_CONFIDENCE):
+        elif (
+            top.streak >= SWITCH_FRAMES
+            or (not recent and top.strongest >= STRONG_CONFIDENCE)
+            or self._stale_switch(kept, top)
+        ):
             self.shown = top
             self.switches += 1
         else:
@@ -225,12 +262,18 @@ class Tracker:
             self.held += 1
         return self.shown
 
+    # The shown one is stale and the other one has STALE_SWITCH_FRAMES agreeing frames and a fix of STALE_CONFIDENCE.
+    def _stale_switch(self, kept: Hypothesis, top: Hypothesis) -> bool:
+        return self.stale(kept) and 0 < STALE_SWITCH_FRAMES <= top.streak and top.strongest >= STALE_CONFIDENCE
+
     def _predict(self, position: Vector3, now: float) -> None:
         if self.last_odom_position is not None and self.last_time is not None:
             moved = float(np.linalg.norm(position - self.last_odom_position))
             speed = moved / max(now - self.last_time, 0.05)
             jumped = moved > JUMP_MIN_M and speed > JUMP_SPEED_M_S
             self.jumps += jumped
+            if now - self.last_time > GAP_S:
+                self.gap_end = now
             for h in self.hypotheses:
                 h.variance += moved**2 if jumped else DRIFT_M2_PER_M * moved
                 h.reanchoring = h.reanchoring or jumped
@@ -270,6 +313,13 @@ class Tracker:
             same.last_fix = max((t for t in (same.last_fix, h.last_fix) if t is not None), default=None)
             merged_into[id(h)] = same
         kept = [h for h in kept if h.probability >= MIN_HYPOTHESIS_PROBABILITY or h is self.shown]
+        # A hypothesis with a strong fix goes before the ones with only weak fixes (task #345). Before, the list was cut
+        # by probability alone. On 11-29 22:23Z the camera pointed at the floor for 2 minutes after an app restart: 8
+        # hypotheses of 4-7 inliers filled the list, "unknown" fell to MIN_UNKNOWN, and a new seed (at most
+        # MIN_UNKNOWN × 0.75) was less probable than all 8, so 10 later frames of 140-676 inliers in the kitchen were
+        # cut at once and gave no fix in 3 minutes of walking. Weak candidates are not changed: they do not take a
+        # place from a hypothesis that is more probable.
+        kept.sort(key=lambda h: h.strongest < STRONG_CONFIDENCE)  # stable: by probability in each group
         if any(h is self.shown for h in kept[MAX_HYPOTHESES:]):
             kept = [h for h in kept if h is not self.shown][: MAX_HYPOTHESES - 1] + [self.shown]
         self.hypotheses = kept[:MAX_HYPOTHESES]

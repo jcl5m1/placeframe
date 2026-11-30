@@ -1,7 +1,7 @@
 from math import cos, sin
 
 import numpy as np
-from src.tracker import Candidate, Matrix4, Tracker
+from src.tracker import MAX_HYPOTHESES, Candidate, Matrix4, Tracker
 
 TRUTH = np.array([[cos(0.7), 0, sin(0.7), 3], [0, 1, 0, 0.2], [-sin(0.7), 0, cos(0.7), -5], [0, 0, 0, 1]])
 
@@ -123,6 +123,73 @@ def test_a_fix_of_the_shown_alignment_restarts_the_count_of_the_other_one() -> N
         tracker.update(_odom(i), candidates, now=float(i))
         best = tracker.best
         assert best is not None and _error(best.odom_from_map, _odom(i)) < 0.2
+    assert tracker.switches == 0
+
+
+# Task #345: after an app restart the camera pointed at the floor for 2 minutes (11-29 22:23Z). Weak wrong matches
+# filled the hypothesis list and "unknown" fell to its floor; later strong matches were cut at once and gave no fix.
+def test_strong_matches_after_many_weak_wrong_ones_give_a_fix() -> None:
+    rng = np.random.default_rng(9)
+    tracker = Tracker()
+    for i in range(60):  # the floor: weak wrong matches (4-7 inliers)
+        tracker.update(_odom(0), [_wrong(rng, 0.03), _wrong(rng, 0.03)], now=float(i))
+    for i in range(60, 64):  # the phone is raised: first some moderate wrong matches (26-86 inliers)
+        tracker.update(_odom(0), [_wrong(rng, 0.3)], now=float(i))
+    assert len(tracker.hypotheses) == MAX_HYPOTHESES
+    for i in range(64, 67):  # then strong correct ones
+        tracker.update(_odom(i - 64), [_correct(_odom(i - 64), rng, 0.75)], now=float(i))
+    best = tracker.best
+    assert best is not None and best.probability > 0.9
+    assert _error(best.odom_from_map, _odom(2)) < 0.15
+
+
+# Task #347: in a gap between bursts the phone's odometry can turn its world frame about the phone (session e32f09f7
+# on 11-29: 1-3 m wrong for 3.5 minutes; the correct frames after the gap had 62 and 63 inliers).
+def _turned_about(odom: Matrix4, angle: float) -> Matrix4:
+    """odometry-new-from-odometry-old: a turn of `angle` about the vertical axis through the phone at `odom`."""
+    turn = np.array([[cos(angle), 0, sin(angle), 0], [0, 1, 0, 0], [-sin(angle), 0, cos(angle), 0], [0, 0, 0, 1.0]])
+    to_phone = np.eye(4)
+    to_phone[:3, 3] = odom[:3, 3]
+    return to_phone @ turn @ np.linalg.inv(to_phone)
+
+
+def test_after_a_frame_gap_two_moderate_fixes_of_a_turned_odometry_give_the_new_alignment() -> None:
+    rng = np.random.default_rng(10)
+    tracker = _established(rng)
+    assert tracker.confident
+    reanchor = _turned_about(_odom(19), 1.9)  # 110 deg, as in e32f09f7 21:08:07-21:08:37Z
+    new_truth = reanchor @ TRUTH
+    tracker.update(reanchor @ _odom(20), [_wrong(rng, 0.04)], now=50.0)  # first frame after a 30 s gap: no fix
+    assert not tracker.confident  # stale: the next request retrieves the full set of images
+    best = tracker.best
+    assert best is not None and _error(best.odom_from_map, reanchor @ _odom(20)) < 0.3  # not changed by the gap alone
+    for i in (21, 22):  # 62 and 63 inliers
+        tracker.update(reanchor @ _odom(i), [_at(new_truth, reanchor @ _odom(i), 0.37)], now=50.0 + i - 20)
+    best = tracker.best
+    assert best is not None and best.probability > 0.8
+    assert _error(best.odom_from_map, reanchor @ _odom(22), new_truth) < 0.15
+    assert tracker.switches == 1
+
+
+def test_after_a_frame_gap_and_a_fix_of_the_shown_alignment_a_short_wrong_burst_is_held() -> None:
+    rng = np.random.default_rng(11)
+    tracker = _established(rng)
+    tracker.update(_odom(20), [_correct(_odom(20), rng, 0.6)], now=50.0)  # after the gap the shown one has a fix
+    assert tracker.confident
+    for i in (21, 22):  # then the same moderate wrong pose twice
+        tracker.update(_odom(i), [_at(OTHER, _odom(i), 0.37)], now=50.0 + i - 20)
+        best = tracker.best
+        assert best is not None and _error(best.odom_from_map, _odom(i)) < 0.15
+    assert tracker.switches == 0
+
+
+def test_after_a_frame_gap_two_weak_wrong_matches_do_not_take_the_shown_alignment() -> None:
+    rng = np.random.default_rng(12)
+    tracker = _established(rng)
+    for i in (20, 21):  # after the gap no fix, the same weak wrong pose (about 35 inliers) twice
+        tracker.update(_odom(i), [_at(OTHER, _odom(i), 0.2)], now=30.0 + i)
+        best = tracker.best
+        assert best is not None and _error(best.odom_from_map, _odom(i)) < 0.15
     assert tracker.switches == 0
 
 
