@@ -479,13 +479,13 @@ class Runner:
     def wait_certain(self, i: int, timeout: float = 60) -> dict | None:
         return self.log.wait(i, lambda e: e["ev"] == "certain" and e["certain"], timeout)
 
-    def speak_destination(self, phrase: str) -> None:
+    def speak_destination(self, phrase: str, label: str = "Get directions") -> None:
         # Voice first (tasks #285, #318): "Get directions" on the Localize tab asks where to go and listens.
         mic = say_into_mic(phrase, self.out, write=False)
         mic_empty()  # see mic_empty: the phrase is written once the microphone is open
         self.mic_open.arm()
-        if not self.tap_retry("Get directions"):
-            raise RuntimeError("no Get directions button")
+        if not self.tap_retry(label):
+            raise RuntimeError(f"no {label} button")
         if self.mic_open.opened.wait(15):
             time.sleep(0.3)
         else:
@@ -493,11 +493,16 @@ class Runner:
         _mic(mic)
 
     def choose_from_list(self, label: str) -> str | None:
-        # Task #318: "Get directions" listens first; when nothing is heard, the list of places opens.
+        # Task #318: "Get directions" listens first; when the speech dialog is closed (Back, as a user does) with
+        # nothing heard, the list of places opens.
         i = self.log.mark()
         mic_silence()
+        self.mic_open.arm()
         if not self.tap_retry("Get directions"):
             raise RuntimeError("no Get directions button")
+        self.mic_open.opened.wait(15)
+        time.sleep(1.0)
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
         if not self.log.wait(i, lambda e: e["ev"] == "listen_result", 30):
             raise RuntimeError("Get directions did not listen")
         time.sleep(1.5)
@@ -631,6 +636,42 @@ def t_menus_keep_tracking(rn: Runner):
         ("'Where am I?' after coming back says the room", bool(cue and "You are" in cue["text"]),
          cue["text"] if cue else "no cue"),
     ], ev, (a, rn.speaker.offset()))
+
+
+def t_voice_help(rn: Runner):
+    """Task #318: the big microphone button; 'What can you do?' says the commands, 'Take me to the sofa' starts
+    directions."""
+    pois = {LAKEHOUSE: test_pois(LAKEHOUSE)}
+    i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}},
+                  pois)
+    a = rn.speaker.offset()
+    cert = rn.wait_certain(i)
+    rn.log.wait(i, lambda e: e["ev"] == "pois" and e["names"], 20)
+    rn.speak_destination("What can you do?", label="Microphone")
+    help_cmd = rn.log.wait(i, lambda e: e["ev"] == "voice_command", 30)
+    mic_silence()
+    cue = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith("You can say"), 5)
+    if cue:
+        rn.log.wait(i, lambda e: e["ev"] == "tts_done" and e["id"] == cue["id"], 40)
+    j = rn.log.mark()
+    rn.speak_destination("Take me to the sofa.", label="Microphone")
+    go_cmd = rn.log.wait(j, lambda e: e["ev"] == "voice_command", 30)
+    mic_silence()
+    match = rn.log.wait(j, lambda e: e["ev"] == "match", 5)
+    started = rn.log.wait(j, lambda e: e["ev"] == "destination", 20)
+    time.sleep(2)
+    rn.tap_retry("Stop directions")
+    time.sleep(2)
+    ev = rn.log.since(i)
+    rn.record("voice_help", [
+        ("position certain", cert is not None, f"t={cert['t']:.1f} s" if cert else "never"),
+        ("'What can you do?' is the help command", bool(help_cmd and help_cmd["kind"] == "help"),
+         json.dumps(help_cmd["phrases"]) if help_cmd else "no command"),
+        ("the commands are said", cue is not None, cue["text"][:120] if cue else "no cue"),
+        ("'Take me to the sofa' starts directions to the sofa",
+         bool(go_cmd and go_cmd["kind"] == "goTo" and match and match.get("label") == "sofa" and started),
+         f"{go_cmd and go_cmd['kind']} {go_cmd and go_cmd['text']} -> {match and match.get('label')}"),
+    ], ev, (a, rn.speaker.offset()), extra={"pois": pois[LAKEHOUSE]})
 
 
 def t_poi_list(rn: Runner):
@@ -842,7 +883,7 @@ def t_startup(rn: Runner, log: Log):
     ], log.since(i), None)
 
 
-TESTS = ["startup", "session", "where_am_i", "menus_keep_tracking", "poi_list", "stt_room", "stt_poi", "stt_stairs",
+TESTS = ["startup", "session", "where_am_i", "menus_keep_tracking", "voice_help", "poi_list", "stt_room", "stt_poi", "stt_stairs",
          "walked_lakehouse",
          "walked_fairhills_stairs"]
 
@@ -858,6 +899,7 @@ def run_tests(rn: Runner, log: Log, only: set[str] | None):
         ("session", lambda: t_session(rn)),
         ("where_am_i", lambda: t_where_am_i(rn)),
         ("menus_keep_tracking", lambda: t_menus_keep_tracking(rn)),
+        ("voice_help", lambda: t_voice_help(rn)),
         ("poi_list", lambda: t_poi_list(rn)),
         ("stt_room", lambda: t_stt(rn, "stt_room_bathroom", LAKEHOUSE, lh_start, "bathroom", "bathroom", "room")),
         ("stt_poi", lambda: t_stt(rn, "stt_poi_sofa", LAKEHOUSE, lh_start, "Take me to the sofa.", "sofa", "poi")),
