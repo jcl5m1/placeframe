@@ -9,6 +9,7 @@ import 'config.dart';
 import 'geo.dart';
 import 'guidance.dart';
 import 'poi.dart';
+import 'poi_view.dart';
 import 'sim.dart';
 import 'spoken_place.dart';
 import 'voice.dart';
@@ -424,13 +425,16 @@ class NavigationController extends ChangeNotifier {
       said = await speaker.ask(Cue(speaker.now, CueKind.info, 'Where would you like to go?', priority: 3, key: 'ask'),
           prompt: 'Where would you like to go?');
     } catch (_) {
-      const text = 'Speech recognition is not available on this phone.';
+      const text = NavigationButtons.noRecognizer;
       speaker.say(Cue(speaker.now, CueKind.info, text, priority: 3));
       return text;
     }
     if (said.isEmpty) return '';
     return _resolve(said, retry: true);
   }
+
+  // A spoken destination from another voice input (the microphone button, lib/voice_command.dart).
+  Future<String?> resolveSpoken(List<String> said) => _resolve(said, retry: true);
 
   // Natural language first (lib/spoken_place.dart), then an exact name, then the clearly best fuzzy match; else 2-3
   // spoken suggestions and the answer at once, by voice; nothing here needs the screen (user, device tests
@@ -610,9 +614,12 @@ class NavigationController extends ChangeNotifier {
   }
 }
 
-// The directions panel at the top of the Localize screen.
-class NavigationPanel extends StatelessWidget {
-  const NavigationPanel({super.key, required this.nav});
+// The directions on the Localize tab (task #318): the state lines below the tracking status ([NavigationStatus]),
+// and the big buttons below the microphone ([NavigationButtons]): "Where am I?", and "Get directions", which is
+// "Stop directions" while there is a destination. "Get directions" asks by voice; when nothing is heard (the
+// dialog was closed, or no speech recognition) the list of rooms and points opens.
+class NavigationStatus extends StatelessWidget {
+  const NavigationStatus({super.key, required this.nav});
   final NavigationController nav;
 
   @override
@@ -622,62 +629,60 @@ class NavigationPanel extends StatelessWidget {
       listenable: nav,
       builder: (context, _) {
         final last = nav.speaker.history.firstOrNull;
-        Widget big(IconData icon, String label, String hint, VoidCallback? onPressed) => Semantics(
-              hint: hint,
-              child: FilledButton.tonalIcon(
-                style: FilledButton.styleFrom(minimumSize: const Size(0, 56), textStyle: theme.textTheme.titleMedium?.copyWith(fontSize: 14.5), padding: const EdgeInsets.symmetric(horizontal: 14)),
-                onPressed: onPressed,
-                icon: Icon(icon),
-                label: Text(label, maxLines: 1, softWrap: false, overflow: TextOverflow.fade),
-              ),
-            );
-        return Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              // The state changes rarely; TalkBack reads it when it changes.
-              Semantics(
-                liveRegion: true,
-                child: Text(nav.status, style: theme.textTheme.titleLarge),
-              ),
-              if (nav.remaining.isNotEmpty) Text(nav.remaining, style: theme.textTheme.titleMedium),
-              if (last != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Semantics(label: 'Last instruction: $last', excludeSemantics: true,
-                      child: Text(last, style: theme.textTheme.bodyLarge)),
-                ),
-              if (nav.error != null) Text(nav.error!, style: TextStyle(color: theme.colorScheme.error)),
-              const SizedBox(height: 8),
-              // Voice first (task #285): one tap to say where to go; the list is next to it.
-              big(Icons.mic, 'Speak a destination', 'Opens the speech dialog: say a room or one of your points',
-                  nav.ready ? nav.speakDestination : null), // what it says shows as the last instruction
-              for (final d in nav.suggestions)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: big(Icons.help_outline, 'Did you mean ${d.label}?', 'Starts directions', () => nav.go(d)),
-                ),
-              const SizedBox(height: 8),
-              big(Icons.place, nav.destination == null ? 'Choose destination' : 'Change destination',
-                  'Opens the list of rooms, or speak a room name', nav.ready
-                      ? () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DestinationScreen(nav: nav)))
-                      : null),
-              const SizedBox(height: 8),
-              Row(children: [
-                Expanded(child: big(Icons.my_location, 'Where am I?', 'Says the room you are in', nav.ready ? nav.whereAmI : null)),
-                const SizedBox(width: 8),
-                Expanded(child: big(Icons.replay, 'Repeat', 'Says the next instruction again', nav.guiding ? nav.repeat : null)),
-              ]),
-              if (nav.destination != null) ...[
-                const SizedBox(height: 8),
-                big(Icons.close, 'Stop directions', 'Stops the spoken directions', nav.stopRoute),
-              ],
-            ]),
-          ),
-        );
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          // The state changes rarely; TalkBack reads it when it changes.
+          Semantics(liveRegion: true, child: Text(nav.status, style: theme.textTheme.titleMedium)),
+          if (nav.remaining.isNotEmpty) Text(nav.remaining, style: theme.textTheme.titleMedium),
+          if (last != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Semantics(label: 'Last instruction: $last', excludeSemantics: true,
+                  child: Text(last, style: theme.textTheme.bodyLarge)),
+            ),
+          if (nav.error != null) Text(nav.error!, style: TextStyle(color: theme.colorScheme.error)),
+        ]);
       },
     );
   }
+}
+
+class NavigationButtons extends StatelessWidget {
+  const NavigationButtons({super.key, required this.nav});
+  final NavigationController nav;
+
+  Future<void> _getDirections(BuildContext context) async {
+    final r = await nav.speakDestination();
+    if (r == null || !context.mounted) return; // directions are starting
+    if (r.isNotEmpty && r != noRecognizer) return; // a question was said; the suggestion buttons show
+    if (r.isEmpty && nav.voice.lastWasFeedback) return;
+    nav.speaker.say(Cue(nav.speaker.now, CueKind.info, 'Here is the list of places.', priority: 3));
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DestinationScreen(nav: nav)));
+  }
+
+  static const noRecognizer = 'Speech recognition is not available on this phone.';
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: nav,
+        builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          PoiButton(icon: Icons.my_location, label: 'Where am I?', hint: 'Says the room you are in and what is ahead',
+              onPressed: nav.ready ? nav.whereAmI : null, large: true),
+          const SizedBox(height: 12),
+          if (nav.destination != null)
+            PoiButton(icon: Icons.close, label: 'Stop directions', hint: 'Stops the spoken directions',
+                onPressed: nav.stopRoute, large: true)
+          else
+            PoiButton(icon: Icons.directions_walk, label: 'Get directions',
+                hint: 'Asks where you want to go. Say a room or one of your points',
+                onPressed: nav.ready ? () => _getDirections(context) : null, large: true),
+          for (final d in nav.suggestions)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: PoiButton(icon: Icons.help_outline, label: 'Did you mean ${d.label}?', hint: 'Starts directions',
+                  onPressed: () => nav.go(d)),
+            ),
+        ]),
+      );
 }
 
 // Where to: speak a room name, or pick one from the list (nearest first; one entry per room).

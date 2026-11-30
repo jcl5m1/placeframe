@@ -480,12 +480,12 @@ class Runner:
         return self.log.wait(i, lambda e: e["ev"] == "certain" and e["certain"], timeout)
 
     def speak_destination(self, phrase: str) -> None:
-        # Voice first (task #285): "Speak a destination" is on the Localize tab itself.
+        # Voice first (tasks #285, #318): "Get directions" on the Localize tab asks where to go and listens.
         mic = say_into_mic(phrase, self.out, write=False)
         mic_empty()  # see mic_empty: the phrase is written once the microphone is open
         self.mic_open.arm()
-        if not self.tap_retry("Speak a destination"):
-            raise RuntimeError("no Speak a destination button")
+        if not self.tap_retry("Get directions"):
+            raise RuntimeError("no Get directions button")
         if self.mic_open.opened.wait(15):
             time.sleep(0.3)
         else:
@@ -493,9 +493,14 @@ class Runner:
         _mic(mic)
 
     def choose_from_list(self, label: str) -> str | None:
-        if not self.tap_retry("Choose destination"):
-            raise RuntimeError("no Choose destination button")
-        time.sleep(1.0)
+        # Task #318: "Get directions" listens first; when nothing is heard, the list of places opens.
+        i = self.log.mark()
+        mic_silence()
+        if not self.tap_retry("Get directions"):
+            raise RuntimeError("no Get directions button")
+        if not self.log.wait(i, lambda e: e["ev"] == "listen_result", 30):
+            raise RuntimeError("Get directions did not listen")
+        time.sleep(1.5)
         return self.tap_retry(label)
 
     def record(self, name: str, checks: list[tuple[str, bool, str]], events: list[dict], audio: tuple[int, int] | None,

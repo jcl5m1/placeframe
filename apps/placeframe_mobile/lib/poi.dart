@@ -446,7 +446,7 @@ class PoiSpeech {
 
   // "You have 2 points: kitchen sink, 3 metres away; front door, 12 metres away."
   static String list(List<Poi> pois, {List<double>? here}) {
-    if (pois.isEmpty) return '${count(0)} Tap "Add point" to save one.';
+    if (pois.isEmpty) return '${count(0)} Tap "Add a point" to save one.';
     final sorted = List.of(pois);
     if (here != null) sorted.sort((a, b) => a.distanceTo(here).compareTo(b.distanceTo(here)));
     final items = [

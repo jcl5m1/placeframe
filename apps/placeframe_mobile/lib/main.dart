@@ -25,6 +25,7 @@ import 'sim.dart';
 import 'test_guide.dart';
 import 'tests_card.dart';
 import 'top_down.dart';
+import 'voice_command.dart';
 import 'walk_replay.dart';
 
 Future<void> main() async {
@@ -200,17 +201,25 @@ class _LoginScreenState extends State<LoginScreen> {
 // ------------------------------------------------------------------------------------------------ localize
 
 // The Localize tab: a view of the app's LocalizationSession (lib/localization.dart), which runs whether or not this
-// tab is shown. Voice first (task #285), from the top: does a work item need the user, the voice controls, the
-// top-down view and the status, the standard buttons and the map choice, the details, and at the very bottom
-// "Stop localizing" (task #304: an unusual request, so out of the way). Every control is a labelled button of at
-// least 48 dp.
-class LocalizeScreen extends StatelessWidget {
+// tab is shown. Voice first (tasks #285, #318), from the top: does a work item need the user, the tracking status
+// and the directions state, one big microphone button for every spoken request, the big buttons "Where am I?",
+// "Get directions" (or "Stop directions"), "Add a point" and "List points"; then the Debug section (top-down map,
+// walk replay, map layers, map choice, statistics) and at the very bottom "Stop localizing" (task #304: an unusual
+// request, so out of the way). Every control is a labelled button of at least 48 dp.
+class LocalizeScreen extends StatefulWidget {
   const LocalizeScreen({super.key, required this.session});
   final LocalizationSession session;
 
   @override
+  State<LocalizeScreen> createState() => _LocalizeScreenState();
+}
+
+class _LocalizeScreenState extends State<LocalizeScreen> {
+  late final _commands = VoiceCommands(nav: widget.session.nav, pois: widget.session.pois);
+
+  @override
   Widget build(BuildContext context) {
-    final s = session;
+    final s = widget.session;
     final theme = Theme.of(context);
     // A plain scroll view, not a lazy list: every control is in the accessibility tree, also the ones below the
     // screen (TalkBack and the emulator tests find "Stop localizing" without scrolling first).
@@ -224,14 +233,19 @@ class LocalizeScreen extends StatelessWidget {
             // First: does a work item need the user now (#281)?
             const TestsCard(),
             const SizedBox(height: 8),
-            // Voice controls: Speak a destination, Choose destination, Where am I?, Repeat; then Points by voice.
-            NavigationPanel(nav: s.nav),
-            PoiPanel(actions: s.pois, parts: const {PoiPart.voice}),
+            _TrackingStatus(session: s),
+            NavigationStatus(nav: s.nav),
+            const SizedBox(height: 12),
+            VoiceCommandButton(commands: _commands),
+            const SizedBox(height: 12),
+            NavigationButtons(nav: s.nav),
+            const SizedBox(height: 12),
+            PoiPanel(actions: s.pois),
+            const SizedBox(height: 24),
+            const Divider(),
+            Semantics(header: true, child: Text('Debug', style: theme.textTheme.headlineSmall)),
             const SizedBox(height: 8),
             _LiveView(session: s),
-            const SizedBox(height: 8),
-            // Standard buttons.
-            PoiPanel(actions: s.pois, parts: const {PoiPart.buttons}),
             const SizedBox(height: 8),
             _MapChoice(session: s),
             const SizedBox(height: 8),
@@ -263,7 +277,32 @@ class LocalizeScreen extends StatelessWidget {
   }
 }
 
-// The parts that change with every pose (10 Hz): status, map pose, top-down view, walk replay, layers.
+// The tracking status (10 Hz), just below the work items: green while localized, amber with "Odometry only" while
+// no frame agrees with the map (task #319).
+class _TrackingStatus extends StatelessWidget {
+  const _TrackingStatus({required this.session});
+  final LocalizationSession session;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = session;
+    final theme = Theme.of(context);
+    return ValueListenableBuilder<int>(
+      valueListenable: s.live,
+      builder: (context, _, _) {
+        final status = s.running ? (s.statusLine ?? '') : (s.status ?? 'Not localizing');
+        final color = s.confidentAlignment == null
+            ? (status == 'Error' ? Colors.redAccent : null)
+            : s.odometryOnly
+                ? Colors.amber
+                : Colors.greenAccent;
+        return Text(status, style: theme.textTheme.titleLarge?.copyWith(color: color));
+      },
+    );
+  }
+}
+
+// The debug parts that change with every pose (10 Hz): map pose, top-down view, walk replay, layers.
 class _LiveView extends StatelessWidget {
   const _LiveView({required this.session});
   final LocalizationSession session;
@@ -277,12 +316,8 @@ class _LiveView extends StatelessWidget {
       valueListenable: s.live,
       builder: (context, _, _) {
         final pose = s.lastPose, align = s.confidentAlignment;
-        final ok = align != null;
         final mapPose = align == null || pose == null ? null : align.inverse() * pose.worldFromCamera;
-        final status = s.running ? (s.statusLine ?? '') : (s.status ?? 'Not localizing');
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(status, style: theme.textTheme.titleLarge?.copyWith(
-              color: ok ? Colors.greenAccent : (status == 'Error' ? Colors.redAccent : null))),
           Text(mapPose == null
               ? 'Map pose: -'
               : 'Map pose: ${v3(mapPose.t)} m · heading ${_heading(mapPose).toStringAsFixed(0)}°',
