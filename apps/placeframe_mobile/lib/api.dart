@@ -293,6 +293,18 @@ class PlaceframeApi {
     return _check(r) as Map<String, dynamic>;
   }
 
+  // Renames a room of the map's floor plan (task #344, map-updater PATCH <mapper>/maps/<map id>/rooms/<room id>):
+  // the room's spoken name ("label") becomes [name] for every user of the map. Returns the room ({id, level, name,
+  // label, auto_label}). Throws ApiException (400: bad name, 404: no such room or map) or a network error.
+  Future<Map<String, dynamic>> renameRoom(String mapId, String roomId, String name) async {
+    if (config.mapperUrl.isEmpty) throw ApiException(0, 'No map server is set in Settings.');
+    final r = await _client
+        .patch(Uri.parse('${config.mapperUrl}/maps/${Uri.encodeComponent(mapId)}/rooms/${Uri.encodeComponent(roomId)}'),
+            headers: {...await _headers(), 'Content-Type': 'application/json'}, body: jsonEncode({'name': name}))
+        .timeout(const Duration(seconds: 20));
+    return _check(r) as Map<String, dynamic>;
+  }
+
   // One slice image (PNG), or null.
   Future<Uint8List?> mapSliceImage(String mapId, int k) async {
     final r = await _client.get(Uri.parse('${config.mapperUrl}/maps/$mapId/slices/$k.png'), headers: await _headers());

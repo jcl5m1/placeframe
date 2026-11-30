@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -18,7 +19,7 @@ import 'voice_feedback.dart';
 // A place to walk to: a room of the floor plan (task #61) or a point of interest the user dropped by voice (#78).
 class Destination {
   Destination({required this.label, required this.spoken, required this.level, required this.goal,
-      required this.goalSpec, this.distance, this.kind = 'room', this.room, this.name = ''});
+      required this.goalSpec, this.distance, this.kind = 'room', this.room, this.name = '', this.poiId});
 
   factory Destination.room(RoomTarget t) => Destination(
       label: t.areaName != null ? '${t.areaName} area of ${t.room.label}' : t.room.label,
@@ -36,7 +37,8 @@ class Destination {
   final Map<String, dynamic> goalSpec; // the route's goal
   final double? distance;
   final NavRoom? room;
-  bool get unsure => room != null && room!.confidence < 0.4;
+  final String? poiId; // a point of interest: its id (for Rename)
+  bool get unsure => room?.unsure ?? false;
 }
 
 // A point's name in a sentence: "To the stove, 11 metres", "You have arrived at the stove" (the user says "stove");
@@ -125,6 +127,7 @@ class NavigationController extends ChangeNotifier {
       final k = poi.level ?? session?.levelOf(poi.p3) ?? 0;
       out.add(Destination(
           label: poi.name, spoken: spokenPoi(poi.name), level: k, goal: q, kind: 'poi', name: normalizePoiName(poi.name),
+          poiId: poi.id,
           // The point itself: works with any route service, and with points that are not uploaded yet.
           goalSpec: {'level': k, 'p': [q.x, q.z]},
           distance: h == null ? null : p.distance(h.$1, h.$2, k, q)));
@@ -132,6 +135,92 @@ class NavigationController extends ChangeNotifier {
     out.sort((a, b) => (a.distance ?? 0).compareTo(b.distance ?? 0));
     return out;
   }
+
+  // ---------------------------------------------------------------------------------------------- rename (#344)
+  // A room's new name goes to the map-updater (for every user of the map); a point's name to the phone's list (it
+  // uploads in the background). Both return null when the name is saved, else the problem (also said).
+  late Future<Map<String, dynamic>> Function(String mapId, String roomId, String name) roomRenamer = api.renameRoom;
+  // After a room rename: the top-down view shows the new name ([mapId], room id, name).
+  void Function(String mapId, String roomId, String name)? onRoomRenamed;
+
+  Future<String?> renameRoom(NavRoom room, String name) async {
+    final id = mapId, clean = cleanPoiName(name), before = room.spoken;
+    if (id == null) return _renameProblem(PoiSpeech.noMap);
+    if (clean.isEmpty) return _renameProblem(renameNoName);
+    try {
+      final r = await roomRenamer(id, room.id, clean);
+      room
+        ..label = (r['label'] as String?) ?? clean
+        ..userNamed = true;
+    } on ApiException catch (e) {
+      Sim.event({'ev': 'rename_room_failed', 'room': room.id, 'status': e.status});
+      return _renameProblem(renameFailed(before, e.status == 0 ? e.detail : _renameReason(e)));
+    } catch (e) {
+      Sim.event({'ev': 'rename_room_failed', 'room': room.id, 'error': '$e'});
+      return _renameProblem(renameFailed(before, 'There is no connection to the map server. Try again later.'));
+    }
+    Sim.event({'ev': 'rename_room', 'room': room.id, 'label': room.label});
+    onRoomRenamed?.call(id, room.id, room.label);
+    _sayRenamed(PoiSpeech.renamed(before, room.spoken));
+    notifyListeners();
+    return null;
+  }
+
+  Future<String?> renamePoi(String poiId, String name) async {
+    final id = mapId, clean = cleanPoiName(name);
+    if (id == null) return _renameProblem(PoiSpeech.noMap);
+    if (clean.isEmpty) return _renameProblem(renameNoName);
+    final store = PoiStore.forMap(id), before = store.byId(poiId)?.name;
+    final poi = await store.rename(poiId, clean);
+    if (poi == null) return _renameProblem('This point is gone. It was deleted.');
+    Sim.event({'ev': 'rename_poi', 'id': poiId, 'name': poi.name});
+    _sayRenamed(PoiSpeech.renamed(before ?? poi.name, poi.name));
+    notifyListeners();
+    return null;
+  }
+
+  // The room a spoken rename means: "this room" or "here" is the room the user is in; else the room whose spoken
+  // name is the phrase ("kitchen", "bedroom 2", "the office"), or the only room of that type. Null room: the problem.
+  ({NavRoom? room, String? problem}) roomToRename(String phrase) {
+    final p = plan;
+    if (p == null) return (room: null, problem: 'Renaming a room needs the floor plan of this map.');
+    final said = spokenPlace(phrase), q = said.replaceFirst(RegExp(r'^room\s+(?!\d)'), '');
+    if (RegExp(r"^(?:the\s+)?(?:this(?:\s+room)?|here|current\s+room|room\s+(?:i\s+am|i'm|we\s+are)\s+in)$").hasMatch(said)) {
+      final h = here;
+      final r = h == null ? null : p.roomAt(h.$1, h.$2).room;
+      return r == null
+          ? (room: null, problem: 'I do not know which room you are in. Say the name of the room.')
+          : (room: r, problem: null);
+    }
+    final rooms = [for (final l in p.levels) ...l.rooms];
+    final plain = normalizePoiName(q);
+    final byLabel = rooms.where((r) => normalizePoiName(r.label) == plain).toList();
+    if (byLabel.length == 1) return (room: byLabel.first, problem: null);
+    final byName = byLabel.isNotEmpty ? byLabel : rooms.where((r) => normalizePoiName(r.name) == plain).toList();
+    if (byName.length == 1) return (room: byName.first, problem: null);
+    if (byName.length > 1) {
+      final ex = byName.take(2).map((r) => r.label).join(' or ');
+      return (room: null, problem: 'There are ${byName.length} rooms called $plain. Say the full name, for example $ex.');
+    }
+    return (room: null, problem: null); // not a room
+  }
+
+  static const renameNoName = 'Write a name first.';
+  static String renameFailed(String what, String why) => 'Could not rename $what. $why';
+
+  static String _renameReason(ApiException e) => switch (e.status) {
+        400 => e.detail.endsWith('.') ? e.detail : '${e.detail}.',
+        401 || 403 => 'You cannot change this map.',
+        404 => 'The map server does not know this room. The floor plan was perhaps built again.',
+        _ => 'The map server had a problem. Try again later.',
+      };
+
+  String _renameProblem(String text) {
+    _sayRenamed(text);
+    return text;
+  }
+
+  void _sayRenamed(String text) => speaker.say(Cue(speaker.now, CueKind.info, text, priority: 3, key: 'rename'));
 
   // A /localize/track answer for the frame taken at [t] (AR clock).
   double _probability = 0; // the latest tracker probability (the map confidence, said with verbose speech)
@@ -261,6 +350,21 @@ class NavigationController extends ChangeNotifier {
   List<Destination> destinations() {
     final h = here;
     return [for (final t in plan?.destinations(level: h?.$1, at: h?.$2) ?? const <RoomTarget>[]) Destination.room(t)];
+  }
+
+  // The rooms the floor plan could not name ("room"), to give them a name (task #344); nearest first.
+  List<Destination> unnamedRooms() {
+    final p = plan, h = here;
+    if (p == null) return const [];
+    final out = [
+      for (final l in p.levels)
+        for (final r in l.rooms)
+          if (r.name == 'room' && !r.userNamed)
+            Destination.room(RoomTarget(r, r.goal ?? r.center, 'label',
+                h == null ? null : p.distance(h.$1, h.$2, r.level, r.goal ?? r.center), null))
+    ];
+    out.sort((a, b) => (a.distance ?? a.level.toDouble()).compareTo(b.distance ?? b.level.toDouble()));
+    return out;
   }
 
   // Starts directions to [target] from the current position.
@@ -673,6 +777,9 @@ class NavigationButtons extends StatelessWidget {
 
   static const noRecognizer = 'Speech recognition is not available on this phone.';
 
+  Future<void> openPlaces(BuildContext context) =>
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DestinationScreen(nav: nav)));
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: nav,
@@ -693,6 +800,11 @@ class NavigationButtons extends StatelessWidget {
               child: PoiButton(icon: Icons.help_outline, label: 'Did you mean ${d.label}?', hint: 'Starts directions',
                   onPressed: () => nav.go(d)),
             ),
+          const SizedBox(height: 12),
+          // The list of rooms and points, also to rename them (task #344: users could not find how to rename a room).
+          PoiButton(icon: Icons.meeting_room, label: 'Rooms and places',
+              hint: 'Opens the list. Tap a place for directions, or tap its pencil button to rename it',
+              onPressed: nav.plan != null ? () => openPlaces(context) : null),
         ]),
       );
 }
@@ -740,6 +852,7 @@ class _DestinationScreenState extends State<DestinationScreen> {
     final seen = <String>{};
     final nearest = [for (final t in list) if (seen.add(t.name)) t];
     final others = [for (final t in list) if (!nearest.contains(t)) t];
+    final unnamed = nav.unnamedRooms();
     return Scaffold(
       appBar: AppBar(title: const Text('Destination')),
       body: plan == null
@@ -802,26 +915,70 @@ class _DestinationScreenState extends State<DestinationScreen> {
                 Semantics(header: true, child: Text('All other rooms', style: theme.textTheme.titleMedium)),
                 for (final t in others) _tile(t, plan),
               ],
+              if (unnamed.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Semantics(header: true, child: Text('Rooms without a name', style: theme.textTheme.titleMedium)),
+                for (final t in unnamed) _tile(t, plan),
+              ],
             ]),
     );
   }
 
+  // A room (not an open-plan area of one) or a point can be renamed (task #344).
+  static bool canRename(Destination t) => t.kind == 'poi' ? t.poiId != null : t.room != null && t.goalSpec.containsKey('room');
+
+  // Rename: a text dialog with the current name; the new name is said, a problem shows in the dialog.
+  Future<void> _rename(Destination t) async {
+    final nav = widget.nav, room = t.room;
+    final current = room != null ? room.label : t.label;
+    nav.speaker.say(Cue(nav.speaker.now, CueKind.info, 'Rename $current. Write the new name, then tap Save.',
+        priority: 3, key: 'confirm'));
+    final saved = await showRenameDialog(context,
+        title: 'Rename $current',
+        current: current,
+        save: (name) => room != null ? nav.renameRoom(room, name) : nav.renamePoi(t.poiId!, name));
+    if (saved != null && mounted) setState(() {}); // the list shows the new name
+  }
+
   Widget _tile(Destination t, NavPlan plan) {
     final text = _describe(t, plan, widget.nav.here?.$1);
-    return Semantics(
+    final rename = canRename(t);
+    final tile = Semantics(
       button: true,
       label: text,
-      hint: 'Starts directions',
+      hint: rename ? 'Starts directions. Long press to rename' : 'Starts directions',
       excludeSemantics: true,
       // The tile's own tap is excluded with its semantics: without this, TalkBack's double tap did nothing.
       onTap: () => _choose(t),
+      onLongPress: rename ? () => _rename(t) : null,
+      customSemanticsActions: rename ? {CustomSemanticsAction(label: 'Rename ${t.label}'): () => _rename(t)} : null,
       child: ListTile(
         minTileHeight: 56,
         leading: Icon(t.kind == 'poi' ? Icons.push_pin : Icons.meeting_room),
         title: Text(t.label),
         subtitle: Text(text.substring(t.label.length).replaceFirst(', ', '')),
         onTap: () => _choose(t),
+        onLongPress: rename ? () => _rename(t) : null,
       ),
     );
+    if (!rename) return tile;
+    // A visible button too: a long press is hard to find.
+    return Row(children: [
+      Expanded(child: tile),
+      Semantics(
+        button: true,
+        label: 'Rename ${t.label}',
+        hint: 'Opens a text field with the name',
+        excludeSemantics: true,
+        onTap: () => _rename(t),
+        child: IconButton(
+          iconSize: 28,
+          constraints: const BoxConstraints(minWidth: 56, minHeight: 56),
+          tooltip: 'Rename ${t.label}',
+          icon: const Icon(Icons.edit),
+          onPressed: () => _rename(t),
+        ),
+      ),
+    ]);
   }
 }

@@ -60,6 +60,13 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
       Sim.plan = () => nav.plan;
       Sim.route = () => nav.session?.engine.route;
     }
+    // A room renamed in the list of places (task #344): the top-down view shows the new name.
+    nav.onRoomRenamed = (mapId, roomId, name) {
+      final plan = _floorPlans[mapId];
+      if (plan == null || !PlanRoom.rename(plan, roomId, name)) return;
+      viewRevision++;
+      notifyListeners();
+    };
     WidgetsBinding.instance.addObserver(this);
   }
 

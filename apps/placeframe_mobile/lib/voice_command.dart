@@ -20,7 +20,8 @@ class VoiceCommand {
 
   // The words the commands say aloud (simple English, short).
   static const helpText = 'You can say: Where am I. Take me to the kitchen, or to one of your points. '
-      'Stop directions. Repeat. Add a point, and then its name. List points. Delete or rename a point. '
+      'Stop directions. Repeat. Add a point, and then its name. List points. Delete a point. '
+      'Rename a room or a point, for example: rename bedroom 2 to office. '
       'Or say feedback, and then what to report. The buttons below the microphone do the same.';
   static const notUnderstoodHint = 'Say help to hear what you can say.';
   static String notUnderstood(String phrase) =>
@@ -82,6 +83,9 @@ class VoiceCommand {
     if (_stop.hasMatch(s)) return const VoiceCommand(VoiceCommandKind.stopDirections);
     if (_repeat.hasMatch(s)) return const VoiceCommand(VoiceCommandKind.repeat);
     if (_getDirections.hasMatch(s)) return const VoiceCommand(VoiceCommandKind.getDirections);
+    // "call this room the office", "name this room office": a rename of the room the user is in (task #344).
+    final here = RegExp(r"^(?:call|name)\s+(this\s+room|this|here|the\s+room\s+i(?:\s+am|'m)\s+in)\s+(.+)$").firstMatch(s);
+    if (here != null) return VoiceCommand(VoiceCommandKind.renamePoint, here.group(1)!, here.group(2)!);
     // The points commands before "take me to": "add a point called front door", "list my points".
     final p = PoiCommand.parse(s);
     switch (p.kind) {
@@ -172,7 +176,7 @@ class VoiceCommands {
       case VoiceCommandKind.deletePoint:
         await pois.handle(context, PoiCommand(PoiCommandKind.delete, c.text));
       case VoiceCommandKind.renamePoint:
-        await pois.handle(context, PoiCommand(PoiCommandKind.rename, c.text, c.newName));
+        await rename(context, c.text, c.newName);
       case VoiceCommandKind.unknown:
         // A place name alone ("kitchen", "my bed") starts directions; anything else: how to get help.
         if (nav.ready && (nav.match(said) ?? nav.clearBest(said)) != null) {
@@ -185,6 +189,27 @@ class VoiceCommands {
     if (_hintAfter.contains(c.kind)) {
       nav.speaker.say(Cue(nav.speaker.now, CueKind.info, VoiceCommand.notUnderstoodHint, priority: 1, key: 'hint'));
     }
+  }
+
+  // "rename <name> to <new name>" (task #344): a point with exactly that name, else a room ("this room" is the room
+  // the user is in), else a point with a similar name. The result is said.
+  Future<void> rename(BuildContext context, String name, String newName) async {
+    final store = pois.current;
+    final q = normalizePoiName(name);
+    if (store != null && store.pois.any((p) => normalizePoiName(p.name) == q)) {
+      return pois.handle(context, PoiCommand(PoiCommandKind.rename, name, newName));
+    }
+    final r = nav.roomToRename(name);
+    final room = r.room;
+    if (room != null) {
+      await nav.renameRoom(room, newName);
+      return;
+    }
+    if (r.problem != null) return _say(r.problem!);
+    if (store != null && store.match([name]) != null) {
+      return pois.handle(context, PoiCommand(PoiCommandKind.rename, name, newName));
+    }
+    _say('I did not find a room or a point called $name. Open Rooms and places to see the names.');
   }
 
   static const _hintAfter = {VoiceCommandKind.stopDirections, VoiceCommandKind.repeat, VoiceCommandKind.listPoints};
