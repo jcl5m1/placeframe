@@ -44,9 +44,15 @@ CREATE TABLE camera_profiles (
     DEFAULT gen_random_uuid(),
 
   CONSTRAINT camera_profiles_params_key UNIQUE (tenant_id, params_hash),
-  CONSTRAINT camera_profiles_model CHECK (model IN ('PINHOLE', 'OPENCV', 'OPENCV_FISHEYE')),
+  CONSTRAINT camera_profiles_model CHECK (model IN ('PINHOLE', 'OPENCV', 'OPENCV_FISHEYE', 'DOUBLE_SPHERE', 'UNIFIED')),
   CONSTRAINT camera_profiles_distortion_length CHECK (
-    coalesce(array_length(distortion, 1), 0) = CASE model WHEN 'PINHOLE' THEN 0 ELSE 4 END
+    coalesce(array_length(distortion, 1), 0) = ANY (CASE model
+      WHEN 'PINHOLE' THEN ARRAY[0]
+      WHEN 'OPENCV' THEN ARRAY[4, 5]
+      WHEN 'OPENCV_FISHEYE' THEN ARRAY[4]
+      WHEN 'DOUBLE_SPHERE' THEN ARRAY[2]
+      WHEN 'UNIFIED' THEN ARRAY[5]
+    END)
   ),
   CONSTRAINT camera_profiles_orientation CHECK (orientation IN (
     'TOP_LEFT', 'TOP_RIGHT', 'BOTTOM_RIGHT', 'BOTTOM_LEFT', 'LEFT_TOP', 'RIGHT_TOP', 'RIGHT_BOTTOM', 'LEFT_BOTTOM'

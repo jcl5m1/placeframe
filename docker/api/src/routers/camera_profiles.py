@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from core.camera_config import CameraConfig, CameraModel, ImageOrientation, RECTIFIED_HFOV_DEFAULT_DEG
+from core.camera_config import CAMERA_MODELS, CameraConfig, CameraModel, ImageOrientation, RECTIFIED_HFOV_DEFAULT_DEG
 from datamodels.public_tables import CameraProfile
 from litestar import Request, Response, Router, delete, get, post
 from litestar.di import Provide
@@ -25,19 +25,22 @@ from ..database import get_session
 from ..errors import api_error, is_device
 
 MAX_PROFILES_PER_TENANT = 50
+MAX_SIDE = 16384
 
 
+# The value checks are made in create_camera_profile, so that each refusal has its code: an unknown model is
+# camera_model, a wrong distortion count or a value out of range is camera_params.
 class CameraProfileCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    model: CameraModel
-    width: int = Field(gt=0, le=16384)
-    height: int = Field(gt=0, le=16384)
-    fx: FiniteFloat = Field(gt=0)
-    fy: FiniteFloat = Field(gt=0)
+    model: str
+    width: int
+    height: int
+    fx: FiniteFloat
+    fy: FiniteFloat
     cx: FiniteFloat
     cy: FiniteFloat
     distortion: list[FiniteFloat] = Field(default_factory=list[FiniteFloat])
-    orientation: ImageOrientation = "TOP_LEFT"
+    orientation: str = "TOP_LEFT"
     rectified_hfov_deg: FiniteFloat = RECTIFIED_HFOV_DEFAULT_DEG
 
 
@@ -63,10 +66,18 @@ class CameraProfileRead(BaseModel):
 async def create_camera_profile(
     request: Request[Any, Any, Any], session: AsyncSession, data: CameraProfileCreate
 ) -> Response[CameraProfileRead]:
+    if data.model not in CAMERA_MODELS:
+        raise api_error(
+            HTTP_400_BAD_REQUEST,
+            "camera_model",
+            f"Unknown model {data.model[:40]!r}: one of {', '.join(CAMERA_MODELS)}",
+        )
+    if not (0 < data.width <= MAX_SIDE and 0 < data.height <= MAX_SIDE and data.fx > 0 and data.fy > 0):
+        raise api_error(HTTP_400_BAD_REQUEST, "camera_params", f"width and height 1 to {MAX_SIDE}; fx and fy above 0")
     try:
         camera = CameraConfig.model_validate(data.model_dump(exclude={"name"}))
     except ValidationError as e:
-        raise api_error(HTTP_400_BAD_REQUEST, "bad_request", _first_error(e)) from e
+        raise api_error(HTTP_400_BAD_REQUEST, "camera_params", _first_error(e)) from e
     params_hash = camera.params_hash()
     existing = await _by_hash(session, params_hash)
     if existing is not None:

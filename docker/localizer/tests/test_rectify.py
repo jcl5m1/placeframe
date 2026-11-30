@@ -13,7 +13,7 @@ from pydantic import ValidationError
 from scipy.spatial.transform import Rotation
 
 import src.rectify as rectify_module
-from src.rectify import CameraImageMismatch, rectified_camera, rectify, scaled_intrinsics
+from src.rectify import CameraImageMismatch, project, radtan, rectified_camera, rectify, scaled_intrinsics
 
 W, H = 800, 600
 # An ESP32-P4 class fisheye: equidistant model, about 160 degrees across the image width.
@@ -28,6 +28,29 @@ FISHEYE = CameraConfig(
     model="OPENCV_FISHEYE",
     distortion=[0.0213, -0.0049, 0.0011, -0.0002],
 )
+# Double sphere (Basalt ds) and unified (Mei) cameras of about the same field of view.
+DOUBLE_SPHERE = CameraConfig(
+    width=W,
+    height=H,
+    orientation="TOP_LEFT",
+    fx=235.0,
+    fy=235.5,
+    cx=399.0,
+    cy=301.0,
+    model="DOUBLE_SPHERE",
+    distortion=[-0.18, 0.59],
+)
+UNIFIED = CameraConfig(
+    width=W,
+    height=H,
+    orientation="TOP_LEFT",
+    fx=770.0,
+    fy=771.0,
+    cx=402.0,
+    cy=298.0,
+    model="UNIFIED",
+    distortion=[1.7, -0.25, 0.08, 0.0005, -0.0003],
+)
 RADTAN = CameraConfig(
     width=W,
     height=H,
@@ -39,6 +62,11 @@ RADTAN = CameraConfig(
     model="OPENCV",
     distortion=[-0.28, 0.07, 0.0008, -0.0005],
 )
+RADTAN_K3 = CameraConfig.model_validate({**RADTAN.model_dump(), "distortion": [-0.28, 0.07, 0.0008, -0.0005, -0.01]})
+
+
+MODELS = [FISHEYE, RADTAN, RADTAN_K3, DOUBLE_SPHERE, UNIFIED]
+MODEL_IDS = ["OPENCV_FISHEYE", "OPENCV", "OPENCV_K3", "DOUBLE_SPHERE", "UNIFIED"]
 
 
 def test_pinhole_passes_through_unchanged():
@@ -87,8 +115,16 @@ def test_intrinsics_scale_with_the_image():
         ("PINHOLE", [0.1], False),
         ("OPENCV", [0.1, 0.0, 0.0, 0.0], True),
         ("OPENCV", [0.1, 0.0], False),
+        ("OPENCV", [0.1, 0.0, 0.0, 0.0, 0.01], True),
+        ("ds", [-0.2, 0.6], False),
+        ("UNIFIED", [1.0] + [0.0] * 13, False),
         ("OPENCV_FISHEYE", [0.0, 0.0, 0.0, 0.0], True),
         ("OPENCV_FISHEYE", [0.0, 0.0, 0.0, 0.0, 0.0], False),
+        ("DOUBLE_SPHERE", [-0.2, 0.6], True),
+        ("DOUBLE_SPHERE", [-0.2], False),
+        ("UNIFIED", [1.0, 0.0, 0.0, 0.0, 0.0], True),
+        ("UNIFIED", [1.0, 0.0], False),
+        ("DOUBLE_SPHERE_X", [-0.2, 0.6], False),
     ],
 )
 def test_coefficient_count_per_model(model: str, coefficients: list[float], ok: bool):
@@ -119,11 +155,12 @@ def test_rectified_camera_has_the_field_of_view_and_a_centred_axis():
     assert (pinhole.cx, pinhole.cy) == ((W - 1) / 2, (H - 1) / 2)
 
 
-def test_rectified_fisheye_image_is_the_pinhole_image_of_the_scene():
-    # A textured plane seen by the fisheye camera; its rectified image is compared with a direct pinhole rendering of
+@pytest.mark.parametrize("camera", MODELS, ids=MODEL_IDS)
+def test_rectified_image_is_the_pinhole_image_of_the_scene(camera: CameraConfig):
+    # A textured plane seen by the distorted camera; its rectified image is compared with a direct pinhole rendering of
     # the same plane with the rectified camera.
-    fisheye_image = _render_plane(_fisheye_rays(FISHEYE))
-    pinhole, rectified = rectify(FISHEYE, _png(fisheye_image))
+    distorted_image = _render_plane(_rays(camera))
+    pinhole, rectified = rectify(camera, _png(distorted_image))
     assert isinstance(rectified, Image.Image)
     k = np.array([[pinhole.fx, 0, pinhole.cx], [0, pinhole.fy, pinhole.cy], [0, 0, 1]])
     expected = _render_plane(_pinhole_rays(k, W, H))
@@ -133,7 +170,7 @@ def test_rectified_fisheye_image_is_the_pinhole_image_of_the_scene():
     assert np.abs(got - expected)[inside].mean() < 4.0  # of 255: interpolation only
 
 
-@pytest.mark.parametrize("camera", [FISHEYE, RADTAN], ids=["OPENCV_FISHEYE", "OPENCV"])
+@pytest.mark.parametrize("camera", MODELS, ids=MODEL_IDS)
 @pytest.mark.parametrize("hfov", [90.0, 100.0, 120.0])
 def test_pose_in_the_rectified_image_is_the_real_camera_pose(camera: CameraConfig, hfov: float):
     camera = CameraConfig.model_validate({**camera.model_dump(), "rectified_hfov_deg": hfov})
@@ -184,12 +221,52 @@ def _png(rgb: np.ndarray) -> bytes:
     return out.getvalue()
 
 
-def _fisheye_rays(camera: CameraConfig) -> np.ndarray:
+# The ray of each pixel of the distorted camera, [height, width, 3] (not unit length; NaN where the model has none).
+def _rays(camera: CameraConfig) -> np.ndarray:
     k = np.array([[camera.fx, 0, camera.cx], [0, camera.fy, camera.cy], [0, 0, 1]])
     pixels = np.stack(np.meshgrid(np.arange(camera.width), np.arange(camera.height)), axis=-1).reshape(-1, 1, 2)
-    normalized = cv2.fisheye.undistortPoints(pixels.astype(np.float64), k, np.asarray(camera.distortion)).reshape(-1, 2)
-    rays = np.concatenate([normalized, np.ones((len(normalized), 1))], axis=1)
+    pixels = pixels.astype(np.float64)
+    distortion = np.asarray(camera.distortion)
+    if camera.model == "OPENCV_FISHEYE":
+        normalized = cv2.fisheye.undistortPoints(pixels, k, distortion).reshape(-1, 2)
+        rays = np.concatenate([normalized, np.ones((len(normalized), 1))], axis=1)
+    elif camera.model == "OPENCV":
+        criteria = (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 40, 1e-9)
+        normalized = cv2.undistortPointsIter(pixels, k, distortion, np.eye(3), k, criteria).reshape(-1, 2)
+        normalized = (normalized - [camera.cx, camera.cy]) / [camera.fx, camera.fy]
+        rays = np.concatenate([normalized, np.ones((len(normalized), 1))], axis=1)
+    else:
+        mx = (pixels[:, 0, 0] - camera.cx) / camera.fx
+        my = (pixels[:, 0, 1] - camera.cy) / camera.fy
+        rays = (
+            _double_sphere_rays(mx, my, distortion)
+            if camera.model == "DOUBLE_SPHERE"
+            else _unified_rays(mx, my, distortion)
+        )
     return rays.reshape(camera.height, camera.width, 3)
+
+
+# Usenko et al. 2018, the closed-form unprojection of the double sphere model.
+def _double_sphere_rays(mx: np.ndarray, my: np.ndarray, distortion: np.ndarray) -> np.ndarray:
+    xi, alpha = distortion
+    r2 = mx * mx + my * my
+    with np.errstate(invalid="ignore"):
+        mz = (1 - alpha * alpha * r2) / (alpha * np.sqrt(1 - (2 * alpha - 1) * r2) + 1 - alpha)
+        factor = (mz * xi + np.sqrt(mz * mz + (1 - xi * xi) * r2)) / (mz * mz + r2)
+    return np.stack([factor * mx, factor * my, factor * mz - xi], axis=1)
+
+
+# The unified model: the distortion undone by fixed-point iteration, then the lift to the unit sphere.
+def _unified_rays(mx: np.ndarray, my: np.ndarray, distortion: np.ndarray) -> np.ndarray:
+    xi = distortion[0]
+    ux, uy = mx.copy(), my.copy()
+    for _ in range(60):
+        dx, dy = radtan(ux, uy, distortion[1:])
+        ux, uy = ux + (mx - dx), uy + (my - dy)
+    r2 = ux * ux + uy * uy
+    with np.errstate(invalid="ignore"):
+        factor = (xi + np.sqrt(1 + (1 - xi * xi) * r2)) / (1 + r2)
+    return np.stack([factor * ux, factor * uy, factor - xi], axis=1)
 
 
 def _pinhole_rays(k: np.ndarray, width: int, height: int) -> np.ndarray:
@@ -219,16 +296,10 @@ def _render_plane(rays: np.ndarray) -> np.ndarray:
 
 # White spheres on black, seen by the distorted camera (ray-sphere intersection for each pixel).
 def _render_spheres(camera: CameraConfig, centres: np.ndarray, radius: float) -> np.ndarray:
-    k = np.array([[camera.fx, 0, camera.cx], [0, camera.fy, camera.cy], [0, 0, 1]])
-    pixels = np.stack(np.meshgrid(np.arange(camera.width), np.arange(camera.height)), axis=-1).reshape(-1, 1, 2)
-    pixels = pixels.astype(np.float64)
-    if camera.model == "OPENCV_FISHEYE":
-        normalized = cv2.fisheye.undistortPoints(pixels, k, np.asarray(camera.distortion))
-    else:
-        criteria = (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 40, 1e-9)
-        normalized = cv2.undistortPointsIter(pixels, k, np.asarray(camera.distortion), None, None, criteria)
-    rays = np.concatenate([normalized.reshape(-1, 2), np.ones((pixels.shape[0], 1))], axis=1)
-    rays /= np.linalg.norm(rays, axis=1, keepdims=True)
+    rays = _rays(camera).reshape(-1, 3)
+    with np.errstate(invalid="ignore"):
+        rays = rays / np.linalg.norm(rays, axis=1, keepdims=True)
+    rays = np.nan_to_num(rays, nan=0.0)
     lit = np.zeros(len(rays), bool)
     for centre in centres:
         along = rays @ centre
@@ -254,3 +325,17 @@ def _blob_correspondences(
             points2d.append(centroids[label])
             points3d.append(centres[nearest])
     return np.asarray(points2d, dtype=np.float64), np.asarray(points3d, dtype=np.float64)
+
+
+@pytest.mark.parametrize("camera", [FISHEYE, RADTAN, RADTAN_K3], ids=["OPENCV_FISHEYE", "OPENCV", "OPENCV_K3"])
+def test_projection_is_opencv_projection(camera: CameraConfig):
+    rng = np.random.default_rng(3)
+    rays = rng.normal(size=(200, 3)) * [0.6, 0.5, 0.0] + [0, 0, 1]
+    k = np.array([[camera.fx, 0, camera.cx], [0, camera.fy, camera.cy], [0, 0, 1]])
+    distortion = np.asarray(camera.distortion)
+    u, v = project(camera.model, k, distortion, rays)
+    if camera.model == "OPENCV_FISHEYE":
+        expected, _ = cv2.fisheye.projectPoints(rays.reshape(-1, 1, 3), np.zeros(3), np.zeros(3), k, distortion)
+    else:
+        expected, _ = cv2.projectPoints(rays, np.zeros(3), np.zeros(3), k, distortion)
+    assert np.abs(np.stack([u, v], axis=1) - expected.reshape(-1, 2)).max() < 1e-6

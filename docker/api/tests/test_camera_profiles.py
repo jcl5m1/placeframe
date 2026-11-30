@@ -68,21 +68,42 @@ def test_profiles_belong_to_the_tenant(client: TestClient[Any], user: dict[str, 
 
 
 @pytest.mark.parametrize(
-    "change",
+    ("change", "code"),
     [
-        {"distortion": [0.1, 0.0]},
-        {"model": "PINHOLE"},
-        {"model": "DOUBLE_SPHERE"},
-        {"rectified_hfov_deg": 140},
-        {"fx": 0},
-        {"width": -1},
-        {"orientation": "UP"},
+        ({"distortion": [0.1, 0.0]}, "camera_params"),
+        ({"model": "PINHOLE"}, "camera_params"),
+        ({"model": "DOUBLE_SPHERE"}, "camera_params"),
+        ({"model": "UNIFIED", "distortion": [1.0, 0.0]}, "camera_params"),
+        ({"model": "kb4"}, "camera_model"),
+        ({"model": "EUCM"}, "camera_model"),
+        ({"rectified_hfov_deg": 140}, "camera_params"),
+        ({"fx": 0}, "camera_params"),
+        ({"width": -1}, "camera_params"),
+        ({"orientation": "UP"}, "camera_params"),
+        ({"fx": "wide"}, "bad_request"),
     ],
 )
-def test_bad_profiles_are_refused(client: TestClient[Any], user: dict[str, str], change: dict[str, Any]):
+def test_bad_profiles_are_refused(client: TestClient[Any], user: dict[str, str], change: dict[str, Any], code: str):
     answer = client.post("/camera-profiles", json={**FISHEYE, **change}, headers=user)
     assert answer.status_code == 400, answer.text
-    assert answer.json()["extra"]["code"] == "bad_request"
+    assert answer.json()["extra"]["code"] == code
+
+
+@pytest.mark.parametrize(
+    ("model", "distortion"),
+    [
+        ("PINHOLE", []),
+        ("OPENCV", [-0.28, 0.07, 0.0008, -0.0005]),
+        ("OPENCV", [-0.28, 0.07, 0.0008, -0.0005, 0.01]),
+        ("OPENCV_FISHEYE", [0.0213, -0.0049, 0.0011, -0.0002]),
+        ("DOUBLE_SPHERE", [-0.18, 0.59]),
+        ("UNIFIED", [1.7, -0.25, 0.08, 0.0005, -0.0003]),
+    ],
+)
+def test_every_model(client: TestClient[Any], user: dict[str, str], model: str, distortion: list[float]):
+    answer = client.post("/camera-profiles", json={**FISHEYE, "model": model, "distortion": distortion}, headers=user)
+    assert answer.status_code == 201, answer.text
+    assert answer.json()["model"] == model and answer.json()["distortion"] == distortion
 
 
 def test_at_most_50_profiles(client: TestClient[Any], user: dict[str, str]):
