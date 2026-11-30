@@ -7,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'ar_frames.dart';
+import 'phone_device.dart';
 
 // A capture on disk, in Placeframe's capture format (the same as the Unity capture tool and the Insta360 tools):
 //   manifest.json, rig0/frames.csv (timestamp,tx,ty,tz,qx,qy,qz,qw: world-from-camera, OpenCV camera axes),
@@ -76,8 +77,10 @@ class CaptureSession {
           ? 'No camera frames arrived from the AR session'
           : 'No frames with good tracking were recorded: $received frames received, ${describeTracking()}');
     }
+    final device = await PhoneDevice.current();
     await File('${dir.path}/manifest.json').writeAsString(jsonEncode({
       'axis_convention': 'OPENCV',
+      'device': device.toJson(), // make, model and OS version only (no ids): for the map's capture device list
       'capture_interval_seconds': intervalSeconds,
       'rigs': [
         {
