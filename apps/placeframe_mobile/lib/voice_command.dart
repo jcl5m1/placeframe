@@ -152,7 +152,9 @@ class VoiceCommands {
         nav.whereAmI();
       case VoiceCommandKind.stopDirections:
         if (nav.destination == null) return _say('There are no directions to stop.');
-        nav.stopRoute();
+        // An answer to a command, so always said (the Stop directions button's confirmation is verbose only).
+        nav.stopRoute(say: false);
+        _say('Directions stopped.');
       case VoiceCommandKind.repeat:
         if (nav.guiding) return nav.repeat();
         final last = nav.speaker.history.firstOrNull;
@@ -179,7 +181,13 @@ class VoiceCommands {
           _say(VoiceCommand.notUnderstood(c.text));
         }
     }
+    // Verbose speech only (lib/speech_level.dart): after a command that is done here, the way to the commands list.
+    if (_hintAfter.contains(c.kind)) {
+      nav.speaker.say(Cue(nav.speaker.now, CueKind.info, VoiceCommand.notUnderstoodHint, priority: 1, key: 'hint'));
+    }
   }
+
+  static const _hintAfter = {VoiceCommandKind.stopDirections, VoiceCommandKind.repeat, VoiceCommandKind.listPoints};
 
   void _say(String text) => nav.speaker.say(Cue(nav.speaker.now, CueKind.info, text, priority: 3));
 

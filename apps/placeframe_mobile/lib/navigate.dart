@@ -57,6 +57,7 @@ String spokenPoi(String name) {
 class NavigationController extends ChangeNotifier {
   NavigationController({required this.api, required this.config, Voice? voice}) : voice = voice ?? Voice() {
     speaker = Speaker(this.voice, rate: config.speechRate, progress: () => session?.engine.s);
+    speaker.verboseSetting = () => config.verboseSpeech;
     speaker.onBarge = _onBarge; // on after the microphone permission (_ensureMic)
     // The reassurance ("On route, ...") counts the silence from the last text said, also the texts of other screens.
     speaker.onStart = (_) => session?.engine.heard(speaker.now);
@@ -133,7 +134,10 @@ class NavigationController extends ChangeNotifier {
   }
 
   // A /localize/track answer for the frame taken at [t] (AR clock).
+  double _probability = 0; // the latest tracker probability (the map confidence, said with verbose speech)
+  static const _verboseFound = 'loc:verbose_found';
   void onTracked(double t, {required double probability, double? sigmaM, bool frameAgreed = false, Pose? odomFromMap}) {
+    _probability = probability;
     session?.onResponse(t, probability: probability, sigmaM: sigmaM, frameAgreed: frameAgreed, odomFromMap: odomFromMap);
   }
 
@@ -207,6 +211,14 @@ class NavigationController extends ChangeNotifier {
       _certain = s.engine.certain;
       final q = s.engine.position;
       Sim.event({'ev': 'certain', 't': t, 'certain': _certain, 'level': s.engine.level, 'p': q == null ? null : [q.x, q.z]});
+      // Verbose speech only (lib/speech_level.dart): every change, with the map confidence. A newer change cancels
+      // the older one.
+      final sure = '${(_probability * 100).round()} percent sure.';
+      speaker.say(_certain
+          ? Cue(t, CueKind.position, 'Position found. $sure', priority: 1, key: 'tracking', tag: _verboseFound,
+              cancels: const {locBad})
+          : Cue(t, CueKind.position, 'Position uncertain. $sure', priority: 1, key: 'tracking', tag: locBad,
+              cancels: const {_verboseFound}));
     }
     final q = s.engine.position;
     if (Sim.enabled && q != null && t - _lastPoseEvent >= 0.5) {
@@ -317,7 +329,7 @@ class NavigationController extends ChangeNotifier {
     session?.engine.stop();
     speaker.stop();
     voice.keepScreenOn(false);
-    if (say) speaker.say(Cue(_t, CueKind.info, 'Directions stopped.', priority: 3));
+    if (say) speaker.say(Cue(_t, CueKind.info, 'Directions stopped.', priority: 3, key: 'confirm'));
     notifyListeners();
   }
 
@@ -470,7 +482,7 @@ class NavigationController extends ChangeNotifier {
     if (answer.any((a) => RegExp(r'\b(no|cancel|neither|none|stop)\b').hasMatch(a.toLowerCase()))) {
       suggestions = const [];
       notifyListeners();
-      speaker.say(Cue(speaker.now, CueKind.info, 'OK.', priority: 3));
+      speaker.say(Cue(speaker.now, CueKind.info, 'OK.', priority: 3, key: 'confirm'));
       return '';
     }
     return retry ? _resolve(answer) : text;
@@ -655,7 +667,7 @@ class NavigationButtons extends StatelessWidget {
     if (r == null || !context.mounted) return; // directions are starting
     if (r.isNotEmpty && r != noRecognizer) return; // a question was said; the suggestion buttons show
     if (r.isEmpty && nav.voice.lastWasFeedback) return;
-    nav.speaker.say(Cue(nav.speaker.now, CueKind.info, 'Here is the list of places.', priority: 3));
+    nav.speaker.say(Cue(nav.speaker.now, CueKind.info, 'Here is the list of places.', priority: 3, key: 'confirm'));
     await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => DestinationScreen(nav: nav)));
   }
 

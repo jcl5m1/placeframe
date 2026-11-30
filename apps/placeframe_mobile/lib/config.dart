@@ -82,6 +82,11 @@ class Config {
   double get speechRate => _prefs.getDouble('speechRate') ?? 1.0;
   set speechRate(double v) => _prefs.setDouble('speechRate', v);
 
+  // Verbose speech (lib/speech_level.dart): on, the app also says every tracking change, the reassurance, the work
+  // item steps it goes to by itself, and confirmations. Off by default: only the speech a blind user needs.
+  bool get verboseSpeech => _prefs.getBool('verboseSpeech') ?? false;
+  set verboseSpeech(bool v) => _prefs.setBool('verboseSpeech', v);
+
   String get tokenUrl => '$serverUrl/auth/realms/$realm/protocol/openid-connect/token';
   String get authorizeUrl => '$serverUrl/auth/realms/$realm/protocol/openid-connect/auth';
   String get logoutUrl => '$serverUrl/auth/realms/$realm/protocol/openid-connect/logout';
