@@ -20,7 +20,7 @@ from common.multipart_requests import (
     multipart_json_list,
 )
 from core.axis_convention import AxisConvention
-from core.camera_config import PinholeCameraConfig
+from core.camera_config import CameraConfig
 from core.reconstruction_metrics import ReconstructionMetrics
 import numpy as np
 from litestar import get, post
@@ -30,7 +30,13 @@ from litestar.exceptions import HTTPException
 from litestar.openapi.config import OpenAPIConfig
 from litestar.openapi.spec import Server
 from litestar.params import Body
-from litestar.status_codes import HTTP_409_CONFLICT, HTTP_422_UNPROCESSABLE_ENTITY
+from litestar.status_codes import (
+    HTTP_400_BAD_REQUEST,
+    HTTP_409_CONFLICT,
+    HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+    HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+    HTTP_422_UNPROCESSABLE_ENTITY,
+)
 from PIL import Image as PILImage, UnidentifiedImageError
 from core.transform import Float3, Float4, Transform
 from pydantic import BeforeValidator, Json
@@ -39,6 +45,7 @@ from scipy.spatial.transform import Rotation
 from core.calibration import CalibrationArtifact
 from .map import MAP_MANIFESTS, Map, ledgers, load_map
 from .map_cache import MapCache
+from .rectify import CameraImageMismatch, rectify
 from .landmarks import FrameLandmarks, NotLocalized, frame_landmarks, not_localized_response
 from .schemas import LoadState, Localization, TrackedLocalization
 from .settings import get_settings
@@ -92,7 +99,7 @@ if not environ.get("CODEGEN"):
 class LocalizationRequest(MultipartRequestModel):
     reconstruction_ids: Annotated[Json[list[UUID]], BeforeValidator(multipart_json_list)]
     metrics: Annotated[Json[dict[UUID, ReconstructionMetrics]], BeforeValidator(multipart_json)]
-    camera_config: Annotated[Json[PinholeCameraConfig], BeforeValidator(multipart_json)]
+    camera_config: Annotated[Json[CameraConfig], BeforeValidator(multipart_json)]
     axis_convention: AxisConvention
     retrieval_top_k: int | None = None
     ransac_threshold: float | None = None
@@ -127,20 +134,34 @@ QUERY_FORMATS = {"JPEG", "PNG"}
 QUERY_MAX_SIDE, QUERY_MAX_PIXELS, QUERY_MAX_BYTES = 8192, 40_000_000, 20 << 20
 
 
+# 413 for an image that is too large, 415 for one that is not a JPEG or PNG file or cannot be read.
 def check_query_image(image: bytes) -> None:
-    def refuse(why: str):
-        return HTTPException(status_code=HTTP_422_UNPROCESSABLE_ENTITY, detail=f"The image could not be read: {why}")
+    def refuse(status: int, why: str):
+        return HTTPException(status_code=status, detail=f"The image could not be read: {why}")
 
     if len(image) > QUERY_MAX_BYTES:
-        raise refuse(f"larger than {QUERY_MAX_BYTES >> 20} MB")
+        raise refuse(HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"larger than {QUERY_MAX_BYTES >> 20} MB")
     try:
         with PILImage.open(BytesIO(image), formats=sorted(QUERY_FORMATS)) as img:  # reads the header only
             w, h = img.size
             img.verify()
     except (UnidentifiedImageError, OSError, PILImage.DecompressionBombError) as e:
-        raise refuse("JPEG or PNG only") from e
+        raise refuse(HTTP_415_UNSUPPORTED_MEDIA_TYPE, "JPEG or PNG only") from e
     if max(w, h) > QUERY_MAX_SIDE or w * h > QUERY_MAX_PIXELS:
-        raise refuse(f"{w} x {h} is larger than {QUERY_MAX_SIDE} pixels a side or {QUERY_MAX_PIXELS // 10**6} MP")
+        raise refuse(
+            HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            f"{w} x {h} is larger than {QUERY_MAX_SIDE} pixels a side or {QUERY_MAX_PIXELS // 10**6} MP",
+        )
+
+
+# The query as a pinhole image (rectify.py): 400 when the image does not fit the camera's calibration.
+def rectified_query(camera: CameraConfig, image: bytes):
+    try:
+        return rectify(camera, image)
+    except CameraImageMismatch as e:
+        raise HTTPException(status_code=HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    except (UnidentifiedImageError, OSError) as e:
+        raise HTTPException(status_code=HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="The image could not be read") from e
 
 
 @post(
@@ -160,6 +181,7 @@ async def localize_image(
 
     image = await data.image.read()
     check_query_image(image)
+    camera, query = rectified_query(data.camera_config, image)
 
     localizations: list[Localization] = []
     errors: list[str] = []
@@ -172,9 +194,9 @@ async def localize_image(
             assert calibration is not None  # CODEGEN-guarded; runtime always has it
             result = localize_image_against_reconstruction(
                 map,
-                data.camera_config,
+                camera,
                 data.axis_convention,
-                image,
+                query,
                 data.retrieval_top_k,
                 data.ransac_threshold,
                 pipeline_version,
@@ -201,7 +223,7 @@ async def localize_image(
 class TrackedLocalizationRequest(MultipartRequestModel):
     reconstruction_ids: Annotated[Json[list[UUID]], BeforeValidator(multipart_json_list)]
     metrics: Annotated[Json[dict[UUID, ReconstructionMetrics]], BeforeValidator(multipart_json)]
-    camera_config: Annotated[Json[PinholeCameraConfig], BeforeValidator(multipart_json)]
+    camera_config: Annotated[Json[CameraConfig], BeforeValidator(multipart_json)]
     session_id: str
     odometry_from_camera: Annotated[Json[Transform], BeforeValidator(multipart_json)]
     image: UploadFile
@@ -227,6 +249,7 @@ async def localize_tracked(
     if not data.reconstruction_ids:
         raise HTTPException(status_code=HTTP_422_UNPROCESSABLE_ENTITY, detail="No reconstructions to localize against")
     check_query_image(image)
+    camera, query = rectified_query(data.camera_config, image)
     assert calibration is not None  # CODEGEN-guarded; runtime always has it
     hint = _position_hint(data.position_hint)
     groups, single = _tile_groups.split([str(i) for i in data.reconstruction_ids])
@@ -240,8 +263,8 @@ async def localize_tracked(
             partial(
                 localize_candidates,
                 map,
-                data.camera_config,
-                image,
+                camera,
+                query,
                 tracker.predicted_map_from_camera(odom_from_camera),
                 tracker.confident,
                 pipeline_version,

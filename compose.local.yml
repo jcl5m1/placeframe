@@ -176,8 +176,13 @@ services:
       #  Task #330: the landmark ledgers (placeframe-insta360 landmark_ledger.py, #315). map.py loads a map without the
       #  points of its approved removal list (read again every LANDMARK_LEDGER_CHECK_S, default 60 s).
       - /home/jcl5m1/pf_data/map_updates/ledger:/etc/placeframe/landmark_ledger:ro
-      #  image_preprocess.py — query resize size as a parameter (default unchanged), so tracked queries use 640.
+      #  image_preprocess.py — query resize size as a parameter (default unchanged), so tracked queries use 640;
+      #  it also takes a query image decoded already (rectify.py).
       - ./packages/python/core/src/core/image_preprocess.py:/opt/uv/venv/lib/python3.13/site-packages/core/image_preprocess.py:ro
+      #  rectify.py, camera_config.py — camera profiles (task #361): a fisheye (OPENCV_FISHEYE) or OPENCV query image
+      #  is made into a pinhole image before features; camera_config.py has the lens model fields.
+      - ./docker/localizer/src/rectify.py:/app/docker/localizer/src/rectify.py:ro
+      - ./packages/python/core/src/core/camera_config.py:/opt/uv/venv/lib/python3.13/site-packages/core/camera_config.py:ro
   grafana:
     restart: unless-stopped
     # #56 step 0: admin ports only on this machine (the gateway serves them to the tailnet); no debugger port.

@@ -22,6 +22,7 @@ from core.localization_metrics import RANSAC_THRESHOLD_DEFAULT
 from core.model_wrappers import RetrievalDim
 from core.tensor_types import TT
 from core.opq import decode_descriptors
+from PIL import Image as PILImage
 from numpy import asarray, float32, vstack
 from pycolmap import AbsolutePoseEstimationOptions, RANSACOptions
 from pycolmap import Camera as ColmapCamera
@@ -87,7 +88,7 @@ _UPRIGHT_FROM_SENSOR = {
 def localize_candidates(
     map: Map,
     camera: PinholeCameraConfig,
-    image_buffer: bytes,
+    image_buffer: bytes | PILImage.Image,
     predicted_map_from_camera: Matrix4 | None,
     confident: bool,
     pipeline_version: str,

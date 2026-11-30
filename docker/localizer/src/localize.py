@@ -21,6 +21,7 @@ from core.image_preprocess import NumQueryTiles
 from core.model_wrappers import RetrievalDim
 from core.tensor_types import TT
 from core.transform import Float3, Float4, Transform
+from PIL import Image as PILImage
 from numpy import asarray, float32, vstack
 from pycolmap import AbsolutePoseEstimationOptions, RANSACOptions
 from pycolmap import Camera as ColmapCamera
@@ -80,7 +81,7 @@ def localize_image_against_reconstruction(
     map: Map,
     camera: PinholeCameraConfig,
     axis_convention: AxisConvention,
-    image_buffer: bytes,
+    image_buffer: bytes | PILImage.Image,
     retrieval_top_k: int | None,
     ransac_threshold: float | None,
     pipeline_version: str,

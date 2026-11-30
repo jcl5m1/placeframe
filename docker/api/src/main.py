@@ -7,6 +7,7 @@ from litestar.openapi.plugins import ScalarRenderPlugin
 from litestar.openapi.spec import Components, OAuthFlow, OAuthFlows, SecurityScheme, Server
 
 from .auth import AuthMiddleware
+from .routers.camera_profiles import router as camera_profiles_router
 from .routers.capture_sessions import router as capture_sessions_router
 from .routers.graph import router as graph_router
 from .routers.groups import router as groups_router
@@ -89,6 +90,7 @@ app = create_litestar_app(
         map_groups_router,
         localization_evaluations_router,
         localization_router,
+        camera_profiles_router,
         groups_router,
         layers_router,
         nodes_router,
