@@ -72,16 +72,19 @@ async def localize_image(
     started = time.monotonic()
     received_at = datetime.now(UTC)
     image = await data.image.read()
+    landmarks: list[dict[str, Any]] = []  # recorded only, not in the answer (task #352)
     try:
-        result = await _localize(session, data, image)
+        result = await _localize(session, data, image, landmarks)
     except HTTPException as e:
-        _record(request, data, image, received_at, started, None, e.status_code)
+        _record(request, data, image, received_at, started, None, e.status_code, landmarks)
         raise
-    _record(request, data, image, received_at, started, result, 201)
+    _record(request, data, image, received_at, started, result, 201, landmarks)
     return result
 
 
-async def _localize(session: AsyncSession, data: LocalizationRequest, image: bytes) -> list[MapLocalization]:
+async def _localize(
+    session: AsyncSession, data: LocalizationRequest, image: bytes, landmarks: list[dict[str, Any]]
+) -> list[MapLocalization]:
     reconstruction_id_to_map_id = {
         map.reconstruction_id: map for map in await fetch_localization_maps(session, data.map_ids)
     }
@@ -107,6 +110,9 @@ async def _localize(session: AsyncSession, data: LocalizationRequest, image: byt
                 retrieval_top_k=data.retrieval_top_k,
                 ransac_threshold=data.ransac_threshold,
             )
+            for localization in localizations:
+                if (record := _landmarks_of(localization)) is not None:
+                    landmarks.append(_with_map_id(record, reconstruction_id_to_map_id))
 
             return [
                 MapLocalization(
@@ -132,6 +138,7 @@ async def _localize(session: AsyncSession, data: LocalizationRequest, image: byt
 
         except ApiException as e:
             status = cast(int | None, e.status)
+            landmarks.extend(_with_map_id(r, reconstruction_id_to_map_id) for r in _failed_landmarks(e))
             if status == 422:
                 # The localizer's reason (no matches, confidence below the gate, ...) tells clients why a frame failed.
                 raise HTTPException(status_code=HTTP_422_UNPROCESSABLE_ENTITY, detail=_localizer_detail(e)) from e
@@ -199,9 +206,10 @@ async def localize_tracked(
             files={"image": ("frame.jpg", image, "image/jpeg")},
         )
     if response.status_code >= 400:
-        _record_tracked(request, data, image, received_at, started, None, response.status_code)
+        _record_tracked(request, data, image, received_at, started, None, response.status_code, None)
         raise HTTPException(status_code=HTTP_502_BAD_GATEWAY, detail=f"Localizer: {response.text[:300]}")
     tracked = response.json()
+    landmarks = tracked.get("landmarks")  # recorded only, not in the answer (task #352)
     map_row = maps.get(UUID(tracked["id"])) if tracked["id"] else None
     result = TrackedMapLocalization(
         map_id=map_row.id if map_row else None,
@@ -224,7 +232,9 @@ async def localize_tracked(
         frame_inliers=tracked["frame_inliers"],
         frame_source=tracked["frame_source"],
     )
-    _record_tracked(request, data, image, received_at, started, result, 201)
+    _record_tracked(
+        request, data, image, received_at, started, result, 201, _with_map_id(landmarks, maps) if landmarks else None
+    )
     return result
 
 
@@ -247,6 +257,7 @@ def _record_tracked(
     started: float,
     result: TrackedMapLocalization | None,
     status: int,
+    landmarks: dict[str, Any] | None,
 ) -> None:
     if not RECORD_DIR or request.headers.get("x-placeframe-replay"):
         return
@@ -268,12 +279,14 @@ def _record_tracked(
             "odometry_from_camera": data.odometry_from_camera.model_dump(mode="json"),
         },
         "response": result.model_dump(mode="json") if result is not None else None,
+        # The frame's reconstruction, PnP inlier point3D ids and gate results (task #352; localizer landmarks.py).
+        "landmarks": [landmarks] if landmarks else [],
     }
     try:
         day.mkdir(parents=True, exist_ok=True)
         (day / f"{stem}.jpg").write_bytes(image)
         with (day / "requests.jsonl").open("a") as f:
-            f.write(json.dumps(entry) + "\n")
+            f.write(json.dumps(entry, default=str) + "\n")
     except Exception as e:
         print(f"[localization-recorder] failed to record request: {e!r}")
 
@@ -286,6 +299,7 @@ def _record(
     started: float,
     result: list[MapLocalization] | None,
     status: int,
+    landmarks: list[dict[str, Any]],
 ) -> None:
     if not RECORD_DIR or request.headers.get("x-placeframe-replay"):
         return
@@ -308,12 +322,14 @@ def _record(
             "ransac_threshold": data.ransac_threshold,
         },
         "response": [r.model_dump(mode="json") for r in result] if result is not None else None,
+        # Per map tried: its reconstruction, the PnP inlier point3D ids and gate results (task #352).
+        "landmarks": landmarks,
     }
     try:
         day.mkdir(parents=True, exist_ok=True)
         (day / f"{stem}.jpg").write_bytes(image)
         with (day / "requests.jsonl").open("a") as f:
-            f.write(json.dumps(entry) + "\n")
+            f.write(json.dumps(entry, default=str) + "\n")
     except Exception as e:
         print(f"[localization-recorder] failed to record request: {e!r}")
 
@@ -330,6 +346,32 @@ router = Router(
     dependencies={"session": Provide(get_session)},
     route_handlers=[localize_image, localize_tracked, get_localizer_version],
 )
+
+
+# The localizer's landmark record of a frame (task #352; localizer landmarks.py): a typed field in a client generated
+# after #352, else an additional property.
+def _landmarks_of(localization: Any) -> dict[str, Any] | None:
+    record = getattr(localization, "landmarks", None) or localization.additional_properties.get("landmarks")
+    if record is None:
+        return None
+    return record.to_dict() if hasattr(record, "to_dict") else dict(record)
+
+
+def _failed_landmarks(e: ApiException) -> list[dict[str, Any]]:
+    """The landmark records of the maps that did not localize: the "extra" of the localizer's 422 answer."""
+    try:
+        extra = json.loads(cast(str, e.body)).get("extra")
+        records = extra.get("landmarks") if isinstance(extra, dict) else None
+    except (TypeError, ValueError, AttributeError):
+        return []
+    return [r for r in records if isinstance(r, dict)] if isinstance(records, list) else []
+
+
+def _with_map_id(record: dict[str, Any], maps: dict[Any, Any]) -> dict[str, Any]:
+    """The record with the map id of its reconstruction (or of its tile's place) first."""
+    rid = record.get("reconstruction_id")
+    row = next((m for r, m in maps.items() if str(r) == str(rid)), None)
+    return {"map_id": str(row.id) if row else None, **record}
 
 
 def _localizer_detail(e: ApiException) -> str:

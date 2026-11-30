@@ -39,6 +39,7 @@ from scipy.spatial.transform import Rotation
 from core.calibration import CalibrationArtifact
 from .map import MAP_MANIFESTS, Map, ledgers, load_map
 from .map_cache import MapCache
+from .landmarks import FrameLandmarks, NotLocalized, frame_landmarks, not_localized_response
 from .schemas import LoadState, Localization, TrackedLocalization
 from .settings import get_settings
 from .tiles import TileGroups, localize_in_tiles
@@ -142,7 +143,11 @@ def check_query_image(image: bytes) -> None:
         raise refuse(f"{w} x {h} is larger than {QUERY_MAX_SIDE} pixels a side or {QUERY_MAX_PIXELS // 10**6} MP")
 
 
-@post("/localization", operation_class=MultipartRequestOperation)
+@post(
+    "/localization",
+    operation_class=MultipartRequestOperation,
+    exception_handlers={NotLocalized: not_localized_response},
+)
 async def localize_image(
     data: Annotated[LocalizationRequest, Body(media_type=RequestEncodingType.MULTI_PART)],
 ) -> list[Localization]:
@@ -158,6 +163,7 @@ async def localize_image(
 
     localizations: list[Localization] = []
     errors: list[str] = []
+    failed: list[dict] = []  # the landmark records of the maps that did not localize (task #352)
 
     for id in data.reconstruction_ids:
         map = get_map(id, data.metrics[id])
@@ -175,15 +181,19 @@ async def localize_image(
                 calibration,
             )
 
-            localizations.append(Localization(id=id, transform=result[0], metrics=result[1]))
+            result[2].reconstruction_id = id
+            localizations.append(Localization(id=id, transform=result[0], metrics=result[1], landmarks=result[2]))
         except LocalizationError as e:
             errors.append(f"Reconstruction {id}: {str(e)}")
+            if e.landmarks is not None:
+                e.landmarks.reconstruction_id = id
+                failed.append(e.landmarks.model_dump(mode="json"))
 
     # Release PyTorch's cached GPU memory between requests: otherwise the localizer keeps 15-20 GB reserved, which a
     # reconstruction on the same GPU can't get.
     release_gpu_memory()
     if not localizations:
-        raise HTTPException(status_code=HTTP_422_UNPROCESSABLE_ENTITY, detail="; ".join(errors))
+        raise NotLocalized("; ".join(errors), failed)
 
     return localizations
 
@@ -225,7 +235,7 @@ async def localize_tracked(
         map = get_map(id, data.metrics[id])
         # On a worker thread: one request's CPU work (decoding, pose estimation) overlaps another's GPU work, and
         # the server keeps answering while a frame is processed.
-        return await get_running_loop().run_in_executor(
+        candidates = await get_running_loop().run_in_executor(
             _track_executor,
             partial(
                 localize_candidates,
@@ -238,6 +248,10 @@ async def localize_tracked(
                 calibration,
             ),
         )
+        for c in candidates:
+            if c.landmarks is not None:
+                c.landmarks.reconstruction_id = id
+        return candidates
 
     def log(tracker: Tracker, label: str, candidates: list[Candidate]) -> None:
         print(
@@ -247,11 +261,11 @@ async def localize_tracked(
             + (f" held top={top.probability:.3f}" if (top := tracker.most_probable) is not tracker.best and top else "")
         )
 
-    results: list[tuple[UUID, Tracker, FrameResult, int]] = []
+    results: list[tuple[UUID, Tracker, FrameResult, list[Candidate]]] = []
     for id in (UUID(i) for i in single):
         tracker = _sessions.get(data.session_id, str(id))
         candidates = await candidates_for(id, tracker)
-        results.append((id, tracker, tracker.update(odom_from_camera, candidates), len(candidates)))
+        results.append((id, tracker, tracker.update(odom_from_camera, candidates), candidates))
         log(tracker, f"map={str(id)[:8]}", candidates)
     # A tiled place: one tracker per session for all its tiles (one world frame); each frame is matched against the
     # routed tile only, or, without a prediction, against the tiles near the phone, and the most inliers win.
@@ -265,19 +279,23 @@ async def localize_tracked(
             partial(lambda tile, tracker: candidates_for(UUID(tile), tracker), tracker=tracker),
             tracker.confident,
         )
+        for c in candidates:
+            if c.landmarks is not None:
+                c.landmarks.tile_id, c.landmarks.tile_group = c.landmarks.reconstruction_id, group
         frame = tracker.update(odom_from_camera, candidates)
         # The tile of the place the tracker holds now (its most probable hypothesis), with the hysteresis.
         tracker.tile = router.choose(tracker.tile, tracker.predicted_map_from_camera(odom_from_camera, 0.0)) or tracker.tile
-        results.append((UUID(tracker.tile), tracker, frame, len(candidates)))
+        results.append((UUID(tracker.tile), tracker, frame, candidates))
         log(tracker, f"group={group} tile={tracker.tile[:8]} ({why}: " + ",".join(t[:8] for t in tiles) + ")", candidates)
-    id, tracker, frame, num_candidates = max(results, key=lambda r: r[1].best.probability if r[1].best else 0.0)
+    id, tracker, frame, candidates = max(results, key=lambda r: r[1].best.probability if r[1].best else 0.0)
     best = tracker.best
     frame_info: _FrameInfo = {
-        "frame_candidates": num_candidates,
+        "frame_candidates": len(candidates),
         "frame_agreed": frame.agreed,
         "frame_confidence": frame.selected.confidence if frame.selected else None,
         "frame_inliers": frame.selected.num_inliers if frame.selected else None,
         "frame_source": frame.selected.source if frame.selected else None,
+        "landmarks": frame_landmarks(frame, candidates),
     }
     if best is None:
         return TrackedLocalization(
@@ -323,6 +341,7 @@ class _FrameInfo(TypedDict):
     frame_confidence: float | None
     frame_inliers: int | None
     frame_source: str | None
+    landmarks: FrameLandmarks | None
 
 
 @get("/version")
