@@ -34,14 +34,26 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   past a midpoint. Layer switches under the view (walls, walkable area, rooms, objects, object names, stairs and
   hazards, walking graph, map points) are kept on the phone. A map without a floor plan (404) shows the slices
   only.
-- **Localize tab layout** (task #285, voice first), from the top: the work-items card, the voice controls (Speak
-  a destination, Choose destination, Where am I?, Repeat, then Points by voice), the status and the top-down view
-  with the walk replay, the standard buttons (Add point, My points), the map choice, the details, and Stop
-  localizing. Points by voice and Add point are separate labelled buttons, at least 48 dp, in different cards.
+- **Localize tab layout** (tasks #285, #318, voice first), from the top: the work-items card, the tracking status
+  and the directions state, one big **microphone** button, then the big buttons **Where am I?**, **Get directions**
+  (**Stop directions** while there is a destination), **Add a point** and **List points**; then the **Debug**
+  section (map pose, top-down view, walk replay, map layers, map choice, statistics and log) and, at the very
+  bottom, Stop localizing. Every button has a TalkBack label and hint and is at least 88 dp high (the microphone
+  132 dp).
+- **Microphone** (task #318, `lib/voice_command.dart`): one button for every spoken request. "Help" and many other
+  ways to ask ("what can you do", "what can I say", "what are the commands", "how does this work") say the list of
+  commands. It also understands "where am I", "take me to the kitchen" (or "directions to", "go to", "where is",
+  or a place name alone), "get directions", "stop directions", "repeat", "add a point" (with or without a name),
+  "list points", "delete <name>" and "rename <name> to <new name>".
+- **Tracking status** (task #319): "Localized · map 87% · fix 12 s ago · 3.2 m walked" (green) while frames agree
+  with the map; the map percentage is the mean localizer confidence of the last 8 frames sent (0 for a frame that
+  did not agree). "Odometry only · last map fix 44 s ago, 29 m" (amber) when the last map fix is more than 3 m of
+  walking ago, or older than 10 s and the last frame did not agree: the tracker can stay sure of the place while
+  the position comes from odometry only, for example in an area the map does not cover.
 - **Spoken directions** (task #43, for blind and low-vision users): with a floor plan, a panel at the top of the
-  Localize screen: choose a destination by voice ("Speak a destination" on the tab, or on the destination
-  screen) or from a list (your points of interest, the nearest room of each
-  kind, all rooms), route style direct / along walls, "Where am I?", "Repeat". The route comes from the
+  Localize screen: **Get directions** asks where to go and listens (or say "take me to ..." to the microphone);
+  when nothing is heard, the list opens (your points of interest, the nearest room of each kind, all rooms), with
+  the route style direct / along walls. "Where am I?"; "repeat" by voice. The route comes from the
   map-updater (`POST <mapper>/maps/<map id>/route`); the guidance engine (`lib/guidance.dart`, pure Dart) runs on
   the phone and speaks clock-face turns, stairs and hazard warnings, doors, room changes, arrival, off-route and
   wrong-way corrections and "position uncertain" through Android TTS with vibration patterns (`lib/voice.dart`,
@@ -59,11 +71,12 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   follows the keyword, or the whole phrase when nothing follows, goes out as an issue report with `source` voice
   (`lib/voice_feedback.dart`, through `IssueReporter`), and the app says "Thank you for giving feedback to help us
   improve." If it cannot be sent, the app says so and keeps the report on the phone; it is sent before the next one.
-- **Points of interest** (task #78, for blind users): **Points by voice** under the directions panel, **Add
-  point** and **My points** under the top-down view. **Add point** opens the speech
+- **Points of interest** (task #78, for blind users): **Add a point** and **List points** below the directions
+  buttons, and the points commands of the microphone. **Add a point** opens the speech
   dialog for a name, saves the point at the phone's map position (map frame x, y, z and the floor plan level) and
-  says "Saved: kitchen sink, in the kitchen. You have 3 points here." **Points by voice** understands "list points",
-  "delete <name>" and "rename <name> to <new name>". **My points** lists the points with Rename and Delete buttons.
+  says "Saved: kitchen sink, in the kitchen. You have 3 points here." The microphone understands "list points",
+  "delete <name>" and "rename <name> to <new name>". **List points** says the points, nearest first, and opens the
+  list with Rename and Delete buttons.
   Every action and every error is spoken (for example "Not localized yet, so I cannot place the point"). Without
   speech recognition, a text field asks for the name. The points are kept per map on the phone and uploaded to the
   map-updater (`GET`/`POST <mapper>/maps/<map id>/pois`, `PATCH`/`DELETE <mapper>/maps/<map id>/pois/<poi id>`,
@@ -92,9 +105,10 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
 | `lib/floorplan.dart` | Floor plan parsing, level choice, drawing |
 | `lib/geo.dart` | GPS → ECEF, poses, ARKit/ARCore → OpenCV camera axes |
 | `lib/guidance.dart` | Spoken directions engine: route progress, cues, speech queue, rooms (pure Dart) |
-| `lib/navigate.dart` | Directions panel, destination screen, route requests |
+| `lib/navigate.dart` | Directions state and buttons, destination screen, route requests |
 | `lib/poi.dart` | Points of interest: store per map, upload queue, map-updater client, name matching |
-| `lib/poi_view.dart` | Add point, Points by voice, My points |
+| `lib/poi_view.dart` | Add a point, List points, the points list screen, points commands |
+| `lib/voice_command.dart` | The microphone button: help and the spoken commands |
 | `lib/walk_replay.dart` | Walk replay: smoothed walk height, play head, player controls |
 | `lib/voice.dart` | TTS, speech recognition, vibration (Android: `Voice.kt`) |
 | `lib/device_tests.dart` | Settings > What to test: the device tests, their steps and the result buttons |
