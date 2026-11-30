@@ -69,6 +69,8 @@ def _client_with_test_keys(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
 auth_module = importlib.import_module("src.auth")
 auth_module.AsyncClient = _client_with_test_keys
 app = importlib.import_module("src.main").app
+device_auth = importlib.import_module("src.device_auth")
+devices_router = importlib.import_module("src.routers.devices")
 
 
 def user_token(sub: str, **claims: Any) -> str:

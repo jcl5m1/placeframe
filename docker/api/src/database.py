@@ -21,6 +21,9 @@ if os.environ.get("CODEGEN"):
     async def get_worker_session(request: Request[str, dict[str, Any], Any]) -> AsyncGenerator[AsyncSession]:
         yield AsyncSession()
 
+    def auth_session() -> AsyncSession:
+        return AsyncSession()
+
 else:
     settings = get_settings()
 
@@ -56,6 +59,11 @@ else:
         expire_on_commit=False,
         class_=AsyncSession,
     )
+
+    # A session of the auth role, for the requests without a user (device pairing and device tokens: the functions
+    # auth.device_* of database/51_devices.sql).
+    def auth_session() -> AsyncSession:
+        return AuthSessionLocal()
 
     async def get_session(request: Request[str, dict[str, Any], Any]) -> AsyncGenerator[AsyncSession]:
         claims = request.auth

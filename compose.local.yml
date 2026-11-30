@@ -67,6 +67,11 @@ services:
       LEASE_REQUEUE: "1"
       # /map-groups (task #296): the tile plans of the map groups (placeframe-insta360 fleet/tiler.py), read only.
       MAP_GROUPS_DIR: /map_groups
+      # Device pairing (task #360): the HS256 keys of the device tokens ("kid:secret", the first one signs) and the
+      # read-only Keycloak service account placeframe-api-users (placeframe-insta360 ops/keycloak_web_login.py), as
+      # files: environment values show in `docker inspect`.
+      DEVICE_TOKEN_SECRET_FILE: /run/secrets/device_token_keys
+      KEYCLOAK_USERS_CLIENT_FILE: /run/secrets/api_users_client.env
     volumes:
       - ./docker/api/src/routers/localization.py:/app/docker/api/src/routers/localization.py:ro
       - ./docker/api/src/routers/leases.py:/app/docker/api/src/routers/leases.py:ro
@@ -76,6 +81,8 @@ services:
       # On the SSD: the API must not depend on the HDD (backups/archives only; ops/backup.py archives older days).
       - /home/jcl5m1/pf_data/localization_recordings:/recordings
       - /home/jcl5m1/pf_data/map_manifests/groups:/map_groups:ro
+      - /home/jcl5m1/.config/placeframe/device_token_keys:/run/secrets/device_token_keys:ro
+      - /home/jcl5m1/.config/placeframe/api_users_client.env:/run/secrets/api_users_client.env:ro
   reconstructor-cuda:
     logging: *bounded-logs
     # Memory cap (2026-11-29): a 16776-image merge reached 20.5 GiB and left 4 GB free on this 30 GB machine.

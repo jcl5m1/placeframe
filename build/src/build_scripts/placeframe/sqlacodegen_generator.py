@@ -50,7 +50,13 @@ class PlaceframeDeclarativeGenerator(DeclarativeGenerator):
         if isinstance(coltype, ARRAY):
             item_type = cast(TypeEngine[Any], coltype.item_type)
             inner_rendered = super().render_column_type(item_type)
-            python_type_name = item_type.python_type.__name__
+            python_type = item_type.python_type
+            # A non-builtin element type (uuid.UUID) by its module name, as the generated file imports the module.
+            python_type_name = (
+                python_type.__name__
+                if python_type.__module__ == "builtins"
+                else f"{python_type.__module__}.{python_type.__name__}"
+            )
             return f"ARRAY[{python_type_name}]({inner_rendered})"
 
         if not isinstance(coltype, SAEnum):

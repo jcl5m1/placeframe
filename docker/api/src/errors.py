@@ -13,5 +13,9 @@ def api_error(status_code: int, code: str, detail: str, headers: dict[str, str] 
     return HTTPException(status_code=status_code, detail=detail, extra={"code": code}, headers=headers)
 
 
+# A request with a verified device token: the auth middleware adds the device record (device_auth.py).
 def is_device(claims: Any) -> bool:
-    return isinstance(claims, dict) and cast(dict[str, Any], claims).get("azp") == DEVICE_AZP
+    if not isinstance(claims, dict):
+        return False
+    claims = cast(dict[str, Any], claims)
+    return claims.get("azp") == DEVICE_AZP and isinstance(claims.get("device"), dict)

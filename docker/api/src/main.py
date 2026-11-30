@@ -9,6 +9,8 @@ from litestar.openapi.spec import Components, OAuthFlow, OAuthFlows, SecuritySch
 from .auth import AuthMiddleware
 from .routers.camera_profiles import router as camera_profiles_router
 from .routers.capture_sessions import router as capture_sessions_router
+from .routers.devices import pair_help
+from .routers.devices import router as devices_router
 from .routers.graph import router as graph_router
 from .routers.groups import router as groups_router
 from .routers.layers import router as layers_router
@@ -31,7 +33,21 @@ if environ.get("CODEGEN"):
 else:
     settings = get_settings()
 
-    middleware = [partial(AuthMiddleware, exclude=[r"^/$", r"^/health/?$", r"^/schema(?:/.*)?$"])]
+    # Open: the pairing help page of the QR code, the redeem of a pairing code and the device token endpoint (they
+    # make the token; device_auth.py and routers/devices.py limit them).
+    middleware = [
+        partial(
+            AuthMiddleware,
+            exclude=[
+                r"^/$",
+                r"^/health/?$",
+                r"^/schema(?:/.*)?$",
+                r"^/pair/[^/]+/?$",
+                r"^/devices/pair/?$",
+                r"^/devices/token/?$",
+            ],
+        )
+    ]
 
     openapi_config = OpenAPIConfig(
         "Placeframe",
@@ -91,6 +107,8 @@ app = create_litestar_app(
         localization_evaluations_router,
         localization_router,
         camera_profiles_router,
+        devices_router,
+        pair_help,
         groups_router,
         layers_router,
         nodes_router,

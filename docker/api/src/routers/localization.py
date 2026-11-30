@@ -70,7 +70,8 @@ LOCALIZER_CLIENT_ERRORS = {
 # The camera is camera_config (pinhole intrinsics of this image) or camera_profile_id (a registered camera profile,
 # camera_profiles.py), exactly one of the two.
 class LocalizationRequest(MultipartRequestModel):
-    map_ids: Annotated[Json[list[UUID]], BeforeValidator(multipart_json_list)]
+    # Optional for a device token: then the device's maps (set at pairing).
+    map_ids: Annotated[Json[list[UUID]], BeforeValidator(multipart_json_list)] | None = None
     camera_config: Annotated[Json[PinholeCameraConfig], BeforeValidator(multipart_json)] | None = None
     camera_profile_id: UUID | None = None
     axis_convention: AxisConvention
@@ -97,6 +98,7 @@ async def localize_image(
     received_at = datetime.now(UTC)
     image = await data.image.read()
     landmarks: list[dict[str, Any]] = []  # recorded only, not in the answer (task #352)
+    data.map_ids = request_map_ids(request, data.map_ids)
     try:
         _check_image_size(request, image)
         camera = await request_camera(session, data.camera_config, data.camera_profile_id)
@@ -106,6 +108,15 @@ async def localize_image(
         raise
     _record(request, data, image, received_at, started, result, 201, landmarks)
     return result
+
+
+# The maps of a request: its map_ids, or for a device token without map_ids the device's maps.
+def request_map_ids(request: Request[Any, Any, Any], map_ids: list[UUID] | None) -> list[UUID]:
+    if map_ids is not None:
+        return map_ids
+    if is_device(request.auth):
+        return [UUID(m) for m in request.auth["device"]["map_ids"]]
+    raise api_error(HTTP_400_BAD_REQUEST, "bad_request", "map_ids is missing")
 
 
 # The camera of a request: its pinhole camera_config, or the camera of its camera_profile_id (exactly one).
@@ -128,10 +139,10 @@ async def _localize(
     landmarks: list[dict[str, Any]],
 ) -> list[MapLocalization]:
     reconstruction_id_to_map_id = {
-        map.reconstruction_id: map for map in await fetch_localization_maps(session, data.map_ids)
+        map.reconstruction_id: map for map in await fetch_localization_maps(session, data.map_ids or [])
     }
     if not reconstruction_id_to_map_id:
-        raise _no_maps(data.map_ids)
+        raise _no_maps(data.map_ids or [])
     manifest_rows = (
         await session.execute(
             select(Reconstruction.id, Reconstruction.manifest).where(
@@ -195,7 +206,8 @@ async def _localize(
 
 
 class TrackedLocalizationRequest(MultipartRequestModel):
-    map_ids: Annotated[Json[list[UUID]], BeforeValidator(multipart_json_list)]
+    # Optional for a device token: then the device's maps (set at pairing).
+    map_ids: Annotated[Json[list[UUID]], BeforeValidator(multipart_json_list)] | None = None
     camera_config: Annotated[Json[PinholeCameraConfig], BeforeValidator(multipart_json)] | None = None
     camera_profile_id: UUID | None = None
     session_id: str
@@ -234,6 +246,7 @@ async def localize_tracked(
     started = time.monotonic()
     received_at = datetime.now(UTC)
     image = await data.image.read()
+    data.map_ids = request_map_ids(request, data.map_ids)
     try:
         _check_image_size(request, image)
         camera = await request_camera(session, data.camera_config, data.camera_profile_id)
@@ -381,10 +394,11 @@ def _record_tracked(
         "latency_ms": round((time.monotonic() - started) * 1000, 1),
         "status": status,
         "user_agent": request.headers.get("user-agent"),
+        "device_id": request.auth["device"]["id"] if is_device(request.auth) else None,
         "image": f"{stem}.jpg",
         "image_bytes": len(image),
         "request": {
-            "map_ids": [str(m) for m in data.map_ids],
+            "map_ids": [str(m) for m in data.map_ids or []],
             "camera_config": data.camera_config.model_dump(mode="json") if data.camera_config else None,
             "camera_profile_id": str(data.camera_profile_id) if data.camera_profile_id else None,
             "captured_at": data.captured_at.isoformat() if data.captured_at else None,
@@ -426,11 +440,12 @@ def _record(
         "status": status,
         "client": request.headers.get("x-forwarded-for") or (request.client.host if request.client else None),
         "user_agent": request.headers.get("user-agent"),
+        "device_id": request.auth["device"]["id"] if is_device(request.auth) else None,
         "image": f"{stem}.jpg",
         "image_bytes": len(image),
         "image_content_type": data.image.content_type,
         "request": {
-            "map_ids": [str(m) for m in data.map_ids],
+            "map_ids": [str(m) for m in data.map_ids or []],
             "camera_config": data.camera_config.model_dump(mode="json") if data.camera_config else None,
             "camera_profile_id": str(data.camera_profile_id) if data.camera_profile_id else None,
             "captured_at": data.captured_at.isoformat() if data.captured_at else None,

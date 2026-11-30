@@ -5,7 +5,7 @@ from typing import Any
 from uuid import UUID
 
 from core.camera_config import CAMERA_MODELS, CameraConfig, CameraModel, ImageOrientation, RECTIFIED_HFOV_DEFAULT_DEG
-from datamodels.public_tables import CameraProfile
+from datamodels.public_tables import CameraProfile, Device
 from litestar import Request, Response, Router, delete, get, post
 from litestar.di import Provide
 from litestar.status_codes import (
@@ -17,7 +17,7 @@ from litestar.status_codes import (
     HTTP_409_CONFLICT,
 )
 from pydantic import BaseModel, Field, FiniteFloat, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -81,6 +81,7 @@ async def create_camera_profile(
     params_hash = camera.params_hash()
     existing = await _by_hash(session, params_hash)
     if existing is not None:
+        await _device_uses(request, session, existing.id)
         return Response(_read(existing), status_code=HTTP_200_OK)
     count = await session.scalar(select(func.count()).select_from(CameraProfile))
     if (count or 0) >= MAX_PROFILES_PER_TENANT:
@@ -113,7 +114,9 @@ async def create_camera_profile(
     if row is None:  # the same profile was posted at the same time by another request
         existing = await _by_hash(session, params_hash)
         assert existing is not None
+        await _device_uses(request, session, existing.id)
         return Response(_read(existing), status_code=HTTP_200_OK)
+    await _device_uses(request, session, row.id)
     return Response(_read(row), status_code=HTTP_201_CREATED)
 
 
@@ -163,6 +166,14 @@ router = Router(
     dependencies={"session": Provide(get_session)},
     route_handlers=[create_camera_profile, get_camera_profiles, get_camera_profile, delete_camera_profile],
 )
+
+
+# A device that posts its camera profile: the profile becomes the device's camera_profile_id (GET /devices).
+async def _device_uses(request: Request[Any, Any, Any], session: AsyncSession, profile_id: UUID) -> None:
+    if is_device(request.auth):
+        await session.execute(
+            update(Device).where(Device.id == UUID(request.auth["device_id"])).values(camera_profile_id=profile_id)
+        )
 
 
 def _first_error(e: ValidationError) -> str:
