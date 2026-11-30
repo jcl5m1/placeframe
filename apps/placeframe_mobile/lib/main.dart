@@ -16,6 +16,7 @@ import 'floorplan.dart';
 import 'geo.dart';
 import 'issue_report.dart';
 import 'localization.dart';
+import 'login_screen.dart';
 import 'capture_view.dart';
 import 'map_picker.dart';
 import 'navigate.dart';
@@ -139,64 +140,7 @@ class _PlaceframeAppState extends State<PlaceframeApp> {
   }
 }
 
-// ------------------------------------------------------------------------------------------------ login
-
-class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, required this.config, required this.auth, required this.onLoggedIn});
-  final Config config;
-  final Auth auth;
-  final VoidCallback onLoggedIn;
-
-  @override
-  State<LoginScreen> createState() => _LoginScreenState();
-}
-
-// People sign in with Google (or Apple) through the server's Keycloak; there are no Placeframe passwords.
-class _LoginScreenState extends State<LoginScreen> {
-  late final _server = TextEditingController(text: widget.config.serverUrl);
-  String? _error;
-  bool _busy = false;
-
-  Future<void> _login(String idp) async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    widget.config.serverUrl = _server.text;
-    try {
-      await widget.auth.signIn(idp);
-      widget.onLoggedIn();
-    } catch (e) {
-      setState(() => _error = '$e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Placeframe')),
-        body: ListView(padding: const EdgeInsets.all(20), children: [
-          TextField(
-              controller: _server,
-              keyboardType: TextInputType.url,
-              decoration: const InputDecoration(labelText: 'Server URL', hintText: 'https://your-placeframe-host')),
-          const SizedBox(height: 20),
-          FilledButton.icon(
-              icon: const Icon(Icons.login),
-              onPressed: _busy ? null : () => _login('google'),
-              label: Text(_busy ? 'Signing in…' : 'Sign in with Google')),
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-              icon: const Icon(Icons.apple),
-              onPressed: _busy ? null : () => _login('apple'),
-              label: const Text('Sign in with Apple')),
-          const SizedBox(height: 8),
-          Text('Apple works once it is set up on the server.', style: Theme.of(context).textTheme.bodySmall),
-          if (_error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: const TextStyle(color: Colors.redAccent))),
-        ]),
-      );
-}
+// The sign-in screen is in lib/login_screen.dart.
 
 // ------------------------------------------------------------------------------------------------ localize
 
