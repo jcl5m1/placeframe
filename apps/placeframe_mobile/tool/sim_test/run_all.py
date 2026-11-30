@@ -740,27 +740,30 @@ def t_tests_card(rn: Runner):
             break
         time.sleep(0.5)
     localizing = rn.log.wait(i, lambda e: e["ev"] == "sim_start", 20)
-    # Auto-advance (user feedback 11-29): no Next step taps. Localization started by itself (task #304), so the
-    # guide goes to step 2 by itself, and the app's own "Position found." (or a position known already) to step 3.
-    # A step done already is passed by itself; when the position is known before step 2 is said, step 3 replaces it
-    # in the speech queue (same key), so either counts; both come after the long intro.
+    # Auto-advance (user feedback 11-29): no Next step taps. Work item 'localize-start' has two steps: 1 "Hold the
+    # phone up and turn slowly until it knows where you are." (done when the position is certain) and 2 "Check the
+    # room in the top-down view." (manual). Localizing starts by itself (task #304), so the guide goes to step 2 by
+    # itself once the position is known.
     # Verbose speech is off by default (#321): the steps the guide goes to by itself, and "Work item stopped.", are
     # not said; the app logs them as cue_muted.
     said = ("cue", "cue_muted")
-    step2 = rn.log.wait(i, lambda e: e["ev"] in said and e["text"].startswith(("Step 2:", "Step 3:")), 90)
-    step3 = rn.log.wait(i, lambda e: e["ev"] in said and e["text"].startswith("Step 3:"), 90)
+    certain = rn.log.wait(i, lambda e: e["ev"] == "certain" and e["certain"], 90)
+    step2 = rn.log.wait(i, lambda e: e["ev"] in said and e["text"].startswith("Step 2:"), 90)
+    bar = rn.labels("Stop work item")
     stop = rn.tap_retry("Stop work item", 10)
-    stopped = rn.log.wait(i, lambda e: e["ev"] in said and e["text"] == "Work item stopped.", 15)
+    rn.log.wait(i, lambda e: e["ev"] in said and e["text"] == "Work item stopped.", 15)
     time.sleep(3)
+    bar_after = rn.labels("Stop work item")
     rn.record("tests_card_and_guide", [
         ("first screen: card lists the tests that need the user", bool(card and card["needed"]),
          f"{len(card['needed'])} need the user at {card['place']}" if card else "no tests_card event"),
         ("Start with spoken steps (TalkBack tap) speaks the test", bool(started and intro), intro["text"][:120] if intro else "no cue"),
         ("start sent to the map-updater", any(d.get("kind") == "start" for d in srv), json.dumps(srv[-1:]) if srv else "none"),
         ("localizing runs (started by itself) under the running test", bool(localizing), ""),
-        ("localizing already running moves the guide past step 1 by itself", bool(step2), step2["text"][:120] if step2 else "no cue"),
-        ("'Position found.' moves it to step 3 by itself", bool(step3), step3["text"][:120] if step3 else "no cue"),
-        ("Stop work item on the Localize tab ends it", bool(stop and stopped), ""),
+        ("the position is known (localizing started by itself)", bool(certain), ""),
+        ("the known position moves the guide to step 2 by itself", bool(step2), step2["text"][:120] if step2 else "no cue"),
+        ("Stop work item on the Localize tab ends it (the work item bar is gone)", bool(bar and stop and not bar_after),
+         f"before: {bar}, after: {bar_after}"),
     ], rn.log.since(i), (a, rn.speaker.offset()))
 
 
