@@ -124,6 +124,11 @@ services:
       - ./packages/python/core/src/core/lightglue.py:/opt/uv/venv/lib/python3.13/site-packages/core/lightglue.py:ro
   localizer-cuda:
     restart: unless-stopped
+    # Memory cap (task #295): a process holds 2.3-3 GiB after its first request without maps (models, CUDA, buffers),
+    # plus up to LOCALIZER_MAP_CACHE_GB of maps: 3 x 5 GiB at most. On 11-29, without a map limit, the idle processes
+    # held about 17 GiB of swap.
+    mem_limit: 14g
+    memswap_limit: 16g
     logging: *bounded-logs
     extra_hosts: ["${PUBLIC_DOMAIN:?err}:172.17.0.1"]
     environment:
@@ -136,6 +141,11 @@ services:
       # under 0.5. On 2,000 OverMaps360 phone photos: 72 of 87 wrong poses refused, 13 of 1,381 right ones lost.
       # "off" (or unset): the gate before #160 (38 PnP inliers only).
       LOCALIZER_POSE_GATE: "default"
+      # Loaded maps per process (map_cache.py, task #295): least recently used maps are dropped above this, and a map
+      # unused for LOCALIZER_MAP_IDLE_H (default 6) hours. Measured: 0.3-0.9 GiB for the 5,000-10,000-image maps of the
+      # recordings, 1.4 GiB for the 20,000-image lakehouse, 0.4-0.55 GiB for an 8,000-image tile. 2 GiB holds the two
+      # maps in use, or 4 tiles (a first frame without a prediction tries up to 4).
+      LOCALIZER_MAP_CACHE_GB: "2"
     # Three localizer processes on one GPU (ports 8000-8002): the API sends each tracked session to one of them
     # (LOCALIZER_TRACK_URLS); single-frame requests use 8000. Each request is CPU-bound in Python, so one process
     # left a third of the GPU idle; with the feature cache (tracked.py), 3 processes gave 11.7 q/s at a median under
@@ -157,7 +167,12 @@ services:
       #  localize.py, pose_gate.py — the plausibility gate (LOCALIZER_POSE_GATE above; task #160).
       - ./docker/localizer/src/localize.py:/app/docker/localizer/src/localize.py:ro
       - ./docker/localizer/src/pose_gate.py:/app/docker/localizer/src/pose_gate.py:ro
+      #  tiles.py, map_cache.py — tile routing of tracked frames and the byte limit of the loaded maps (task #295).
+      - ./docker/localizer/src/tiles.py:/app/docker/localizer/src/tiles.py:ro
+      - ./docker/localizer/src/map_cache.py:/app/docker/localizer/src/map_cache.py:ro
       - /home/jcl5m1/pf_data/map_manifests:/etc/placeframe/map_manifests:ro
+      # Landmark ledger of the map updates (task #330), read-only.
+      - /home/jcl5m1/pf_data/map_updates/ledger:/etc/placeframe/landmark_ledger:ro
       #  image_preprocess.py — query resize size as a parameter (default unchanged), so tracked queries use 640.
       - ./packages/python/core/src/core/image_preprocess.py:/opt/uv/venv/lib/python3.13/site-packages/core/image_preprocess.py:ro
   grafana:

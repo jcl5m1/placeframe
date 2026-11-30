@@ -77,6 +77,7 @@ class Tracker:
     last_seen: float = field(default_factory=monotonic)
     agreed: int = 0
     disagreed: int = 0
+    tile: str | None = None  # a tiled place: the tile that the last frame was matched against (main.py, tiles.py)
 
     @property
     def best(self) -> Hypothesis | None:
