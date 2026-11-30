@@ -24,7 +24,8 @@ docker/localizer/
     settings.py            MinIO + RECONSTRUCTIONS_BUCKET env config
     torch_ops.py           per-rank @overload typed torch primitives
     dump_openapi.py        CODEGEN=1 + print app.openapi_schema.to_schema()
-  tests/test_build_metrics.py   the only test file
+  tests/                    pytest suite (build metrics, tracker, map download/cache/bundle,
+                           rectify, tiles, pose gate, landmarks)
   openapi.json             committed; consumed by generate-clients
 ```
 
@@ -94,7 +95,7 @@ Query image refusals: `413` for more than 20 MB or more than 8192 px a side or 4
 
 `src/map.py:42` `load_map` is synchronous and called inline from the async handler:
 
-1. Paginate `s3.list_objects_v2(Bucket=bucket, Prefix=f"{id}/")` and download every key matching `{id}/sfm_model/...` or one of `global_descriptors.h5`, `features.h5`, `opq_matrix.tf`, `pq_quantizer.pq` into `/tmp/reconstructions/{id}/`.
+1. `_manifest_objects` reads the map's manifest (if it has one). Paginate `s3.list_objects_v2(Bucket=bucket, Prefix=f"{id}/")` and, for every key matching `{id}/sfm_model/...` or one of `global_descriptors.h5`, `features.h5`, `opq_matrix.tf`, `pq_quantizer.pq`: keep the local copy under `/tmp/reconstructions/{id}/` when its sha256 is the manifest's, else download the key to a per-process temporary name and rename it atomically onto the shared path. The three localizer processes share the download directory, so a map one process downloaded is not downloaded again by the others.
 2. `pycolmap.Reconstruction(.../sfm_model)` reads the COLMAP binaries (`points3D.bin`, `images.bin`, `cameras.bin`).
 3. For each sorted image_id, hydrate `image_sizes[(h, w)]`, `keypoints[float32]` from `features.h5`, `pq_codes[uint8]` from the same file, and append the variable-tile-count `[tiles, RetrievalDim]` global descriptors from `global_descriptors.h5` into a list.
 4. Zero-pad the per-image tile descriptor list into one rank-3 ndarray of shape `[NumImages, MaxTiles, RetrievalDim]` (the unused slots are zero so the later `amax` over query-tile x db-tile pairs naturally drops them).
@@ -192,7 +193,7 @@ The Dockerfile bakes `LOCALIZER_SHA` in the *last* `ENV` layer, so only that lay
 
 **Models, calibration, and S3 client load at module import — no async startup hook.** Litestar's lifespan hooks would let the loader run async, but the loads are CPU/GPU-blocking and run exactly once, so async buys nothing. Module import is the simplest correct shape.
 
-**Per-map artifacts are downloaded inline on first request, not pre-warmed.** A pre-warm would need a Postgres dependency (to know which reconstruction IDs exist) and a startup ordering constraint with the API. Inline-on-first-use trades a one-time slow request per never-before-seen ID for zero coupling. The cost: the `Map` cache is unbounded and `/tmp/reconstructions/` accumulates indefinitely. Acceptable on the current scale (small number of maps per deployment); becomes a real leak in production.
+**Per-map artifacts are downloaded inline on first request, not pre-warmed.** A pre-warm would need a Postgres dependency (to know which reconstruction IDs exist) and a startup ordering constraint with the API. Inline-on-first-use trades a one-time slow request per never-before-seen ID for zero coupling. The three localizer processes share `/tmp/reconstructions/`: a file whose sha256 is the manifest's is kept, not downloaded again, so only the first process to load a map pays the download (task #376 — before this, a session pinned to a cold process could spend ~52 s downloading and trip the API's 60 s timeout). The cost: the `Map` cache is unbounded and `/tmp/reconstructions/` accumulates indefinitely. Acceptable on the current scale (small number of maps per deployment); becomes a real leak in production.
 
 **Database descriptors are OPQ + PQ compressed, query descriptors are not.** OPQ + PQ shrinks per-image descriptor storage by ~30x with a precision floor that LightGlue tolerates well in the asymmetric q->db direction. Compressing the query side too would save no storage (it's transient) and pay the encode + decode cost on the hot path.
 
@@ -218,7 +219,6 @@ The Dockerfile bakes `LOCALIZER_SHA` in the *last* `ENV` layer, so only that lay
 - `pyproject.toml` — `[tool.hatch.build.targets.wheel] packages = ["src/localize"]` and `[project.scripts] localize = "localize.main:main"` reference a non-existent `localize/` subdirectory. The wheel installs no Python modules; the runtime works only because `entrypoint.sh` cd's into `/app/docker/localizer` and uvicorn resolves `src.main:app` from the working directory.
 - `_maps: dict[UUID, Map]` (`src/main.py:44`) has no eviction. Memory grows linearly with the number of distinct reconstruction IDs the process has localized against.
 - `/tmp/reconstructions/` grows unboundedly on disk. Every artifact downloaded from MinIO stays there for the container's lifetime.
-- `load_map` re-downloads every file every call — no `if local_path.exists(): continue` check. The on-disk cache is unused.
 - `load_map` is not reentrant. Two concurrent requests for the same un-cached id race on `s3.download_file` and both insert into `_maps`. `_load_lock` exists but isn't used.
 - `build_metrics._compute_inlier_coverage` (`src/build_metrics.py:26`) catches bare `Exception` from `ConvexHull`. Tighter `except QhullError` would avoid masking unrelated numerical bugs.
 - The success response (`list[Localization]`) silently omits failed reconstruction IDs. A caller can detect that fewer entries came back than were requested but cannot recover the per-id error reason; that information is only surfaced in the 422 detail when *every* id fails.
