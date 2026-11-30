@@ -48,6 +48,12 @@ Every API endpoint requires an OAuth2 Bearer token from Keycloak. Dev credential
 
 The `gateway` is the only public ingress. It also fronts `/loki/` for the Unity log relay (clients push directly to Loki via the gateway with their existing Keycloak token).
 
+### Camera profiles and error codes
+
+A client can register its camera one time (`POST /camera-profiles`, table `camera_profiles` in `database/50_camera_profiles.sql`) and then send `camera_profile_id` in `/localize` and `/localize/track` in place of `camera_config`. A request must have one of the two, not both (else `400`). A profile has a lens model (`PINHOLE`, `OPENCV` with k1, k2, p1, p2, or `OPENCV_FISHEYE` with the Kannala-Brandt k1 to k4), the intrinsics for one image size, the orientation and `rectified_hfov_deg` (60 to 130, default 100). A profile does not change. The same values again from the same tenant give the existing profile (`200`): the row key is `(tenant_id, params_hash)`, and `params_hash` is the sha256 of the geometry (`core.camera_config.camera_params_hash`; the name is not part of it). A tenant has at most 50 profiles. Row-level security limits a profile to its tenant. The API sends the profile camera to the localizer as its `camera_config` with the lens model fields; the localizer makes the pinhole image (`localizer/SPEC.md`, "Camera models"). `camera_profile_id` and the optional `captured_at` (RFC 3339) go into the query recorder records (`LOCALIZATION_RECORD_DIR`).
+
+Error answers have `detail` (text for a person) and `extra.code` (a stable code for programs; `common.litestar.log_http_exception`): `bad_request`, `token_invalid`, `map_not_found`, `camera_profile_not_found`, `camera_profile_limit`, `image_too_large`, `image_format`, `not_localized`, `localizer_unavailable`. A 5xx answer has only the code; its detail is in the log. The localize endpoints send the localizer's `400`, `413`, `415` and `422` to the client with the same status (the tracked path sent `502` before). An image from a device token (claim `azp` `placeframe-device`) above 512 KB gets `413`.
+
 ## Rationale
 
 - **Reconstructor and localizer split off the API rather than living inside it** because they hold GPU memory, run long jobs (reconstruction is minutes; the API request-loop is seconds), and ship with different dependency stacks (pycolmap, PyTorch with conditional `cpu` / `cuda` / `rocm` extras). Crashing them must not crash request handling.

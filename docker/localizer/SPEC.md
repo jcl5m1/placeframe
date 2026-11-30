@@ -77,6 +77,19 @@ Per-reconstruction errors are tolerated; only an empty result set produces a 422
 
 `GET /version` (`src/main.py:118`) returns the module-level `pipeline_version` as `text/plain`.
 
+### Camera models
+
+`camera_config` is a `core.camera_config.CameraConfig`: the pinhole fields (`width`, `height`, `orientation`, `fx`, `fy`, `cx`, `cy`) and three optional lens model fields, `model` (`PINHOLE` default, `OPENCV`, `OPENCV_FISHEYE`), `distortion` (0, 4 or 4 coefficients) and `rectified_hfov_deg` (60 to 130, default 100). A request without the lens model fields is a pinhole request, as before.
+
+`src/rectify.py` runs once per request, after `check_query_image` and before the pipeline:
+
+- `PINHOLE`: the image stays the encoded bytes. If the image has a different size with the same aspect ratio, the intrinsics are scaled to the image. With a different aspect ratio the camera is used as sent.
+- `OPENCV`, `OPENCV_FISHEYE`: the decoded image (raw sensor pixels, before the orientation turn) is remapped to a pinhole image of the same size. Its horizontal field of view is `rectified_hfov_deg`, its principal point is the image centre and its axes are the axes of the real camera (no rectification rotation). The remap tables come from `cv2.fisheye.initUndistortRectifyMap` or `cv2.initUndistortRectifyMap` with R = identity. They are kept for the 16 most recent `(params_hash, width, height)` pairs. An image of a different size with the same aspect ratio (within 1 %) scales the calibration; a different aspect ratio gives `400`.
+
+The pipeline then uses the pinhole image and its pinhole camera (`canonicalize_image` takes a decoded image too). Because the rectified camera has the same centre and axes, the pose found is the pose of the real camera. Pixels outside the field of view of the lens are black and give no features.
+
+Query image refusals: `413` for more than 20 MB or more than 8192 px a side or 40 MP, `415` for a file that is not JPEG or PNG or that cannot be decoded.
+
 ### Map loading
 
 `src/map.py:42` `load_map` is synchronous and called inline from the async handler:
@@ -192,6 +205,8 @@ The Dockerfile bakes `LOCALIZER_SHA` in the *last* `ENV` layer, so only that lay
 **Pipeline version is the localizer image's `LOCALIZER_SHA` (build-context hash), baked at build time.** This is the cache-key contract for `localization_evaluations` rows produced by `scripts/fit_calibration.py`. Pipeline-tuning constants (`RANSAC_THRESHOLD_DEFAULT`, `RETRIEVAL_TOP_K_DEFAULT`, the seed value, the OPQ/PQ subvector counts) live as module-level Python constants — baked into the image — so changing them forces a code change inside the localizer's build context, a new `LOCALIZER_SHA`, and automatic invalidation of any calibration that was fit against the previous pipeline. Env-var tunables would silently bypass this. The hash is intentionally scoped to the localizer's build context rather than the repo's git HEAD: unrelated commits (Unity apps, prose, other services) do not invalidate calibration. The cost is that *every* localizer-affecting change requires a paired calibration refit + `global.json` commit before the container boots cleanly — except when the calibration uses the `"placeholder"` sentinel, which disarms the check explicitly for pipeline-independent values (zeroed weights, fixed sigmas).
 
 **The localizer talks reconstructions; the API talks maps.** The `map_id -> reconstruction_id` indirection lives in the API, which also composes the final world-space pose by combining the localizer's `cam_from_reconstruction` transform with the map row's anchor `Transform`. The localizer never sees the world-space anchor; it operates purely in reconstruction-local coordinates. Decoupling means a reconstruction can back multiple maps (different anchors of the same scan) without re-uploading artifacts.
+
+**Distorted cameras are made into pinhole images, not given to PnP as distorted cameras.** The features (ALIKED), the retrieval tiles (DIR) and LightGlue are trained on perspective images, and the map's images are pinhole views. A rectified pinhole image keeps the rest of the pipeline and its calibration unchanged. A field of view of 100 deg keeps most of a fisheye image's useful centre at a resolution near the lens centre; the image corners outside it are not used. Remap tables are cached because a device sends many frames with one camera.
 
 **`async def localize_image` with synchronous body.** The async signature is required by Litestar's route handler protocol; the body is synchronous because every heavy step is. With one uvicorn worker, requests serialize on the event loop. Concurrent throughput would require either offloading to `_executor` (declared but unused) or running multiple workers — but the GPU is the bottleneck either way and they'd serialize on it. The current shape acknowledges this.
 
