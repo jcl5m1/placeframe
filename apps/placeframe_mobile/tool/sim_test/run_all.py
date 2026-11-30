@@ -960,8 +960,63 @@ def t_feedback_form(rn: Runner):
     ], ev, (a, rn.speaker.offset()))
 
 
+def t_pair_device(rn: Runner):
+    """Pair a device (#362): Settings > Devices > Pair a device shows the code and says how to hold the phone; a hint
+    after 15 s; the device camera reads the code (POST /sim/pair); the app says "Found. Paired: Hall camera. It
+    localizes in <map>." and Undo removes the device (DELETE /devices/{id}); the list is empty again. All taps go
+    through the accessibility tree, as TalkBack does. The code never shows in the log."""
+    i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
+    a = rn.speaker.offset()
+    rn.wait_certain(i, 40)
+    settings = rn.tap_retry("Settings")
+    time.sleep(1.5)
+    devices = rn.tap_retry("Devices")
+    listed = rn.log.wait(i, lambda e: e["ev"] == "devices" and e.get("name") == "list", 20)
+    pair = rn.tap_retry("Pair a device")
+    waiting = rn.log.wait(i, lambda e: e["ev"] == "pair" and e.get("name") == "waiting", 20)
+    ready = rn.log.wait(i, lambda e: e["ev"] == "cue" and e.get("key") == "pair", 10)
+    hint = rn.log.wait(i, lambda e: e["ev"] == "cue" and e.get("key") == "pair:hint", 25)
+    if hint:
+        rn.log.wait(i, lambda e: e["ev"] == "tts_done" and e["id"] == hint["id"], 15)
+    read = post("/sim/pair", {"name": "Hall camera"})
+    paired = rn.log.wait(i, lambda e: e["ev"] == "pair" and e.get("name") == "paired", 15)
+    found = rn.log.wait(i, lambda e: e["ev"] == "cue" and e.get("text", "").startswith("Found. Paired: Hall camera"), 10)
+    if found:
+        rn.log.wait(i, lambda e: e["ev"] == "tts_done" and e["id"] == found["id"], 15)
+    undo = rn.tap_retry("Undo")
+    undone = rn.log.wait(i, lambda e: e["ev"] == "pair" and e.get("name") == "undone", 15)
+    removed = rn.log.wait(i, lambda e: e["ev"] == "cue" and e.get("text", "").startswith("Removed: Hall camera"), 10)
+    if removed:
+        rn.log.wait(i, lambda e: e["ev"] == "tts_done" and e["id"] == removed["id"], 15)
+    j = rn.log.mark()
+    done = rn.tap_retry("Done")
+    empty = rn.log.wait(j, lambda e: e["ev"] == "devices" and e.get("name") == "list", 15)
+    no_devices = rn.labels("No paired devices")
+    reqs = server_log()[rn.req_mark:]
+    deleted = any(r["method"] == "DELETE" and r["path"] == f"/devices/{read.get('device_id')}" and r["status"] == 204
+                  for r in reqs)
+    code = read.get("code") or "-"
+    code_logged = any(code in ln for ln in rn.log.lines)
+    ev = rn.log.since(i)
+    rn.record("pair_device", [
+        ("Settings > Devices opens the list", bool(settings and devices and listed),
+         f"{listed.get('count')} devices" if listed else "no list"),
+        ("Pair a device shows a code", bool(pair and waiting), "waiting" if waiting else "no code"),
+        ("says how to hold the phone", bool(ready and "15 to 30 centimetres" in ready["text"]),
+         ready["text"] if ready else "no cue"),
+        ("a hint while it waits", bool(hint), hint["text"] if hint else "no hint in 25 s"),
+        ("the device reads the code: Found. Paired, with the map", bool(paired and found and "It localizes in" in found["text"]),
+         found["text"] if found else "no cue"),
+        ("Undo removes the device (DELETE /devices/{id})", bool(undo and undone and deleted and removed),
+         removed["text"] if removed else f"undo={undo} undone={bool(undone)} deleted={deleted}"),
+        ("the list is empty again", bool(done and empty and empty.get("count") == 0 and no_devices),
+         f"{empty.get('count') if empty else '?'} devices, {no_devices}"),
+        ("the code is not in the log", not code_logged, "not found" if not code_logged else "FOUND"),
+    ], ev, (a, rn.speaker.offset()))
+
+
 TESTS = ["startup", "session", "where_am_i", "menus_keep_tracking", "voice_help", "poi_list", "stt_room", "stt_poi", "stt_stairs",
-         "stt_late", "feedback", "feedback_only", "feedback_form",
+         "stt_late", "feedback", "feedback_only", "feedback_form", "pair_device",
          "walked_lakehouse",
          "walked_fairhills_stairs"]
 
@@ -990,6 +1045,7 @@ def run_tests(rn: Runner, log: Log, only: set[str] | None):
         ("stt_late", lambda: t_stt(rn, "stt_room_bathroom_late_2s", LAKEHOUSE, lh_start, "bathroom", "bathroom", "room",
                                    delay=2.0)),
         ("tests_card", lambda: t_tests_card(rn)),
+        ("pair_device", lambda: t_pair_device(rn)),
         ("walked_lakehouse", lambda: t_walked(rn, "walked_lakehouse_be1ef2_trip2", "lakehouse_2026-11-18_be1ef2",
                                               LAKEHOUSE, 14.4, 26.8, _goal("lakehouse_2026-11-18_be1ef2", 2),
                                               _offline("lakehouse_2026-11-18_be1ef2", 2))),
