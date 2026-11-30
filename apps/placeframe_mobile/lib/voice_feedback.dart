@@ -106,11 +106,11 @@ class VoiceFeedback {
       say(thanks);
     } on IssueReportException catch (e) {
       if (!e.keep) return say(nothing);
-      await pending.add(text, screen);
+      await pending.add(text, screen, mapId: reporter?.mapId);
       Sim.event({'ev': 'voice_feedback_kept', 'error': e.toString()});
       say(notSent);
     } on Exception catch (e) {
-      await pending.add(text, screen);
+      await pending.add(text, screen, mapId: reporter?.mapId);
       Sim.event({'ev': 'voice_feedback_kept', 'error': e.toString()});
       say(notSent);
     }
