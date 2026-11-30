@@ -1087,7 +1087,13 @@ class GuidanceEngine {
       return out;
     }
     if (r == null || state == GuidanceState.arrived || state == GuidanceState.rerouting) return out;
-    if (!_certain) {
+    // Odometry only (#319: the last map fix is more than 3 m of walking ago, or old with a missed frame): the position
+    // still comes from the alignment and the AR odometry, which drifts only 1-3 %. The directions go on (turns,
+    // arrival: emulator test walked_lakehouse 11-29 never arrived), only the start waits for a real fix.
+    // (Only with the host's rule: without it, "uncertain" means the error estimate is too large.)
+    final odometry = !_certain && _loc.localized != null && _loc.known && _loc.tracking &&
+        _loc.probability >= config.minProbability && _needFixAfter == null && _everCertain;
+    if (!_certain && !odometry) {
       if (_startPending) return out; // the route starts with a certain position
       // Progress (no re-routing) and the safety cues continue; turns wait for a certain position.
       _progress(t, r, level, q, out, reroute: false);
@@ -1096,6 +1102,7 @@ class GuidanceEngine {
     }
     _progress(t, r, level, q, out);
     if (state != GuidanceState.guiding) return out;
+    if (_startPending && !_certain) return out;
     if (_startPending) {
       _startPending = false;
       out.add(_say(t, CueKind.route, _startText(r), haptic: Haptic.turn, priority: 3, key: 'start', instruction: true));

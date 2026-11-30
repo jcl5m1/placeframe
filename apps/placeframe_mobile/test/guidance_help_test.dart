@@ -353,6 +353,27 @@ void main() {
     }
   });
 
+  test('odometry only (#319) while guiding: the directions go on and the arrival is said (walked_lakehouse 11-29)', () {
+    final e = GuidanceEngine(plan)..setRoute(NavRoute.fromJson(lRoute(), plan), 0);
+    // A fix at the start, then no new one: after 3 m of walking the host's rule says odometry only.
+    final w = Walk(e)
+      ..along(const [P2(0, 0), P2(10, 0), P2(10, 6.5)],
+          loc: (t) => LocState(known: true, tracking: true, errorM: 0.3, probability: 0.99, fixAge: t,
+              localized: t < 3));
+    for (final c in w.cues) {
+      printOnFailure('${c.$1.toStringAsFixed(1)} ${c.$2} ${c.$3.text}');
+    }
+    expect(e.certain, isFalse);
+    expect(w.texts, contains("Turn to 9 o'clock. 6 metres to the kitchen."));
+    expect(w.texts, contains('You have arrived at the kitchen.'));
+    expect(e.state, GuidanceState.arrived);
+    // The start still waits for a real fix.
+    final e2 = GuidanceEngine(plan)..setRoute(NavRoute.fromJson(lRoute(), plan), 0);
+    final c2 = e2.update(0, p3: [0, 0, 0], forward3: [1, 0, 0], level: 0,
+        loc: const LocState(known: true, tracking: true, probability: 0.99, fixAge: 20, localized: false));
+    expect(c2, isEmpty);
+  });
+
   test('a destination chosen by voice or tap: the start says the route length after "Starting directions"', () {
     final e = GuidanceEngine(plan)..setRoute(NavRoute.fromJson(lRoute(), plan), 0, announced: true);
     final c = e.update(0, p3: [0, 0, 0], forward3: [1, 0, 0], level: 0, loc: good);

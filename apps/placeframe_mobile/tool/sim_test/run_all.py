@@ -572,7 +572,8 @@ def summary_checks(ev: list[dict], r: dict, *, expect_reroutes: int | None = 0, 
          f"{route.get('length_m')} m" if route and route["ev"] == "route" else f"{route}"),
         ("start cue spoken", bool(starts), starts[0]["text"] if starts else "none"),
         # Task #283: said at once for a tap and for a spoken destination alike.
-        ("'Starting directions to ...' said", any(c["key"] == "go" and c["text"].startswith("Starting directions to")
+        # "Found your position. Starting directions to ..." when the destination was given before the first fix.
+        ("'Starting directions to ...' said", any(c["key"] == "go" and "Starting directions to" in c["text"]
                                                   for c in cues), next((c["text"] for c in cues if c["key"] == "go"), "none")),
         ("arrival announced", arrive is not None, arrive["text"] if arrive else "no arrival cue"),
         ("every re-route got a new route", len(errs) == 0 and len(routes) == 1 + len(rer),
