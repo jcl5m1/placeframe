@@ -95,6 +95,7 @@ class State:
         self.router = router
         self.follow_fixes = 0
         self.commands: list[dict] = []
+        self.devices = DeviceStubs()
 
     def record(self, entry: dict) -> None:
         entry = {"time": dt.datetime.now().isoformat(timespec="milliseconds")} | entry
@@ -155,6 +156,83 @@ class State:
         if r["frame_agreed"]:
             body |= {"frame_confidence": 0.8, "frame_inliers": 200}
         return 201, body, delay
+
+
+class DeviceStubs:
+    """The device pairing API of #360 (docker/api/src/routers/devices.py), in memory, for Pair a device (#362):
+    POST/GET/DELETE /devices/pairings, GET /devices, PATCH/DELETE /devices/{id}. POST /sim/pair is the device camera
+    that reads the open code (POST /devices/pair at the real server). The code is not recorded in the request log."""
+
+    TTL_S = 300
+    ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.pairings: dict[str, dict] = {}
+        self.devices: dict[str, dict] = {}
+        self.n = 0
+
+    @staticmethod
+    def _now() -> str:
+        return dt.datetime.now(dt.UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+    def _state(self, p: dict) -> str:
+        return "expired" if p["state"] == "waiting" and time.time() > p["expires"] else p["state"]
+
+    def handle(self, method: str, path: str, body: dict) -> tuple[int, object] | None:
+        import secrets
+        with self.lock:
+            if path == "/devices/pairings" and method == "POST":
+                for p in self.pairings.values():
+                    if p["state"] == "waiting":
+                        p["state"] = "cancelled"
+                self.n += 1
+                pid = f"00000000-0000-4000-8000-{self.n:012d}"
+                code = "".join(secrets.choice(self.ALPHABET) for _ in range(8))
+                self.pairings[pid] = {"id": pid, "code": code, "state": "waiting", "expires": time.time() + self.TTL_S,
+                                      "map_ids": body.get("map_ids") or [], "device_id": None}
+                exp = (dt.datetime.now(dt.UTC) + dt.timedelta(seconds=self.TTL_S)).isoformat(timespec="seconds")
+                return 201, {"id": pid, "code": code, "qr_text": f"HTTP://10.0.2.2:8170/PAIR/{code}", "expires_at": exp,
+                             "expires_in": self.TTL_S}
+            m = re.fullmatch(r"/devices/pairings/([0-9a-f-]+)", path)
+            if m:
+                p = self.pairings.get(m.group(1))
+                if p is None:
+                    return 404, {"detail": "no pairing", "extra": {"code": "not_found"}}
+                if method == "DELETE":
+                    if p["state"] == "waiting":
+                        p["state"] = "cancelled"
+                    return 204, b""
+                return 200, {"id": p["id"], "state": self._state(p), "expires_at": self._now(),
+                             "device": self.devices.get(p["device_id"])}
+            if path == "/sim/pair" and method == "POST":  # the device camera reads the open code
+                p = next((p for p in self.pairings.values() if self._state(p) == "waiting"), None)
+                if p is None:
+                    return 410, {"detail": "no open code", "extra": {"code": "pairing_code_invalid"}}
+                self.n += 1
+                did = f"11111111-0000-4000-8000-{self.n:012d}"
+                self.devices[did] = {"id": did, "name": body.get("name") or "Sim camera", "model": "ESP32-P4 fisheye",
+                                     "hardware_id": "sim", "firmware": "1.0.0", "created_at": self._now(),
+                                     "last_seen_at": None, "requests_today": 0, "map_ids": p["map_ids"],
+                                     "camera_profile_id": None, "revoked_at": None}
+                p["state"], p["device_id"] = "paired", did
+                return 201, {"device_id": did, "code": p["code"]}  # the code: for the test's "never logged" check
+            if path == "/devices" and method == "GET":
+                return 200, list(self.devices.values())
+            m = re.fullmatch(r"/devices/([0-9a-f-]+)", path)
+            if m:
+                d = self.devices.get(m.group(1))
+                if d is None:
+                    return 404, {"detail": "no device", "extra": {"code": "not_found"}}
+                if method == "DELETE":
+                    d["revoked_at"] = d["revoked_at"] or self._now()
+                    return 204, b""
+                if method == "PATCH":
+                    for k in ("name", "map_ids"):
+                        if body.get(k) is not None:
+                            d[k] = body[k]
+                    return 200, d
+        return None
 
 
 def make_handler(state: State):
@@ -262,6 +340,11 @@ def make_handler(state: State):
                 entry["device_test"] = {"id": m.group(1), "kind": m.group(2), **self._json()}
                 self._send(200, {"ok": True, "started": dt.datetime.now(dt.UTC).isoformat(timespec="seconds")})
                 return 200
+            if path.startswith("/devices") or path == "/sim/pair":  # Pair a device (#362)
+                r = state.devices.handle(method, path, self._json())
+                if r is not None:
+                    self._send(r[0], r[1])
+                    return r[0]
             if path == "/mapper/api/issues" and method == "POST":  # issue reports (#126), voice feedback (#127)
                 b = self._json()
                 entry["issue"] = {k: b.get(k) for k in ("text", "source", "page", "map_id", "version")}
