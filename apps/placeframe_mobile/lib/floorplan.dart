@@ -109,15 +109,30 @@ class PlanArea {
 }
 
 class PlanRoom {
-  PlanRoom(this.name, this.confidence, this.outer, this.center);
+  PlanRoom(this.name, this.confidence, this.outer, this.center, {this.id = '', this.userName});
   factory PlanRoom.fromJson(Map<String, dynamic> j) => PlanRoom((j['name'] as String?) ?? 'room',
-      (j['confidence'] as num?)?.toDouble() ?? 0, _points(j['outer']), _point(j['center']));
-  final String name;
+      (j['confidence'] as num?)?.toDouble() ?? 0, _points(j['outer']), _point(j['center']),
+      id: (j['id'] as String?) ?? '', userName: j['label_source'] == 'user' ? j['label'] as String? : null);
+  final String id, name;
   final double confidence;
   final List<Offset> outer;
   final Offset center;
+  String? userName; // the name a user gave the room (task #344), shown instead of the plan's name
   // Shown with "?" when the name is a weak guess, as in the web viewer.
-  String get label => confidence < 0.4 ? '$name?' : name;
+  String get label => userName ?? (confidence < 0.4 ? '$name?' : name);
+
+  // A rename (task #344): the room of [id] in [plan] shows [name]. False when the plan has no such room.
+  static bool rename(FloorPlan plan, String id, String name) {
+    for (final l in plan.levels) {
+      for (final r in l.rooms) {
+        if (r.id == id) {
+          r.userName = name;
+          return true;
+        }
+      }
+    }
+    return false;
+  }
 }
 
 class PlanObject {

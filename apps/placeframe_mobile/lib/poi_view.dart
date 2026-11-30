@@ -340,3 +340,83 @@ Future<String?> typePoiName(BuildContext context, String title, {String initial 
     ),
   );
 }
+
+// Rename a room or a point (task #344): a text field with the current name, Save and Cancel. [save] returns null
+// when the name is saved, else the problem, which shows below the field (a live region: TalkBack reads it) and the
+// dialog stays open. Returns the saved name, or null after Cancel.
+Future<String?> showRenameDialog(BuildContext context,
+        {required String title, required String current, required Future<String?> Function(String name) save}) =>
+    showDialog<String>(context: context, builder: (_) => RenameDialog(title: title, current: current, save: save));
+
+class RenameDialog extends StatefulWidget {
+  const RenameDialog({super.key, required this.title, required this.current, required this.save});
+  final String title, current;
+  final Future<String?> Function(String name) save;
+
+  @override
+  State<RenameDialog> createState() => _RenameDialogState();
+}
+
+class _RenameDialogState extends State<RenameDialog> {
+  late final _text = TextEditingController(text: widget.current)
+    ..selection = TextSelection(baseOffset: 0, extentOffset: widget.current.length);
+  String? _error;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final name = _text.text.trim();
+    if (name.isEmpty) return setState(() => _error = 'Write a name first.');
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final problem = await widget.save(name);
+    if (!mounted) return;
+    if (problem == null) return Navigator.of(context).pop(name);
+    setState(() {
+      _saving = false;
+      _error = problem;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: Text(widget.title),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        TextField(
+          controller: _text,
+          autofocus: true,
+          maxLength: 80,
+          enabled: !_saving,
+          textInputAction: TextInputAction.done,
+          decoration: const InputDecoration(labelText: 'New name'),
+          onSubmitted: (_) => _save(),
+        ),
+        if (_saving) const Padding(padding: EdgeInsets.only(top: 8), child: Text('Saving…')),
+        if (_error != null)
+          Semantics(
+            liveRegion: true,
+            child: Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(_error!, style: TextStyle(color: theme.colorScheme.error, fontSize: 16)),
+            ),
+          ),
+      ]),
+      actions: [
+        SizedBox(height: 56, child: TextButton(onPressed: _saving ? null : () => Navigator.of(context).pop(),
+            child: const Text('Cancel', style: TextStyle(fontSize: 18)))),
+        SizedBox(height: 56, child: FilledButton(onPressed: _saving ? null : _save,
+            child: const Text('Save', style: TextStyle(fontSize: 18)))),
+      ],
+    );
+  }
+}

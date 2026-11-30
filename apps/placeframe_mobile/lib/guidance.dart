@@ -102,6 +102,7 @@ class NavRoom {
       : id = j['id'] as String,
         name = (j['name'] as String?) ?? 'room',
         label = (j['label'] as String?) ?? (j['name'] as String?) ?? 'room',
+        userNamed = j['label_source'] == 'user',
         confidence = _num(j['confidence']) ?? 0,
         outer = _pts(j['outer']),
         holes = [for (final h in (j['holes'] as List? ?? const [])) _pts(h)],
@@ -111,7 +112,9 @@ class NavRoom {
           for (final a in _maps(j['alternatives'])) a['name'] as String: _num(a['score']) ?? 0,
         },
         areas = [for (final a in _maps(j['areas'])) (name: a['name'] as String, outer: _pts(a['outer']))];
-  final String id, name, label;
+  final String id, name; // name: the room type (kitchen, bedroom); it stays when a user renames the room
+  String label; // the spoken name ("bedroom 2"); a user's name after a rename (task #344)
+  bool userNamed; // the label is a user's name (label_source "user"): certain, and said as the user wrote it
   final int level;
   final double confidence;
   final List<P2> outer;
@@ -123,8 +126,17 @@ class NavRoom {
 
   bool contains(P2 q) => pointInPolygon(outer, q) && !holes.any((h) => pointInPolygon(h, q));
 
-  // "the kitchen"; a numbered label ("bedroom 2") takes no article (rooms_query._say).
-  String get spoken => label != name && RegExp(r'\d$').hasMatch(label) ? label : 'the $label';
+  // "the kitchen"; a numbered label ("bedroom 2") takes no article (rooms_query._say). A user's name with its own
+  // article or an owner stays as written ("my office", "Anna's room").
+  String get spoken {
+    if (userNamed && RegExp(r"^(the|my|our|your|a|an|his|her|their)\b|'s\b", caseSensitive: false).hasMatch(label)) {
+      return label;
+    }
+    return label != name && RegExp(r'\d$').hasMatch(label) ? label : 'the $label';
+  }
+
+  // The name is a weak guess of the floor plan (shown with "?", said as "name not certain").
+  bool get unsure => !userNamed && confidence < 0.4;
   // Without the number: "the living room" for any of the five living-room pieces of an open plan.
   String get spokenName => name == 'room' ? 'a room' : 'the $name';
 }
@@ -352,7 +364,8 @@ class NavPlan {
     final hits = <RoomTarget>[];
     final plain = q.replaceFirst(RegExp(r'^(the|my) '), '');
     for (final r in rooms) {
-      if (r.label != r.name && r.label.toLowerCase() == plain) hits.add(RoomTarget(r, r.goal ?? r.center, 'label', null, null));
+      final l = r.label.toLowerCase();
+      if ((r.label != r.name || r.userNamed) && (l == plain || l == q)) hits.add(RoomTarget(r, r.goal ?? r.center, 'label', null, null));
     }
     if (hits.isEmpty) {
       final names = canonicalRoomNames(q, vocab);
@@ -389,7 +402,7 @@ class NavPlan {
     final out = [
       for (final l in levels)
         for (final r in l.rooms)
-          if (r.name != 'room')
+          if (r.name != 'room' || r.userNamed)
             RoomTarget(r, r.goal ?? r.center, 'label', at == null || level == null ? null : distance(level, at, r.level, r.goal ?? r.center), null)
     ];
     out.sort((a, b) => (a.distance ?? a.room.level.toDouble()).compareTo(b.distance ?? b.room.level.toDouble()));
