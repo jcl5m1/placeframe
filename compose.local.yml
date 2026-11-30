@@ -65,6 +65,8 @@ services:
       # Put timed-out jobs back on the queue (retried by the next worker) instead of failing them, for jobs
       # younger than 24 h. leases.py also commits the reap on its own (upstream rolls it back when the queue is empty).
       LEASE_REQUEUE: "1"
+      # /map-groups (task #296): the tile plans of the map groups (placeframe-insta360 fleet/tiler.py), read only.
+      MAP_GROUPS_DIR: /map_groups
     volumes:
       - ./docker/api/src/routers/localization.py:/app/docker/api/src/routers/localization.py:ro
       - ./docker/api/src/routers/leases.py:/app/docker/api/src/routers/leases.py:ro
@@ -73,6 +75,7 @@ services:
       - ./docker/api/src/routers/reconstructions.py:/app/docker/api/src/routers/reconstructions.py:ro
       # On the SSD: the API must not depend on the HDD (backups/archives only; ops/backup.py archives older days).
       - /home/jcl5m1/pf_data/localization_recordings:/recordings
+      - /home/jcl5m1/pf_data/map_manifests/groups:/map_groups:ro
   reconstructor-cuda:
     logging: *bounded-logs
     # Memory cap (2026-11-29): a 16776-image merge reached 20.5 GiB and left 4 GB free on this 30 GB machine.
