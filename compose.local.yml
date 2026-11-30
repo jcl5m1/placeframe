@@ -67,6 +67,11 @@ services:
       LEASE_REQUEUE: "1"
       # /map-groups (task #296): the tile plans of the map groups (placeframe-insta360 fleet/tiler.py), read only.
       MAP_GROUPS_DIR: /map_groups
+      # Device pairing (task #360): the HS256 keys of the device tokens ("kid:secret", the first one signs) and the
+      # read-only Keycloak service account placeframe-api-users (placeframe-insta360 ops/keycloak_web_login.py), as
+      # files: environment values show in `docker inspect`.
+      DEVICE_TOKEN_SECRET_FILE: /run/secrets/device_token_keys
+      KEYCLOAK_USERS_CLIENT_FILE: /run/secrets/api_users_client.env
     volumes:
       - ./docker/api/src/routers/localization.py:/app/docker/api/src/routers/localization.py:ro
       - ./docker/api/src/routers/leases.py:/app/docker/api/src/routers/leases.py:ro
@@ -76,6 +81,8 @@ services:
       # On the SSD: the API must not depend on the HDD (backups/archives only; ops/backup.py archives older days).
       - /home/jcl5m1/pf_data/localization_recordings:/recordings
       - /home/jcl5m1/pf_data/map_manifests/groups:/map_groups:ro
+      - /home/jcl5m1/.config/placeframe/device_token_keys:/run/secrets/device_token_keys:ro
+      - /home/jcl5m1/.config/placeframe/api_users_client.env:/run/secrets/api_users_client.env:ro
   reconstructor-cuda:
     logging: *bounded-logs
     # Memory cap (2026-11-29): a 16776-image merge reached 20.5 GiB and left 4 GB free on this 30 GB machine.
@@ -176,8 +183,13 @@ services:
       #  Task #330: the landmark ledgers (placeframe-insta360 landmark_ledger.py, #315). map.py loads a map without the
       #  points of its approved removal list (read again every LANDMARK_LEDGER_CHECK_S, default 60 s).
       - /home/jcl5m1/pf_data/map_updates/ledger:/etc/placeframe/landmark_ledger:ro
-      #  image_preprocess.py — query resize size as a parameter (default unchanged), so tracked queries use 640.
+      #  image_preprocess.py — query resize size as a parameter (default unchanged), so tracked queries use 640;
+      #  it also takes a query image decoded already (rectify.py).
       - ./packages/python/core/src/core/image_preprocess.py:/opt/uv/venv/lib/python3.13/site-packages/core/image_preprocess.py:ro
+      #  rectify.py, camera_config.py — camera profiles (task #361): a fisheye (OPENCV_FISHEYE) or OPENCV query image
+      #  is made into a pinhole image before features; camera_config.py has the lens model fields.
+      - ./docker/localizer/src/rectify.py:/app/docker/localizer/src/rectify.py:ro
+      - ./packages/python/core/src/core/camera_config.py:/opt/uv/venv/lib/python3.13/site-packages/core/camera_config.py:ro
   grafana:
     restart: unless-stopped
     # #56 step 0: admin ports only on this machine (the gateway serves them to the tailnet); no debugger port.

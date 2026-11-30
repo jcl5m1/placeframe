@@ -14,7 +14,7 @@ from common.multipart_requests import (
     multipart_json_list,
 )
 from core.axis_convention import AxisConvention
-from core.camera_config import PinholeCameraConfig
+from core.camera_config import CameraConfig, PinholeCameraConfig
 from core.localization_metrics import LocalizationMetrics
 from core.transform import Float3, Float4, Transform
 from datamodels.public_tables import LocalizationMap, Reconstruction
@@ -25,7 +25,14 @@ from litestar.di import Provide
 from litestar.enums import RequestEncodingType
 from litestar.exceptions import HTTPException
 from litestar.params import Body
-from litestar.status_codes import HTTP_404_NOT_FOUND, HTTP_422_UNPROCESSABLE_ENTITY, HTTP_502_BAD_GATEWAY
+from litestar.status_codes import (
+    HTTP_400_BAD_REQUEST,
+    HTTP_404_NOT_FOUND,
+    HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+    HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+    HTTP_422_UNPROCESSABLE_ENTITY,
+    HTTP_502_BAD_GATEWAY,
+)
 from placeframe_localizer_client import ApiClient, ApiException, Configuration
 from placeframe_localizer_client.api.default_api import DefaultApi
 from placeframe_localizer_client.models.axis_convention import AxisConvention as LocalizerAxisConvention
@@ -33,28 +40,44 @@ from placeframe_localizer_client.models.pinhole_camera_config import PinholeCame
 from placeframe_localizer_client.models.reconstruction_metrics import (
     ReconstructionMetrics as LocalizerReconstructionMetrics,
 )
-from pydantic import BaseModel, BeforeValidator, Json
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, Json
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import map_group_plan as mg
 from ..database import get_session
+from ..errors import api_error, is_device
 from ..position_hint import PositionHint, PositionHintField, position_in_map_frame
 from ..settings import get_settings
+from .camera_profiles import camera_of, fetch_camera_profile
 from .localization_maps import fetch_localization_maps
 
 settings = get_settings()
 # Local addition: when set, every /localize request (image + parameters + response + latency) is written here
 # so real client sessions can be replayed for localization metrics, regression tests and load simulation.
 RECORD_DIR = os.environ.get("LOCALIZATION_RECORD_DIR")
+# Images of device tokens (small embedded clients): a 640 x 480 JPEG is 30-60 KB.
+DEVICE_MAX_IMAGE_BYTES = 512 * 1024
+# The localizer's 4xx answers that the client can act on, with their extra.code; any other answer is a backend error.
+LOCALIZER_CLIENT_ERRORS = {
+    HTTP_400_BAD_REQUEST: "bad_request",
+    HTTP_413_REQUEST_ENTITY_TOO_LARGE: "image_too_large",
+    HTTP_415_UNSUPPORTED_MEDIA_TYPE: "image_format",
+    HTTP_422_UNPROCESSABLE_ENTITY: "not_localized",
+}
 
 
+# The camera is camera_config (pinhole intrinsics of this image) or camera_profile_id (a registered camera profile,
+# camera_profiles.py), exactly one of the two.
 class LocalizationRequest(MultipartRequestModel):
-    map_ids: Annotated[Json[list[UUID]], BeforeValidator(multipart_json_list)]
-    camera_config: Annotated[Json[PinholeCameraConfig], BeforeValidator(multipart_json)]
+    # Optional for a device token: then the device's maps (set at pairing).
+    map_ids: Annotated[Json[list[UUID]], BeforeValidator(multipart_json_list)] | None = None
+    camera_config: Annotated[Json[PinholeCameraConfig], BeforeValidator(multipart_json)] | None = None
+    camera_profile_id: UUID | None = None
     axis_convention: AxisConvention
     retrieval_top_k: int | None = None
     ransac_threshold: float | None = None
+    captured_at: AwareDatetime | None = None
     image: UploadFile
 
 
@@ -75,8 +98,11 @@ async def localize_image(
     received_at = datetime.now(UTC)
     image = await data.image.read()
     landmarks: list[dict[str, Any]] = []  # recorded only, not in the answer (task #352)
+    data.map_ids = request_map_ids(request, data.map_ids)
     try:
-        result = await _localize(session, data, image, landmarks)
+        _check_image_size(request, image)
+        camera = await request_camera(session, data.camera_config, data.camera_profile_id)
+        result = await _localize(session, data, camera, image, landmarks)
     except HTTPException as e:
         _record(request, data, image, received_at, started, None, e.status_code, landmarks)
         raise
@@ -84,12 +110,39 @@ async def localize_image(
     return result
 
 
+# The maps of a request: its map_ids, or for a device token without map_ids the device's maps.
+def request_map_ids(request: Request[Any, Any, Any], map_ids: list[UUID] | None) -> list[UUID]:
+    if map_ids is not None:
+        return map_ids
+    if is_device(request.auth):
+        return [UUID(m) for m in request.auth["device"]["map_ids"]]
+    raise api_error(HTTP_400_BAD_REQUEST, "bad_request", "map_ids is missing")
+
+
+# The camera of a request: its pinhole camera_config, or the camera of its camera_profile_id (exactly one).
+async def request_camera(
+    session: AsyncSession, camera_config: PinholeCameraConfig | None, camera_profile_id: UUID | None
+) -> CameraConfig:
+    if (camera_config is None) == (camera_profile_id is None):
+        raise api_error(HTTP_400_BAD_REQUEST, "bad_request", "Send camera_config or camera_profile_id, one of the two")
+    if camera_profile_id is not None:
+        return camera_of(await fetch_camera_profile(session, camera_profile_id))
+    assert camera_config is not None
+    return CameraConfig.model_validate(camera_config.model_dump())
+
+
 async def _localize(
-    session: AsyncSession, data: LocalizationRequest, image: bytes, landmarks: list[dict[str, Any]]
+    session: AsyncSession,
+    data: LocalizationRequest,
+    camera: CameraConfig,
+    image: bytes,
+    landmarks: list[dict[str, Any]],
 ) -> list[MapLocalization]:
     reconstruction_id_to_map_id = {
-        map.reconstruction_id: map for map in await fetch_localization_maps(session, data.map_ids)
+        map.reconstruction_id: map for map in await fetch_localization_maps(session, data.map_ids or [])
     }
+    if not reconstruction_id_to_map_id:
+        raise _no_maps(data.map_ids or [])
     manifest_rows = (
         await session.execute(
             select(Reconstruction.id, Reconstruction.manifest).where(
@@ -106,7 +159,11 @@ async def _localize(
                     str(row_id): LocalizerReconstructionMetrics.model_validate(manifest["metrics"])
                     for row_id, manifest in manifest_rows
                 },
-                camera_config=LocalizerPinholeCameraConfig.model_validate(data.camera_config.model_dump()),
+                # The localizer reads the lens model fields of a camera profile (model, distortion,
+                # rectified_hfov_deg) as additional properties of its camera_config.
+                camera_config=cast(
+                    LocalizerPinholeCameraConfig, LocalizerPinholeCameraConfig.from_dict(_localizer_camera(camera))
+                ),
                 axis_convention=LocalizerAxisConvention(data.axis_convention.value),
                 image=image,
                 retrieval_top_k=data.retrieval_top_k,
@@ -141,19 +198,23 @@ async def _localize(
         except ApiException as e:
             status = cast(int | None, e.status)
             landmarks.extend(_with_map_id(r, reconstruction_id_to_map_id) for r in _failed_landmarks(e))
-            if status == 422:
-                # The localizer's reason (no matches, confidence below the gate, ...) tells clients why a frame failed.
-                raise HTTPException(status_code=HTTP_422_UNPROCESSABLE_ENTITY, detail=_localizer_detail(e)) from e
-            raise HTTPException(status_code=HTTP_502_BAD_GATEWAY, detail="Localization session backend error") from e
+            if status in LOCALIZER_CLIENT_ERRORS:
+                # The localizer's reason (no matches, confidence below the gate, an unreadable image, ...) tells
+                # clients why a frame failed.
+                raise api_error(status, LOCALIZER_CLIENT_ERRORS[status], _localizer_detail(e)) from e
+            raise api_error(HTTP_502_BAD_GATEWAY, "localizer_unavailable", "Localization session backend error") from e
 
 
 class TrackedLocalizationRequest(MultipartRequestModel):
-    map_ids: Annotated[Json[list[UUID]], BeforeValidator(multipart_json_list)]
-    camera_config: Annotated[Json[PinholeCameraConfig], BeforeValidator(multipart_json)]
+    # Optional for a device token: then the device's maps (set at pairing).
+    map_ids: Annotated[Json[list[UUID]], BeforeValidator(multipart_json_list)] | None = None
+    camera_config: Annotated[Json[PinholeCameraConfig], BeforeValidator(multipart_json)] | None = None
+    camera_profile_id: UUID | None = None
     session_id: str
     odometry_from_camera: Annotated[Json[Transform], BeforeValidator(multipart_json)]
     image: UploadFile
     position_hint: PositionHintField = None
+    captured_at: AwareDatetime | None = None
 
 
 class TrackedMapLocalization(BaseModel):
@@ -185,12 +246,16 @@ async def localize_tracked(
     started = time.monotonic()
     received_at = datetime.now(UTC)
     image = await data.image.read()
+    data.map_ids = request_map_ids(request, data.map_ids)
+    try:
+        _check_image_size(request, image)
+        camera = await request_camera(session, data.camera_config, data.camera_profile_id)
+    except HTTPException as e:
+        _record_tracked(request, data, image, received_at, started, None, e.status_code, None)
+        raise
     maps = {m.reconstruction_id: m for m in await fetch_localization_maps(session, data.map_ids)}
     if not maps:  # unknown map ids: nothing to localize against
-        raise HTTPException(
-            status_code=HTTP_404_NOT_FOUND,
-            detail=f"No localization map with id {', '.join(str(i) for i in data.map_ids) or '(none given)'}",
-        )
+        raise _no_maps(data.map_ids)
     manifest_rows = (
         await session.execute(
             select(Reconstruction.id, Reconstruction.manifest).where(Reconstruction.id.in_(maps.keys()))
@@ -199,21 +264,29 @@ async def localize_tracked(
     form = {
         "reconstruction_ids": json.dumps([str(r) for r in maps]),
         "metrics": json.dumps({str(row_id): manifest["metrics"] for row_id, manifest in manifest_rows}),
-        "camera_config": data.camera_config.model_dump_json(),
+        "camera_config": json.dumps(_localizer_camera(camera)),
         "session_id": data.session_id,
         "odometry_from_camera": data.odometry_from_camera.model_dump_json(),
     }
     if (hint := await _group_frame_hint(session, data.map_ids, data.position_hint)) is not None:
         form["position_hint"] = json.dumps(hint)
-    async with httpx.AsyncClient(base_url=_tracking_localizer(data.session_id), timeout=60) as client:
-        response = await client.post(
-            "/localization/track",
-            data=form,
-            files={"image": ("frame.jpg", image, "image/jpeg")},
-        )
+    try:
+        async with httpx.AsyncClient(base_url=_tracking_localizer(data.session_id), timeout=60) as client:
+            response = await client.post(
+                "/localization/track",
+                data=form,
+                files={"image": ("frame.jpg", image, "image/jpeg")},
+            )
+    except httpx.HTTPError as e:
+        _record_tracked(request, data, image, received_at, started, None, HTTP_502_BAD_GATEWAY, None)
+        raise api_error(HTTP_502_BAD_GATEWAY, "localizer_unavailable", f"Localizer: {type(e).__name__}") from e
     if response.status_code >= 400:
         _record_tracked(request, data, image, received_at, started, None, response.status_code, None)
-        raise HTTPException(status_code=HTTP_502_BAD_GATEWAY, detail=f"Localizer: {response.text[:300]}")
+        if response.status_code in LOCALIZER_CLIENT_ERRORS:  # the image or a field was refused: the same 4xx
+            raise api_error(
+                response.status_code, LOCALIZER_CLIENT_ERRORS[response.status_code], _tracked_detail(response)
+            )
+        raise api_error(HTTP_502_BAD_GATEWAY, "localizer_unavailable", f"Localizer: {response.text[:300]}")
     tracked = response.json()
     landmarks = tracked.get("landmarks")  # recorded only, not in the answer (task #352)
     map_row = maps.get(UUID(tracked["id"])) if tracked["id"] else None
@@ -242,6 +315,38 @@ async def localize_tracked(
         request, data, image, received_at, started, result, 201, _with_map_id(landmarks, maps) if landmarks else None
     )
     return result
+
+
+def _check_image_size(request: Request[Any, Any, Any], image: bytes) -> None:
+    if is_device(request.auth) and len(image) > DEVICE_MAX_IMAGE_BYTES:
+        raise api_error(
+            HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            "image_too_large",
+            f"The image is {len(image)} bytes; a device sends at most {DEVICE_MAX_IMAGE_BYTES} bytes",
+        )
+
+
+# The camera as the localizer reads it: the pinhole fields, and the lens model fields when it has a lens model.
+def _localizer_camera(camera: CameraConfig) -> dict[str, Any]:
+    if camera.model == "PINHOLE":
+        return camera.model_dump(include=set(PinholeCameraConfig.model_fields))
+    return camera.model_dump()
+
+
+def _no_maps(map_ids: list[UUID]) -> HTTPException:
+    return api_error(
+        HTTP_404_NOT_FOUND,
+        "map_not_found",
+        f"No localization map with id {', '.join(str(i) for i in map_ids) or '(none given)'}",
+    )
+
+
+def _tracked_detail(response: httpx.Response) -> str:
+    try:
+        detail = response.json().get("detail")
+    except (ValueError, AttributeError):
+        return response.text[:300]
+    return detail if isinstance(detail, str) else response.text[:300]
 
 
 # A fix less accurate than this does not narrow the tiles down (a tile core is some tens of metres across).
@@ -289,11 +394,14 @@ def _record_tracked(
         "latency_ms": round((time.monotonic() - started) * 1000, 1),
         "status": status,
         "user_agent": request.headers.get("user-agent"),
+        "device_id": request.auth["device"]["id"] if is_device(request.auth) else None,
         "image": f"{stem}.jpg",
         "image_bytes": len(image),
         "request": {
-            "map_ids": [str(m) for m in data.map_ids],
-            "camera_config": data.camera_config.model_dump(mode="json"),
+            "map_ids": [str(m) for m in data.map_ids or []],
+            "camera_config": data.camera_config.model_dump(mode="json") if data.camera_config else None,
+            "camera_profile_id": str(data.camera_profile_id) if data.camera_profile_id else None,
+            "captured_at": data.captured_at.isoformat() if data.captured_at else None,
             "axis_convention": "OPENCV",
             "session_id": data.session_id,
             "odometry_from_camera": data.odometry_from_camera.model_dump(mode="json"),
@@ -332,12 +440,15 @@ def _record(
         "status": status,
         "client": request.headers.get("x-forwarded-for") or (request.client.host if request.client else None),
         "user_agent": request.headers.get("user-agent"),
+        "device_id": request.auth["device"]["id"] if is_device(request.auth) else None,
         "image": f"{stem}.jpg",
         "image_bytes": len(image),
         "image_content_type": data.image.content_type,
         "request": {
-            "map_ids": [str(m) for m in data.map_ids],
-            "camera_config": data.camera_config.model_dump(mode="json"),
+            "map_ids": [str(m) for m in data.map_ids or []],
+            "camera_config": data.camera_config.model_dump(mode="json") if data.camera_config else None,
+            "camera_profile_id": str(data.camera_profile_id) if data.camera_profile_id else None,
+            "captured_at": data.captured_at.isoformat() if data.captured_at else None,
             "axis_convention": data.axis_convention.value,
             "retrieval_top_k": data.retrieval_top_k,
             "ransac_threshold": data.ransac_threshold,

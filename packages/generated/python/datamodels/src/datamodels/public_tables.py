@@ -76,7 +76,10 @@ class Tenant(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text("gen_random_uuid()"))
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text("now()"))
 
+    camera_profiles: Mapped[list["CameraProfile"]] = relationship("CameraProfile", back_populates="tenant")
+    devices: Mapped[list["Device"]] = relationship("Device", back_populates="tenant")
     capture_sessions: Mapped[list["CaptureSession"]] = relationship("CaptureSession", back_populates="tenant")
+    device_pairings: Mapped[list["DevicePairing"]] = relationship("DevicePairing", back_populates="tenant")
     groups: Mapped[list["Group"]] = relationship("Group", back_populates="tenant")
     layers: Mapped[list["Layer"]] = relationship("Layer", back_populates="tenant")
     localization_sessions: Mapped[list["LocalizationSession"]] = relationship(
@@ -91,6 +94,127 @@ class Tenant(Base):
     localization_map_camera_positions: Mapped[list["LocalizationMapCameraPosition"]] = relationship(
         "LocalizationMapCameraPosition", back_populates="tenant"
     )
+
+
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (PrimaryKeyConstraint("id", name="users_pkey"), {"schema": "auth"})
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text("now()"))
+
+    devices: Mapped[list["Device"]] = relationship("Device", back_populates="user", passive_deletes=True)
+    device_pairings: Mapped[list["DevicePairing"]] = relationship(
+        "DevicePairing", back_populates="user", passive_deletes=True
+    )
+
+
+class CameraProfile(Base):
+    __tablename__ = "camera_profiles"
+    __table_args__ = (
+        CheckConstraint(
+            "COALESCE(array_length(distortion, 1), 0) = ANY (\nCASE model\n    WHEN 'PINHOLE'::text THEN ARRAY[0]\n    WHEN 'OPENCV'::text THEN ARRAY[4, 5]\n    WHEN 'OPENCV_FISHEYE'::text THEN ARRAY[4]\n    WHEN 'DOUBLE_SPHERE'::text THEN ARRAY[2]\n    WHEN 'UNIFIED'::text THEN ARRAY[5]\n    ELSE NULL::integer[]\nEND)",
+            name="camera_profiles_distortion_length",
+        ),
+        CheckConstraint(
+            "model = ANY (ARRAY['PINHOLE'::text, 'OPENCV'::text, 'OPENCV_FISHEYE'::text, 'DOUBLE_SPHERE'::text, 'UNIFIED'::text])",
+            name="camera_profiles_model",
+        ),
+        CheckConstraint(
+            "orientation = ANY (ARRAY['TOP_LEFT'::text, 'TOP_RIGHT'::text, 'BOTTOM_RIGHT'::text, 'BOTTOM_LEFT'::text, 'LEFT_TOP'::text, 'RIGHT_TOP'::text, 'RIGHT_BOTTOM'::text, 'LEFT_BOTTOM'::text])",
+            name="camera_profiles_orientation",
+        ),
+        CheckConstraint(
+            "rectified_hfov_deg >= 60::double precision AND rectified_hfov_deg <= 130::double precision",
+            name="camera_profiles_rectified_hfov",
+        ),
+        CheckConstraint(
+            "width > 0 AND height > 0 AND fx > 0::double precision AND fy > 0::double precision",
+            name="camera_profiles_size",
+        ),
+        ForeignKeyConstraint(
+            ["created_by_device_id"],
+            ["public.devices.id"],
+            ondelete="SET NULL",
+            name="camera_profiles_created_by_device_id_fkey",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id"], ["auth.tenants.id"], ondelete="RESTRICT", name="camera_profiles_tenant_id_fkey"
+        ),
+        PrimaryKeyConstraint("id", name="camera_profiles_pkey"),
+        UniqueConstraint("tenant_id", "params_hash", name="camera_profiles_params_key"),
+        {"schema": "public"},
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, server_default=text("current_tenant()"))
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text("gen_random_uuid()"))
+    rectified_hfov_deg: Mapped[float] = mapped_column(Double(53), nullable=False)
+    fx: Mapped[float] = mapped_column(Double(53), nullable=False)
+    fy: Mapped[float] = mapped_column(Double(53), nullable=False)
+    cx: Mapped[float] = mapped_column(Double(53), nullable=False)
+    cy: Mapped[float] = mapped_column(Double(53), nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text("now()"))
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    distortion: Mapped[list[float]] = mapped_column(ARRAY[float](Double(53)), nullable=False)
+    orientation: Mapped[str] = mapped_column(Text, nullable=False)
+    model: Mapped[str] = mapped_column(Text, nullable=False)
+    params_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by_device_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+
+    created_by_device: Mapped[Optional["Device"]] = relationship(
+        "Device", foreign_keys=[created_by_device_id], back_populates="camera_profiles"
+    )
+    tenant: Mapped["Tenant"] = relationship("Tenant", back_populates="camera_profiles")
+    devices: Mapped[list["Device"]] = relationship(
+        "Device", foreign_keys="[Device.camera_profile_id]", back_populates="camera_profile"
+    )
+
+
+class Device(Base):
+    __tablename__ = "devices"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["camera_profile_id"],
+            ["public.camera_profiles.id"],
+            ondelete="SET NULL",
+            name="devices_camera_profile_id_fkey",
+        ),
+        ForeignKeyConstraint(["tenant_id"], ["auth.tenants.id"], ondelete="RESTRICT", name="devices_tenant_id_fkey"),
+        ForeignKeyConstraint(["user_id"], ["auth.users.id"], ondelete="CASCADE", name="devices_user_id_fkey"),
+        PrimaryKeyConstraint("id", name="devices_pkey"),
+        UniqueConstraint("secret_hash", name="devices_secret_hash_key"),
+        Index("devices_user_id", "user_id"),
+        {"schema": "public"},
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, server_default=text("current_tenant()"))
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text("gen_random_uuid()"))
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text("now()"))
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    map_ids: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY[uuid.UUID](Uuid), nullable=False, server_default=text("'{}'::uuid[]")
+    )
+    secret_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    camera_profile_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+    revoked_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    last_seen_at: Mapped[Optional[datetime.datetime]] = mapped_column(DateTime(True))
+    firmware: Mapped[Optional[str]] = mapped_column(Text)
+    last_ip: Mapped[Optional[str]] = mapped_column(Text)
+    hardware_id: Mapped[Optional[str]] = mapped_column(Text)
+    model: Mapped[Optional[str]] = mapped_column(Text)
+
+    camera_profiles: Mapped[list["CameraProfile"]] = relationship(
+        "CameraProfile", foreign_keys="[CameraProfile.created_by_device_id]", back_populates="created_by_device"
+    )
+    camera_profile: Mapped[Optional["CameraProfile"]] = relationship(
+        "CameraProfile", foreign_keys=[camera_profile_id], back_populates="devices"
+    )
+    tenant: Mapped["Tenant"] = relationship("Tenant", back_populates="devices")
+    user: Mapped["User"] = relationship("User", back_populates="devices")
+    device_pairings: Mapped[list["DevicePairing"]] = relationship("DevicePairing", back_populates="device")
 
 
 t_geography_columns = Table(
@@ -158,6 +282,44 @@ class CaptureSession(Base):
 
     tenant: Mapped["Tenant"] = relationship("Tenant", back_populates="capture_sessions")
     reconstructions: Mapped[list["Reconstruction"]] = relationship("Reconstruction", back_populates="capture_session")
+
+
+class DevicePairing(Base):
+    __tablename__ = "device_pairings"
+    __table_args__ = (
+        CheckConstraint(
+            "state = ANY (ARRAY['waiting'::text, 'paired'::text, 'expired'::text, 'cancelled'::text])",
+            name="device_pairings_state",
+        ),
+        ForeignKeyConstraint(
+            ["device_id"], ["public.devices.id"], ondelete="SET NULL", name="device_pairings_device_id_fkey"
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id"], ["auth.tenants.id"], ondelete="RESTRICT", name="device_pairings_tenant_id_fkey"
+        ),
+        ForeignKeyConstraint(["user_id"], ["auth.users.id"], ondelete="CASCADE", name="device_pairings_user_id_fkey"),
+        PrimaryKeyConstraint("id", name="device_pairings_pkey"),
+        Index("device_pairings_open_selector", "code_selector", unique=True),
+        {"schema": "public"},
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, server_default=text("current_tenant()"))
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text("gen_random_uuid()"))
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text("now()"))
+    expires_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False)
+    failed_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    code_selector: Mapped[str] = mapped_column(Text, nullable=False)
+    code_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    map_ids: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY[uuid.UUID](Uuid), nullable=False, server_default=text("'{}'::uuid[]")
+    )
+    state: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'waiting'::text"))
+    device_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+
+    device: Mapped[Optional["Device"]] = relationship("Device", back_populates="device_pairings")
+    tenant: Mapped["Tenant"] = relationship("Tenant", back_populates="device_pairings")
+    user: Mapped["User"] = relationship("User", back_populates="device_pairings")
 
 
 class Group(Base):

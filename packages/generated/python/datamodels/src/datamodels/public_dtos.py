@@ -7,7 +7,10 @@ from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import inspect as sa_inspect
 
 from .public_tables import (
+    CameraProfile,
     CaptureSession,
+    Device,
+    DevicePairing,
     DeviceType,
     Group,
     LabelType,
@@ -22,11 +25,232 @@ from .public_tables import (
     ReconstructionStatus,
     SpatialRefSy,
     Tenant,
+    User,
 )
 
 
 class Model(BaseModel):
     pass
+
+
+class CameraProfileCreate(BaseModel):
+    id: UUID | None = Field(None, title="Id")
+    rectified_hfov_deg: float = Field(..., title="Rectified Hfov Deg")
+    fx: float = Field(..., title="Fx")
+    fy: float = Field(..., title="Fy")
+    cx: float = Field(..., title="Cx")
+    cy: float = Field(..., title="Cy")
+    width: int = Field(..., title="Width")
+    height: int = Field(..., title="Height")
+    distortion: list[Any] = Field(..., title="Distortion")
+    orientation: str = Field(..., title="Orientation")
+    model: str = Field(..., title="Model")
+    params_hash: str = Field(..., title="Params Hash")
+    name: str = Field(..., title="Name")
+    created_by_device_id: UUID | None = Field(None, title="Created By Device Id")
+
+
+class CameraProfileBatchCreate(BaseModel):
+    id: UUID = Field(..., title="Id")
+    rectified_hfov_deg: float = Field(..., title="Rectified Hfov Deg")
+    fx: float = Field(..., title="Fx")
+    fy: float = Field(..., title="Fy")
+    cx: float = Field(..., title="Cx")
+    cy: float = Field(..., title="Cy")
+    width: int = Field(..., title="Width")
+    height: int = Field(..., title="Height")
+    distortion: list[Any] = Field(..., title="Distortion")
+    orientation: str = Field(..., title="Orientation")
+    model: str = Field(..., title="Model")
+    params_hash: str = Field(..., title="Params Hash")
+    name: str = Field(..., title="Name")
+    created_by_device_id: UUID | None = Field(None, title="Created By Device Id")
+
+
+class CameraProfileUpdate(BaseModel):
+    rectified_hfov_deg: float | None = Field(None, title="Rectified Hfov Deg")
+    fx: float | None = Field(None, title="Fx")
+    fy: float | None = Field(None, title="Fy")
+    cx: float | None = Field(None, title="Cx")
+    cy: float | None = Field(None, title="Cy")
+    width: int | None = Field(None, title="Width")
+    height: int | None = Field(None, title="Height")
+    distortion: list[Any] | None = Field(None, title="Distortion")
+    orientation: str | None = Field(None, title="Orientation")
+    model: str | None = Field(None, title="Model")
+    params_hash: str | None = Field(None, title="Params Hash")
+    name: str | None = Field(None, title="Name")
+    created_by_device_id: UUID | None = Field(None, title="Created By Device Id")
+
+
+class CameraProfileBatchUpdate(BaseModel):
+    id: UUID = Field(..., title="Id")
+    rectified_hfov_deg: float | None = Field(None, title="Rectified Hfov Deg")
+    fx: float | None = Field(None, title="Fx")
+    fy: float | None = Field(None, title="Fy")
+    cx: float | None = Field(None, title="Cx")
+    cy: float | None = Field(None, title="Cy")
+    width: int | None = Field(None, title="Width")
+    height: int | None = Field(None, title="Height")
+    distortion: list[Any] | None = Field(None, title="Distortion")
+    orientation: str | None = Field(None, title="Orientation")
+    model: str | None = Field(None, title="Model")
+    params_hash: str | None = Field(None, title="Params Hash")
+    name: str | None = Field(None, title="Name")
+    created_by_device_id: UUID | None = Field(None, title="Created By Device Id")
+
+
+class CameraProfileRead(BaseModel):
+    id: UUID = Field(..., title="Id")
+    rectified_hfov_deg: float = Field(..., title="Rectified Hfov Deg")
+    fx: float = Field(..., title="Fx")
+    fy: float = Field(..., title="Fy")
+    cx: float = Field(..., title="Cx")
+    cy: float = Field(..., title="Cy")
+    created_at: AwareDatetime = Field(..., title="Created At")
+    width: int = Field(..., title="Width")
+    height: int = Field(..., title="Height")
+    distortion: list[Any] = Field(..., title="Distortion")
+    orientation: str = Field(..., title="Orientation")
+    model: str = Field(..., title="Model")
+    params_hash: str = Field(..., title="Params Hash")
+    name: str = Field(..., title="Name")
+    created_by_device_id: UUID | None = Field(None, title="Created By Device Id")
+
+
+class DeviceCreate(BaseModel):
+    user_id: UUID = Field(..., title="User Id")
+    id: UUID | None = Field(None, title="Id")
+    name: str = Field(..., title="Name")
+    map_ids: list[Any] | None = Field(None, title="Map Ids")
+    secret_hash: str = Field(..., title="Secret Hash")
+    camera_profile_id: UUID | None = Field(None, title="Camera Profile Id")
+    revoked_at: AwareDatetime | None = Field(None, title="Revoked At")
+    last_seen_at: AwareDatetime | None = Field(None, title="Last Seen At")
+    firmware: str | None = Field(None, title="Firmware")
+    last_ip: str | None = Field(None, title="Last Ip")
+    hardware_id: str | None = Field(None, title="Hardware Id")
+    model: str | None = Field(None, title="Model")
+
+
+class DeviceBatchCreate(BaseModel):
+    user_id: UUID = Field(..., title="User Id")
+    id: UUID = Field(..., title="Id")
+    name: str = Field(..., title="Name")
+    map_ids: list[Any] | None = Field(None, title="Map Ids")
+    secret_hash: str = Field(..., title="Secret Hash")
+    camera_profile_id: UUID | None = Field(None, title="Camera Profile Id")
+    revoked_at: AwareDatetime | None = Field(None, title="Revoked At")
+    last_seen_at: AwareDatetime | None = Field(None, title="Last Seen At")
+    firmware: str | None = Field(None, title="Firmware")
+    last_ip: str | None = Field(None, title="Last Ip")
+    hardware_id: str | None = Field(None, title="Hardware Id")
+    model: str | None = Field(None, title="Model")
+
+
+class DeviceUpdate(BaseModel):
+    user_id: UUID | None = Field(None, title="User Id")
+    name: str | None = Field(None, title="Name")
+    map_ids: list[Any] | None = Field(None, title="Map Ids")
+    secret_hash: str | None = Field(None, title="Secret Hash")
+    camera_profile_id: UUID | None = Field(None, title="Camera Profile Id")
+    revoked_at: AwareDatetime | None = Field(None, title="Revoked At")
+    last_seen_at: AwareDatetime | None = Field(None, title="Last Seen At")
+    firmware: str | None = Field(None, title="Firmware")
+    last_ip: str | None = Field(None, title="Last Ip")
+    hardware_id: str | None = Field(None, title="Hardware Id")
+    model: str | None = Field(None, title="Model")
+
+
+class DeviceBatchUpdate(BaseModel):
+    user_id: UUID | None = Field(None, title="User Id")
+    id: UUID = Field(..., title="Id")
+    name: str | None = Field(None, title="Name")
+    map_ids: list[Any] | None = Field(None, title="Map Ids")
+    secret_hash: str | None = Field(None, title="Secret Hash")
+    camera_profile_id: UUID | None = Field(None, title="Camera Profile Id")
+    revoked_at: AwareDatetime | None = Field(None, title="Revoked At")
+    last_seen_at: AwareDatetime | None = Field(None, title="Last Seen At")
+    firmware: str | None = Field(None, title="Firmware")
+    last_ip: str | None = Field(None, title="Last Ip")
+    hardware_id: str | None = Field(None, title="Hardware Id")
+    model: str | None = Field(None, title="Model")
+
+
+class DeviceRead(BaseModel):
+    user_id: UUID = Field(..., title="User Id")
+    id: UUID = Field(..., title="Id")
+    created_at: AwareDatetime = Field(..., title="Created At")
+    name: str = Field(..., title="Name")
+    map_ids: list[Any] = Field(..., title="Map Ids")
+    secret_hash: str = Field(..., title="Secret Hash")
+    camera_profile_id: UUID | None = Field(None, title="Camera Profile Id")
+    revoked_at: AwareDatetime | None = Field(None, title="Revoked At")
+    last_seen_at: AwareDatetime | None = Field(None, title="Last Seen At")
+    firmware: str | None = Field(None, title="Firmware")
+    last_ip: str | None = Field(None, title="Last Ip")
+    hardware_id: str | None = Field(None, title="Hardware Id")
+    model: str | None = Field(None, title="Model")
+
+
+class DevicePairingCreate(BaseModel):
+    user_id: UUID = Field(..., title="User Id")
+    id: UUID | None = Field(None, title="Id")
+    expires_at: AwareDatetime = Field(..., title="Expires At")
+    failed_attempts: int | None = Field(None, title="Failed Attempts")
+    code_selector: str = Field(..., title="Code Selector")
+    code_hash: str = Field(..., title="Code Hash")
+    map_ids: list[Any] | None = Field(None, title="Map Ids")
+    state: str | None = Field(None, title="State")
+    device_id: UUID | None = Field(None, title="Device Id")
+
+
+class DevicePairingBatchCreate(BaseModel):
+    user_id: UUID = Field(..., title="User Id")
+    id: UUID = Field(..., title="Id")
+    expires_at: AwareDatetime = Field(..., title="Expires At")
+    failed_attempts: int | None = Field(None, title="Failed Attempts")
+    code_selector: str = Field(..., title="Code Selector")
+    code_hash: str = Field(..., title="Code Hash")
+    map_ids: list[Any] | None = Field(None, title="Map Ids")
+    state: str | None = Field(None, title="State")
+    device_id: UUID | None = Field(None, title="Device Id")
+
+
+class DevicePairingUpdate(BaseModel):
+    user_id: UUID | None = Field(None, title="User Id")
+    expires_at: AwareDatetime | None = Field(None, title="Expires At")
+    failed_attempts: int | None = Field(None, title="Failed Attempts")
+    code_selector: str | None = Field(None, title="Code Selector")
+    code_hash: str | None = Field(None, title="Code Hash")
+    map_ids: list[Any] | None = Field(None, title="Map Ids")
+    state: str | None = Field(None, title="State")
+    device_id: UUID | None = Field(None, title="Device Id")
+
+
+class DevicePairingBatchUpdate(BaseModel):
+    user_id: UUID | None = Field(None, title="User Id")
+    id: UUID = Field(..., title="Id")
+    expires_at: AwareDatetime | None = Field(None, title="Expires At")
+    failed_attempts: int | None = Field(None, title="Failed Attempts")
+    code_selector: str | None = Field(None, title="Code Selector")
+    code_hash: str | None = Field(None, title="Code Hash")
+    map_ids: list[Any] | None = Field(None, title="Map Ids")
+    state: str | None = Field(None, title="State")
+    device_id: UUID | None = Field(None, title="Device Id")
+
+
+class DevicePairingRead(BaseModel):
+    user_id: UUID = Field(..., title="User Id")
+    id: UUID = Field(..., title="Id")
+    created_at: AwareDatetime = Field(..., title="Created At")
+    expires_at: AwareDatetime = Field(..., title="Expires At")
+    failed_attempts: int = Field(..., title="Failed Attempts")
+    code_selector: str = Field(..., title="Code Selector")
+    code_hash: str = Field(..., title="Code Hash")
+    map_ids: list[Any] = Field(..., title="Map Ids")
+    state: str = Field(..., title="State")
+    device_id: UUID | None = Field(None, title="Device Id")
 
 
 class GroupCreate(BaseModel):
@@ -414,6 +638,27 @@ class TenantRead(BaseModel):
     created_at: AwareDatetime = Field(..., title="Created At")
 
 
+class UserCreate(BaseModel):
+    id: UUID = Field(..., title="Id")
+
+
+class UserBatchCreate(BaseModel):
+    id: UUID = Field(..., title="Id")
+
+
+class UserUpdate(BaseModel):
+    pass
+
+
+class UserBatchUpdate(BaseModel):
+    id: UUID = Field(..., title="Id")
+
+
+class UserRead(BaseModel):
+    id: UUID = Field(..., title="Id")
+    created_at: AwareDatetime = Field(..., title="Created At")
+
+
 class CaptureSessionCreate(BaseModel):
     id: UUID | None = Field(None, title="Id")
     recorded_at: AwareDatetime | None = Field(None, title="Recorded At")
@@ -575,6 +820,40 @@ class ReconstructionRead(BaseModel):
     error: str | None = Field(None, title="Error")
 
 
+def camera_profile_from_dto(create: CameraProfileCreate) -> CameraProfile:
+    data = create.model_dump(exclude_unset=True, mode="json")
+    return CameraProfile(**data)
+
+
+def camera_profile_from_batch_create_dto(create: CameraProfileBatchCreate) -> CameraProfile:
+    data = create.model_dump(exclude_unset=True, mode="json")
+    return CameraProfile(**data)
+
+
+def camera_profile_from_dto_overwrite(instance: CameraProfile, create: CameraProfileCreate) -> CameraProfile:
+    for field, value in create.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
+def camera_profile_to_dto(instance: CameraProfile) -> CameraProfileRead:
+    column_keys = tuple(attr.key for attr in sa_inspect(CameraProfile).mapper.column_attrs)
+    data = {k: getattr(instance, k) for k in column_keys}
+    return CameraProfileRead.model_validate(data)
+
+
+def camera_profile_apply_dto(instance: CameraProfile, update: CameraProfileUpdate) -> CameraProfile:
+    for field, value in update.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
+def camera_profile_apply_batch_update_dto(instance: CameraProfile, update: CameraProfileBatchUpdate) -> CameraProfile:
+    for field, value in update.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
 def capture_session_from_dto(create: CaptureSessionCreate) -> CaptureSession:
     data = create.model_dump(exclude_unset=True, mode="json")
     return CaptureSession(**data)
@@ -606,6 +885,74 @@ def capture_session_apply_dto(instance: CaptureSession, update: CaptureSessionUp
 def capture_session_apply_batch_update_dto(
     instance: CaptureSession, update: CaptureSessionBatchUpdate
 ) -> CaptureSession:
+    for field, value in update.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
+def device_from_dto(create: DeviceCreate) -> Device:
+    data = create.model_dump(exclude_unset=True, mode="json")
+    return Device(**data)
+
+
+def device_from_batch_create_dto(create: DeviceBatchCreate) -> Device:
+    data = create.model_dump(exclude_unset=True, mode="json")
+    return Device(**data)
+
+
+def device_from_dto_overwrite(instance: Device, create: DeviceCreate) -> Device:
+    for field, value in create.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
+def device_to_dto(instance: Device) -> DeviceRead:
+    column_keys = tuple(attr.key for attr in sa_inspect(Device).mapper.column_attrs)
+    data = {k: getattr(instance, k) for k in column_keys}
+    return DeviceRead.model_validate(data)
+
+
+def device_apply_dto(instance: Device, update: DeviceUpdate) -> Device:
+    for field, value in update.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
+def device_apply_batch_update_dto(instance: Device, update: DeviceBatchUpdate) -> Device:
+    for field, value in update.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
+def device_pairing_from_dto(create: DevicePairingCreate) -> DevicePairing:
+    data = create.model_dump(exclude_unset=True, mode="json")
+    return DevicePairing(**data)
+
+
+def device_pairing_from_batch_create_dto(create: DevicePairingBatchCreate) -> DevicePairing:
+    data = create.model_dump(exclude_unset=True, mode="json")
+    return DevicePairing(**data)
+
+
+def device_pairing_from_dto_overwrite(instance: DevicePairing, create: DevicePairingCreate) -> DevicePairing:
+    for field, value in create.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
+def device_pairing_to_dto(instance: DevicePairing) -> DevicePairingRead:
+    column_keys = tuple(attr.key for attr in sa_inspect(DevicePairing).mapper.column_attrs)
+    data = {k: getattr(instance, k) for k in column_keys}
+    return DevicePairingRead.model_validate(data)
+
+
+def device_pairing_apply_dto(instance: DevicePairing, update: DevicePairingUpdate) -> DevicePairing:
+    for field, value in update.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
+def device_pairing_apply_batch_update_dto(instance: DevicePairing, update: DevicePairingBatchUpdate) -> DevicePairing:
     for field, value in update.model_dump(exclude_unset=True, mode="json").items():
         setattr(instance, field, value)
     return instance
@@ -974,6 +1321,40 @@ def tenant_apply_dto(instance: Tenant, update: TenantUpdate) -> Tenant:
 
 
 def tenant_apply_batch_update_dto(instance: Tenant, update: TenantBatchUpdate) -> Tenant:
+    for field, value in update.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
+def user_from_dto(create: UserCreate) -> User:
+    data = create.model_dump(exclude_unset=True, mode="json")
+    return User(**data)
+
+
+def user_from_batch_create_dto(create: UserBatchCreate) -> User:
+    data = create.model_dump(exclude_unset=True, mode="json")
+    return User(**data)
+
+
+def user_from_dto_overwrite(instance: User, create: UserCreate) -> User:
+    for field, value in create.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
+def user_to_dto(instance: User) -> UserRead:
+    column_keys = tuple(attr.key for attr in sa_inspect(User).mapper.column_attrs)
+    data = {k: getattr(instance, k) for k in column_keys}
+    return UserRead.model_validate(data)
+
+
+def user_apply_dto(instance: User, update: UserUpdate) -> User:
+    for field, value in update.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
+def user_apply_batch_update_dto(instance: User, update: UserBatchUpdate) -> User:
     for field, value in update.model_dump(exclude_unset=True, mode="json").items():
         setattr(instance, field, value)
     return instance

@@ -22,10 +22,13 @@ LOCAL_FEATURE_RESIZE_SHORTER_SIDE = 1024
 RETRIEVAL_TILE_OVERLAP_FRACTION = 0.5
 
 
+# The image is the encoded file, or an image decoded already (a query rectified from a distorted camera).
 def canonicalize_image(
-    image_buffer: bytes, orientation: ImageOrientation, shorter_side: int = LOCAL_FEATURE_RESIZE_SHORTER_SIDE
+    image_buffer: bytes | PILImage.Image,
+    orientation: ImageOrientation,
+    shorter_side: int = LOCAL_FEATURE_RESIZE_SHORTER_SIDE,
 ) -> PILImage.Image:
-    image = PILImage.open(BytesIO(image_buffer))
+    image = PILImage.open(BytesIO(image_buffer)) if isinstance(image_buffer, bytes) else image_buffer
     image = _orient(image, orientation)
     new_width, new_height = _resized_dimensions(image.width, image.height, shorter_side)
     if (new_width, new_height) != (image.width, image.height):

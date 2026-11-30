@@ -1,5 +1,6 @@
 from functools import lru_cache
 from os import environ
+from pathlib import Path
 
 from pydantic import AnyHttpUrl, Field, model_validator
 from pydantic_settings import BaseSettings
@@ -31,6 +32,14 @@ class Settings(BaseSettings):
     loki_url: AnyHttpUrl = Field()
 
     reconstructions_bucket: str = Field(...)
+
+    # Device tokens (device_auth.py): HS256 keys "kid:secret[,kid:secret...]" (the first one signs; all verify), in
+    # DEVICE_TOKEN_SECRET or in the file DEVICE_TOKEN_SECRET_FILE. Without a key, pairing and device tokens are off.
+    device_token_secret: str | None = None
+    device_token_secret_file: Path | None = None
+    # The read-only Keycloak service account (realm-management view-users) that tells whether a device's owner is
+    # disabled: a file with PLACEFRAME_CLIENT_ID= and PLACEFRAME_CLIENT_SECRET= lines. Without it the check is off.
+    keycloak_users_client_file: Path | None = None
 
     @model_validator(mode="after")
     def check_storage_config(self):

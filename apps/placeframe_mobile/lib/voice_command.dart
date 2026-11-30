@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'guidance.dart';
+import 'devices.dart';
 import 'navigate.dart';
 import 'poi.dart';
 import 'poi_view.dart';
@@ -10,7 +11,7 @@ import 'sim.dart';
 // user says a command in their own words; "help" (and many other ways to ask, "what can you do?", "what can I say?")
 // says the list of commands. Voice feedback ("feedback, ...") is handled by Voice.listen before this.
 enum VoiceCommandKind { help, whereAmI, getDirections, goTo, stopDirections, repeat, listPoints, addPoint, deletePoint,
-  renamePoint, unknown }
+  renamePoint, pairDevice, unknown }
 
 class VoiceCommand {
   const VoiceCommand(this.kind, [this.text = '', this.newName = '']);
@@ -22,7 +23,7 @@ class VoiceCommand {
   static const helpText = 'You can say: Where am I. Take me to the kitchen, or to one of your points. '
       'Stop directions. Repeat. Add a point, and then its name. List points. Delete a point. '
       'Rename a room or a point, for example: rename bedroom 2 to office. '
-      'Or say feedback, and then what to report. The buttons below the microphone do the same.';
+      'Pair a device. Or say feedback, and then what to report. The buttons below the microphone do the same.';
   static const notUnderstoodHint = 'Say help to hear what you can say.';
   static String notUnderstood(String phrase) =>
       phrase.isEmpty ? 'I did not understand. $notUnderstoodHint' : 'I did not understand: $phrase. $notUnderstoodHint';
@@ -83,6 +84,7 @@ class VoiceCommand {
     if (_stop.hasMatch(s)) return const VoiceCommand(VoiceCommandKind.stopDirections);
     if (_repeat.hasMatch(s)) return const VoiceCommand(VoiceCommandKind.repeat);
     if (_getDirections.hasMatch(s)) return const VoiceCommand(VoiceCommandKind.getDirections);
+    if (isPairCommand(s)) return const VoiceCommand(VoiceCommandKind.pairDevice); // #362, before "add a point"
     // "call this room the office", "name this room office": a rename of the room the user is in (task #344).
     final here = RegExp(r"^(?:call|name)\s+(this\s+room|this|here|the\s+room\s+i(?:\s+am|'m)\s+in)\s+(.+)$").firstMatch(s);
     if (here != null) return VoiceCommand(VoiceCommandKind.renamePoint, here.group(1)!, here.group(2)!);
@@ -125,9 +127,10 @@ class VoiceCommand {
 
 // Listens once and does what was said, with the directions ([nav]) and the points ([pois]).
 class VoiceCommands {
-  VoiceCommands({required this.nav, required this.pois});
+  VoiceCommands({required this.nav, required this.pois, this.pairDevice});
   final NavigationController nav;
   final PoiActions pois;
+  final void Function(BuildContext context)? pairDevice; // opens Pair a device (#362)
 
   static const prompt = 'Say a command, or say help';
 
@@ -177,6 +180,10 @@ class VoiceCommands {
         await pois.handle(context, PoiCommand(PoiCommandKind.delete, c.text));
       case VoiceCommandKind.renamePoint:
         await rename(context, c.text, c.newName);
+      case VoiceCommandKind.pairDevice:
+        final open = pairDevice;
+        if (open == null) return _say('Pairing is not available here. Open Settings, then Devices.');
+        open(context);
       case VoiceCommandKind.unknown:
         // A place name alone ("kitchen", "my bed") starts directions; anything else: how to get help.
         if (nav.ready && (nav.match(said) ?? nav.clearBest(said)) != null) {

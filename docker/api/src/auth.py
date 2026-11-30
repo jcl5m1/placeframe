@@ -11,9 +11,10 @@ from jwt.exceptions import ExpiredSignatureError, InvalidTokenError
 from litestar.connection import ASGIConnection
 from litestar.exceptions import NotAuthorizedException
 from litestar.middleware import AbstractAuthenticationMiddleware, AuthenticationResult
-from litestar.types import ASGIApp
+from litestar.types import ASGIApp, Receive, Scope, Send
 from pydantic import BaseModel, ConfigDict
 
+from .device_auth import authenticate_device, is_device_token, release_device_slot
 from .settings import get_settings
 
 settings = get_settings()
@@ -46,12 +47,23 @@ class AuthMiddleware(AbstractAuthenticationMiddleware):
         self._keys: dict[str, Any] = {}
         self._background_refresh: Task[None] | None = None
 
+    # A device token's request holds its device's localization slot until the answer is sent (device_auth.py).
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            release_device_slot(scope)
+
     async def authenticate_request(self, connection: ASGIConnection[Any, Any, Any, Any]) -> AuthenticationResult:
         authorization = connection.headers.get("authorization")
         if not authorization or not authorization.lower().startswith("bearer "):
             raise NotAuthorizedException("Missing bearer token")
 
         token = authorization.split(" ", 1)[1].strip()
+
+        # A device token (issuer <public_url>/devices) is signed by this API, not by Keycloak.
+        if is_device_token(token):
+            return await authenticate_device(connection, token)
 
         try:
             header = get_unverified_header(token)

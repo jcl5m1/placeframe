@@ -32,7 +32,10 @@ def log_http_exception(request: Request[Any, Any, Any], exception: HTTPException
             exc_info=exception,
         )
 
-        return Response(content={"detail": "Internal Server Error"}, status_code=exception.status_code)
+        # A stable code for programs (extra.code, e.g. localizer_unavailable); the detail text is not shown.
+        code = exception.extra.get("code") if isinstance(exception.extra, dict) else None
+        content = {"detail": "Internal Server Error"} | ({"extra": {"code": code}} if code else {})
+        return Response(content=content, status_code=exception.status_code, headers=exception.headers)
 
     # Client Errors
     logger.info(
@@ -43,8 +46,15 @@ def log_http_exception(request: Request[Any, Any, Any], exception: HTTPException
 
     if isinstance(exception, ValidationException) and exception.extra:
         content["validation_errors"] = exception.extra
+    # extra: a dict of fields for programs, with a stable error code in extra.code (e.g. camera_profile_not_found).
+    if isinstance(exception.extra, dict):
+        content["extra"] = exception.extra
+    elif isinstance(exception, ValidationException):
+        content["extra"] = {"code": "bad_request"}
+    elif exception.status_code == 401:
+        content["extra"] = {"code": "token_invalid"}
 
-    return Response(content=content, status_code=exception.status_code)
+    return Response(content=content, status_code=exception.status_code, headers=exception.headers)
 
 
 def log_unhandled_exception(request: Request[Any, Any, Any], exception: Exception) -> Response[dict[str, Any]]:
