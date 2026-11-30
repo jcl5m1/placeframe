@@ -12,6 +12,7 @@ import 'auth.dart';
 import 'capture.dart';
 import 'config.dart';
 import 'device_tests.dart';
+import 'devices_screen.dart';
 import 'floorplan.dart';
 import 'geo.dart';
 import 'issue_report.dart';
@@ -117,6 +118,7 @@ class _PlaceframeAppState extends State<PlaceframeApp> {
                 SettingsScreen(
                     config: widget.config,
                     auth: widget.auth,
+                    session: _session,
                     onLogout: () {
                       _session.stop(byUser: false);
                       setState(() {});
@@ -758,9 +760,10 @@ class _CaptureScreenState extends State<CaptureScreen> {
 // ------------------------------------------------------------------------------------------------ settings
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.config, required this.auth, required this.onLogout});
+  const SettingsScreen({super.key, required this.config, required this.auth, required this.onLogout, this.session});
   final Config config;
   final Auth auth;
+  final LocalizationSession? session; // for Devices (#362): the app's voice and the maps in use
   final VoidCallback onLogout;
 
   @override
@@ -785,6 +788,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
           onPressed: () => Navigator.of(context)
               .push(MaterialPageRoute<void>(builder: (_) => const DeviceTestsScreen()))),
       const SizedBox(height: 12),
+      // Paired devices and Pair a device (#362).
+      if (widget.session != null) ...[
+        FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(88)),
+            icon: const Icon(Icons.devices_other),
+            label: const Text('Devices'),
+            onPressed: () => Navigator.of(context)
+                .push(MaterialPageRoute<void>(builder: (_) => DevicesScreen(env: DevicesEnv.of(widget.session!))))),
+        const SizedBox(height: 12),
+      ],
       // Microphone first in Report an issue (#317): the microphone opens with the form, sent when the speech ends.
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
