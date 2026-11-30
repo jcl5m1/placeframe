@@ -1,7 +1,7 @@
 from math import cos, sin
 
 import numpy as np
-from src.tracker import Candidate, Matrix4, Tracker
+from src.tracker import MAX_HYPOTHESES, Candidate, Matrix4, Tracker
 
 TRUTH = np.array([[cos(0.7), 0, sin(0.7), 3], [0, 1, 0, 0.2], [-sin(0.7), 0, cos(0.7), -5], [0, 0, 0, 1]])
 
@@ -124,6 +124,23 @@ def test_a_fix_of_the_shown_alignment_restarts_the_count_of_the_other_one() -> N
         best = tracker.best
         assert best is not None and _error(best.odom_from_map, _odom(i)) < 0.2
     assert tracker.switches == 0
+
+
+# Task #345: after an app restart the camera pointed at the floor for 2 minutes (11-29 22:23Z). Weak wrong matches
+# filled the hypothesis list and "unknown" fell to its floor; later strong matches were cut at once and gave no fix.
+def test_strong_matches_after_many_weak_wrong_ones_give_a_fix() -> None:
+    rng = np.random.default_rng(9)
+    tracker = Tracker()
+    for i in range(60):  # the floor: weak wrong matches (4-7 inliers)
+        tracker.update(_odom(0), [_wrong(rng, 0.03), _wrong(rng, 0.03)], now=float(i))
+    for i in range(60, 64):  # the phone is raised: first some moderate wrong matches (26-86 inliers)
+        tracker.update(_odom(0), [_wrong(rng, 0.3)], now=float(i))
+    assert len(tracker.hypotheses) == MAX_HYPOTHESES
+    for i in range(64, 67):  # then strong correct ones
+        tracker.update(_odom(i - 64), [_correct(_odom(i - 64), rng, 0.75)], now=float(i))
+    best = tracker.best
+    assert best is not None and best.probability > 0.9
+    assert _error(best.odom_from_map, _odom(2)) < 0.15
 
 
 def _at(odom_from_map: Matrix4, odom: Matrix4, confidence: float) -> Candidate:

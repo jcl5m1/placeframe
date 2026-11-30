@@ -270,6 +270,13 @@ class Tracker:
             same.last_fix = max((t for t in (same.last_fix, h.last_fix) if t is not None), default=None)
             merged_into[id(h)] = same
         kept = [h for h in kept if h.probability >= MIN_HYPOTHESIS_PROBABILITY or h is self.shown]
+        # A hypothesis with a strong fix goes before the ones with only weak fixes (task #345). Before, the list was cut
+        # by probability alone. On 11-29 22:23Z the camera pointed at the floor for 2 minutes after an app restart: 8
+        # hypotheses of 4-7 inliers filled the list, "unknown" fell to MIN_UNKNOWN, and a new seed (at most
+        # MIN_UNKNOWN × 0.75) was less probable than all 8, so 10 later frames of 140-676 inliers in the kitchen were
+        # cut at once and gave no fix in 3 minutes of walking. Weak candidates are not changed: they do not take a
+        # place from a hypothesis that is more probable.
+        kept.sort(key=lambda h: h.strongest < STRONG_CONFIDENCE)  # stable: by probability in each group
         if any(h is self.shown for h in kept[MAX_HYPOTHESES:]):
             kept = [h for h in kept if h is not self.shown][: MAX_HYPOTHESES - 1] + [self.shown]
         self.hypotheses = kept[:MAX_HYPOTHESES]
