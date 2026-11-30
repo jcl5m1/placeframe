@@ -22,7 +22,6 @@ from typing import Any
 TAG = "[memory]"
 SAMPLE_S = 0.5
 GPU_EVERY = 4  # RAM samples per GPU sample (nvidia-smi takes about 50 ms)
-STAGE_LOG = os.environ.get("RECONSTRUCTOR_STAGE_LOG")
 GIB = 2**30
 
 
@@ -57,12 +56,13 @@ class StageMemory:
             row = self._row(self.stage, self.t0, now)
             self.rows.append(row)
             print(f"{TAG} {json.dumps(row)}", flush=True)
-            if STAGE_LOG:
+            stage_log = os.environ.get("RECONSTRUCTOR_STAGE_LOG")
+            if stage_log:
                 try:
-                    with open(STAGE_LOG, "a") as f:
+                    with open(stage_log, "a") as f:
                         f.write(json.dumps(row) + "\n")
                 except OSError as e:
-                    print(f"{TAG} {STAGE_LOG}: {e}")
+                    print(f"{TAG} {stage_log}: {e}")
         self.stage, self.t0 = stage, now
 
     def close(self) -> None:

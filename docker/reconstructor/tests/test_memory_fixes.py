@@ -199,7 +199,7 @@ class StageLog(unittest.TestCase):
     def test_stage_lines(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "stages.jsonl"
-            with mock.patch.object(memory_log, "STAGE_LOG", str(log)):
+            with mock.patch.dict("os.environ", {"RECONSTRUCTOR_STAGE_LOG": str(log)}):
                 memory = memory_log.StageMemory(Path(tmp) / "samples.txt")
                 memory.mark("one")
                 block = np.ones(8 * 2**20)  # noqa: F841 - 64 MB of resident memory for the sampler to see

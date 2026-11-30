@@ -51,7 +51,7 @@ COLMAP_SFM_DIRECTORY = "sfm_model"
 #   {"mode": "incremental" | "prior_poses" | "auto", "incremental_completion": false, "reanchor_dropped": false,
 #    "ba_use_gpu": false (needs a CUDA-enabled pycolmap),
 #    "ba_global_frames_ratio": 1.1, "ba_global_points_ratio": 1.1, "ba_global_max_num_iterations": 50,
-#    "gravity_align": false}
+#    "gravity_align": false, "num_threads": -1}
 # prior_poses starts every frame at its capture pose and refines with pose-prior bundle adjustment instead of
 # growing the map frame by frame; the ba_* values thin out the incremental mapper's global bundle adjustments.
 MAPPER_CONFIG_PATH = Path(os.environ.get("RECONSTRUCTOR_MAPPER_CONFIG", "/etc/placeframe/mapper.json"))
@@ -68,6 +68,9 @@ MAPPER_BUNDLE_ADJUSTMENT_KEYS = (
     "ba_global_points_ratio",
     "ba_global_max_num_iterations",
     "ba_use_gpu",
+    # Threads of COLMAP's triangulation and bundle adjustment (-1: one per visible CPU). A rented container can see
+    # 128 CPUs with a quota of 32: 128 threads made the mapper's own memory 1.75 x as large (task #291).
+    "num_threads",
 )
 # Geometric verification runs this many pairs at a time (task #291): with all pairs submitted at once, every pair's
 # match array and TwoViewGeometry stayed in memory until the last pair ended (a second copy of all matches).
