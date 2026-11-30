@@ -158,7 +158,7 @@ class Voice {
 
   // Duplex (Duplex.kt): the microphone opens now, while the question [echo] is said; the answer, best first (empty:
   // nothing heard). Null when not possible (no permission or recognizer): then the speech dialog after the question.
-  Future<List<String>?> listenDuplex(String echo, {int timeoutMs = 12000}) async {
+  Future<List<String>?> listenDuplex(String echo, {int timeoutMs = 12000, bool feedback = true}) async {
     List<dynamic>? r;
     try {
       r = await _channel.invokeMethod<List<dynamic>>('listenDuplex', {'echo': echo, 'timeout_ms': timeoutMs});
@@ -168,10 +168,10 @@ class Voice {
     if (r == null) return null;
     final said = [for (final s in r) s as String];
     Sim.event({'ev': 'listen_result', 'phrases': said, 'duplex': true});
-    final feedback = onFeedback == null ? null : VoiceFeedback.fromAlternatives(said);
-    lastWasFeedback = feedback != null;
-    if (feedback != null) {
-      onFeedback!(feedback);
+    final report = !feedback || onFeedback == null ? null : VoiceFeedback.fromAlternatives(said);
+    lastWasFeedback = report != null;
+    if (report != null) {
+      onFeedback!(report);
       return const [];
     }
     return said;
@@ -191,15 +191,13 @@ class Speaker {
     voice.onListen = _cut;
     voice.onBarge = _barged;
     // The feedback form and voice feedback ask "What is the problem?" with this speaker's voice (#317).
-    IssueReporter.listen = ask;
+    IssueReporter.listen = askReport;
   }
 
-  // Says [question] (cue key 'ask'), then opens the speech dialog with it; 'feedback' in the answer is not voice
-  // feedback. Throws when the phone has no speech recognition.
-  Future<List<String>> ask(String question) async {
-    await sayAndWait(Cue(now, CueKind.info, question, priority: 3, key: 'ask'));
-    return voice.listen(prompt: question, feedback: false);
-  }
+  // Asks [question] (cue key 'ask') and listens (ask); 'feedback' in the answer is not voice feedback. Throws when the
+  // phone has no speech recognition.
+  Future<List<String>> askReport(String question) =>
+      ask(Cue(now, CueKind.info, question, priority: 3, key: 'ask'), prompt: question, feedback: false);
 
   // The speech dialog cut what was being said: no 'done' comes for it. Without this, the next cues (for example
   // 'Starting directions' after a spoken destination) wait behind it and are dropped as stale.
@@ -281,10 +279,10 @@ class Speaker {
   // question, the user can answer or interrupt at once; the app's own voice is filtered out (Duplex.kt). Without
   // barge-in, or when it is not possible: the question, then the speech dialog.
   bool _duplex = false;
-  Future<List<String>> ask(Cue question, {required String prompt}) async {
+  Future<List<String>> ask(Cue question, {required String prompt, bool feedback = true}) async {
     if (bargeIn) {
       _duplex = true;
-      final answer = voice.listenDuplex(question.text);
+      final answer = voice.listenDuplex(question.text, feedback: feedback);
       say(question);
       final r = await answer;
       _duplex = false;
@@ -294,7 +292,7 @@ class Speaker {
       }
     }
     await sayAndWait(question);
-    return voice.listen(prompt: prompt);
+    return voice.listen(prompt: prompt, feedback: feedback);
   }
 
   void _bargeFor(Cue? c) {
