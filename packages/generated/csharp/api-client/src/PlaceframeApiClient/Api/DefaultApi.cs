@@ -627,6 +627,98 @@ namespace PlaceframeApiClient.Api
         /// <returns>ApiResponse of string</returns>
         ApiResponse<string> GetLocalizerVersionWithHttpInfo();
         /// <summary>
+        /// GetMapGroup
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <returns>Dictionary&lt;string, Object&gt;</returns>
+        Dictionary<string, Object> GetMapGroup(string group);
+
+        /// <summary>
+        /// GetMapGroup
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <returns>ApiResponse of Dictionary&lt;string, Object&gt;</returns>
+        ApiResponse<Dictionary<string, Object>> GetMapGroupWithHttpInfo(string group);
+        /// <summary>
+        /// GetMapGroupCells
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="imagesPerCell"> (optional, default to 1000)</param>
+        /// <returns>List&lt;Dictionary&lt;string, Object&gt;&gt;</returns>
+        List<Dictionary<string, Object>> GetMapGroupCells(string group, int? imagesPerCell = default);
+
+        /// <summary>
+        /// GetMapGroupCells
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="imagesPerCell"> (optional, default to 1000)</param>
+        /// <returns>ApiResponse of List&lt;Dictionary&lt;string, Object&gt;&gt;</returns>
+        ApiResponse<List<Dictionary<string, Object>>> GetMapGroupCellsWithHttpInfo(string group, int? imagesPerCell = default);
+        /// <summary>
+        /// GetMapGroupCellsNear
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="positionX"></param>
+        /// <param name="positionY"></param>
+        /// <param name="positionZ"></param>
+        /// <param name="imagesPerCell"> (optional, default to 1000)</param>
+        /// <param name="maxDistance"> (optional, default to 30.0M)</param>
+        /// <param name="reach"> (optional)</param>
+        /// <returns>Dictionary&lt;string, Object&gt;</returns>
+        Dictionary<string, Object> GetMapGroupCellsNear(string group, double positionX, double positionY, double positionZ, int? imagesPerCell = default, double? maxDistance = default, double? reach = default);
+
+        /// <summary>
+        /// GetMapGroupCellsNear
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="positionX"></param>
+        /// <param name="positionY"></param>
+        /// <param name="positionZ"></param>
+        /// <param name="imagesPerCell"> (optional, default to 1000)</param>
+        /// <param name="maxDistance"> (optional, default to 30.0M)</param>
+        /// <param name="reach"> (optional)</param>
+        /// <returns>ApiResponse of Dictionary&lt;string, Object&gt;</returns>
+        ApiResponse<Dictionary<string, Object>> GetMapGroupCellsNearWithHttpInfo(string group, double positionX, double positionY, double positionZ, int? imagesPerCell = default, double? maxDistance = default, double? reach = default);
+        /// <summary>
+        /// GetMapGroups
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="positionX"> (optional)</param>
+        /// <param name="positionY"> (optional)</param>
+        /// <param name="positionZ"> (optional)</param>
+        /// <param name="radius"> (optional)</param>
+        /// <returns>List&lt;Dictionary&lt;string, Object&gt;&gt;</returns>
+        List<Dictionary<string, Object>> GetMapGroups(double? positionX = default, double? positionY = default, double? positionZ = default, double? radius = default);
+
+        /// <summary>
+        /// GetMapGroups
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="positionX"> (optional)</param>
+        /// <param name="positionY"> (optional)</param>
+        /// <param name="positionZ"> (optional)</param>
+        /// <param name="radius"> (optional)</param>
+        /// <returns>ApiResponse of List&lt;Dictionary&lt;string, Object&gt;&gt;</returns>
+        ApiResponse<List<Dictionary<string, Object>>> GetMapGroupsWithHttpInfo(double? positionX = default, double? positionY = default, double? positionZ = default, double? radius = default);
+        /// <summary>
         /// GetNodes
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
@@ -708,6 +800,24 @@ namespace PlaceframeApiClient.Api
         /// <param name="id"></param>
         /// <returns>ApiResponse of Guid</returns>
         ApiResponse<Guid> GetReconstructionLocalizationMapWithHttpInfo(Guid id);
+        /// <summary>
+        /// GetReconstructionMapBundle
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns>FileParameter</returns>
+        FileParameter GetReconstructionMapBundle(Guid id);
+
+        /// <summary>
+        /// GetReconstructionMapBundle
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns>ApiResponse of FileParameter</returns>
+        ApiResponse<FileParameter> GetReconstructionMapBundleWithHttpInfo(Guid id);
         /// <summary>
         /// GetReconstructionPoints
         /// </summary>
@@ -807,8 +917,9 @@ namespace PlaceframeApiClient.Api
         /// <param name="sessionId"></param>
         /// <param name="odometryFromCamera"></param>
         /// <param name="image"></param>
+        /// <param name="positionHint"> (optional)</param>
         /// <returns>TrackedMapLocalization</returns>
-        TrackedMapLocalization LocalizeTracked(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image);
+        TrackedMapLocalization LocalizeTracked(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, PositionHint? positionHint = default);
 
         /// <summary>
         /// LocalizeTracked
@@ -822,8 +933,9 @@ namespace PlaceframeApiClient.Api
         /// <param name="sessionId"></param>
         /// <param name="odometryFromCamera"></param>
         /// <param name="image"></param>
+        /// <param name="positionHint"> (optional)</param>
         /// <returns>ApiResponse of TrackedMapLocalization</returns>
-        ApiResponse<TrackedMapLocalization> LocalizeTrackedWithHttpInfo(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image);
+        ApiResponse<TrackedMapLocalization> LocalizeTrackedWithHttpInfo(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, PositionHint? positionHint = default);
         /// <summary>
         /// PushZedBoxLogs
         /// </summary>
@@ -1844,6 +1956,118 @@ namespace PlaceframeApiClient.Api
         /// <returns>Task of ApiResponse (string)</returns>
         Cysharp.Threading.Tasks.UniTask<ApiResponse<string>> GetLocalizerVersionWithHttpInfoAsync(System.Threading.CancellationToken cancellationToken = default);
         /// <summary>
+        /// GetMapGroup
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of Dictionary&lt;string, Object&gt;</returns>
+        Cysharp.Threading.Tasks.UniTask<Dictionary<string, Object>> GetMapGroupAsync(string group, System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// GetMapGroup
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (Dictionary&lt;string, Object&gt;)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<Dictionary<string, Object>>> GetMapGroupWithHttpInfoAsync(string group, System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// GetMapGroupCells
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="imagesPerCell"> (optional, default to 1000)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of List&lt;Dictionary&lt;string, Object&gt;&gt;</returns>
+        Cysharp.Threading.Tasks.UniTask<List<Dictionary<string, Object>>> GetMapGroupCellsAsync(string group, int? imagesPerCell = default, System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// GetMapGroupCells
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="imagesPerCell"> (optional, default to 1000)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (List&lt;Dictionary&lt;string, Object&gt;&gt;)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<List<Dictionary<string, Object>>>> GetMapGroupCellsWithHttpInfoAsync(string group, int? imagesPerCell = default, System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// GetMapGroupCellsNear
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="positionX"></param>
+        /// <param name="positionY"></param>
+        /// <param name="positionZ"></param>
+        /// <param name="imagesPerCell"> (optional, default to 1000)</param>
+        /// <param name="maxDistance"> (optional, default to 30.0M)</param>
+        /// <param name="reach"> (optional)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of Dictionary&lt;string, Object&gt;</returns>
+        Cysharp.Threading.Tasks.UniTask<Dictionary<string, Object>> GetMapGroupCellsNearAsync(string group, double positionX, double positionY, double positionZ, int? imagesPerCell = default, double? maxDistance = default, double? reach = default, System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// GetMapGroupCellsNear
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="positionX"></param>
+        /// <param name="positionY"></param>
+        /// <param name="positionZ"></param>
+        /// <param name="imagesPerCell"> (optional, default to 1000)</param>
+        /// <param name="maxDistance"> (optional, default to 30.0M)</param>
+        /// <param name="reach"> (optional)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (Dictionary&lt;string, Object&gt;)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<Dictionary<string, Object>>> GetMapGroupCellsNearWithHttpInfoAsync(string group, double positionX, double positionY, double positionZ, int? imagesPerCell = default, double? maxDistance = default, double? reach = default, System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// GetMapGroups
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="positionX"> (optional)</param>
+        /// <param name="positionY"> (optional)</param>
+        /// <param name="positionZ"> (optional)</param>
+        /// <param name="radius"> (optional)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of List&lt;Dictionary&lt;string, Object&gt;&gt;</returns>
+        Cysharp.Threading.Tasks.UniTask<List<Dictionary<string, Object>>> GetMapGroupsAsync(double? positionX = default, double? positionY = default, double? positionZ = default, double? radius = default, System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// GetMapGroups
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="positionX"> (optional)</param>
+        /// <param name="positionY"> (optional)</param>
+        /// <param name="positionZ"> (optional)</param>
+        /// <param name="radius"> (optional)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (List&lt;Dictionary&lt;string, Object&gt;&gt;)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<List<Dictionary<string, Object>>>> GetMapGroupsWithHttpInfoAsync(double? positionX = default, double? positionY = default, double? positionZ = default, double? radius = default, System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
         /// GetNodes
         /// </summary>
         /// <remarks>
@@ -1945,6 +2169,29 @@ namespace PlaceframeApiClient.Api
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
         /// <returns>Task of ApiResponse (Guid)</returns>
         Cysharp.Threading.Tasks.UniTask<ApiResponse<Guid>> GetReconstructionLocalizationMapWithHttpInfoAsync(Guid id, System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// GetReconstructionMapBundle
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of FileParameter</returns>
+        Cysharp.Threading.Tasks.UniTask<FileParameter> GetReconstructionMapBundleAsync(Guid id, System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// GetReconstructionMapBundle
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (FileParameter)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<FileParameter>> GetReconstructionMapBundleWithHttpInfoAsync(Guid id, System.Threading.CancellationToken cancellationToken = default);
         /// <summary>
         /// GetReconstructionPoints
         /// </summary>
@@ -2067,9 +2314,10 @@ namespace PlaceframeApiClient.Api
         /// <param name="sessionId"></param>
         /// <param name="odometryFromCamera"></param>
         /// <param name="image"></param>
+        /// <param name="positionHint"> (optional)</param>
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
         /// <returns>Task of TrackedMapLocalization</returns>
-        Cysharp.Threading.Tasks.UniTask<TrackedMapLocalization> LocalizeTrackedAsync(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, System.Threading.CancellationToken cancellationToken = default);
+        Cysharp.Threading.Tasks.UniTask<TrackedMapLocalization> LocalizeTrackedAsync(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, PositionHint? positionHint = default, System.Threading.CancellationToken cancellationToken = default);
 
         /// <summary>
         /// LocalizeTracked
@@ -2083,9 +2331,10 @@ namespace PlaceframeApiClient.Api
         /// <param name="sessionId"></param>
         /// <param name="odometryFromCamera"></param>
         /// <param name="image"></param>
+        /// <param name="positionHint"> (optional)</param>
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
         /// <returns>Task of ApiResponse (TrackedMapLocalization)</returns>
-        Cysharp.Threading.Tasks.UniTask<ApiResponse<TrackedMapLocalization>> LocalizeTrackedWithHttpInfoAsync(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, System.Threading.CancellationToken cancellationToken = default);
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<TrackedMapLocalization>> LocalizeTrackedWithHttpInfoAsync(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, PositionHint? positionHint = default, System.Threading.CancellationToken cancellationToken = default);
         /// <summary>
         /// PushZedBoxLogs
         /// </summary>
@@ -6331,6 +6580,566 @@ namespace PlaceframeApiClient.Api
         }
 
         /// <summary>
+        /// GetMapGroup 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <returns>Dictionary&lt;string, Object&gt;</returns>
+        public Dictionary<string, Object> GetMapGroup(string group)
+        {
+            PlaceframeApiClient.Client.ApiResponse<Dictionary<string, Object>> localVarResponse = GetMapGroupWithHttpInfo(group);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetMapGroup 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <returns>ApiResponse of Dictionary&lt;string, Object&gt;</returns>
+        public PlaceframeApiClient.Client.ApiResponse<Dictionary<string, Object>> GetMapGroupWithHttpInfo(string group)
+        {
+            // verify the required parameter 'group' is set
+            if (group == null)
+                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'group' when calling DefaultApi->GetMapGroup");
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("group", PlaceframeApiClient.Client.ClientUtils.ParameterToString(group)); // path parameter
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Get<Dictionary<string, Object>>("/map-groups/{group}", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetMapGroup", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetMapGroup 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of Dictionary&lt;string, Object&gt;</returns>
+        public async Cysharp.Threading.Tasks.UniTask<Dictionary<string, Object>> GetMapGroupAsync(string group, System.Threading.CancellationToken cancellationToken = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<Dictionary<string, Object>> localVarResponse = await GetMapGroupWithHttpInfoAsync(group, cancellationToken);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetMapGroup 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (Dictionary&lt;string, Object&gt;)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<Dictionary<string, Object>>> GetMapGroupWithHttpInfoAsync(string group, System.Threading.CancellationToken cancellationToken = default)
+        {
+            // verify the required parameter 'group' is set
+            if (group == null)
+                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'group' when calling DefaultApi->GetMapGroup");
+
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("group", PlaceframeApiClient.Client.ClientUtils.ParameterToString(group)); // path parameter
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.GetAsync<Dictionary<string, Object>>("/map-groups/{group}", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetMapGroup", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetMapGroupCells 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="imagesPerCell"> (optional, default to 1000)</param>
+        /// <returns>List&lt;Dictionary&lt;string, Object&gt;&gt;</returns>
+        public List<Dictionary<string, Object>> GetMapGroupCells(string group, int? imagesPerCell = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<List<Dictionary<string, Object>>> localVarResponse = GetMapGroupCellsWithHttpInfo(group, imagesPerCell);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetMapGroupCells 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="imagesPerCell"> (optional, default to 1000)</param>
+        /// <returns>ApiResponse of List&lt;Dictionary&lt;string, Object&gt;&gt;</returns>
+        public PlaceframeApiClient.Client.ApiResponse<List<Dictionary<string, Object>>> GetMapGroupCellsWithHttpInfo(string group, int? imagesPerCell = default)
+        {
+            // verify the required parameter 'group' is set
+            if (group == null)
+                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'group' when calling DefaultApi->GetMapGroupCells");
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("group", PlaceframeApiClient.Client.ClientUtils.ParameterToString(group)); // path parameter
+            if (imagesPerCell != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "images_per_cell", imagesPerCell));
+            }
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Get<List<Dictionary<string, Object>>>("/map-groups/{group}/cells", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetMapGroupCells", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetMapGroupCells 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="imagesPerCell"> (optional, default to 1000)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of List&lt;Dictionary&lt;string, Object&gt;&gt;</returns>
+        public async Cysharp.Threading.Tasks.UniTask<List<Dictionary<string, Object>>> GetMapGroupCellsAsync(string group, int? imagesPerCell = default, System.Threading.CancellationToken cancellationToken = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<List<Dictionary<string, Object>>> localVarResponse = await GetMapGroupCellsWithHttpInfoAsync(group, imagesPerCell, cancellationToken);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetMapGroupCells 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="imagesPerCell"> (optional, default to 1000)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (List&lt;Dictionary&lt;string, Object&gt;&gt;)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<List<Dictionary<string, Object>>>> GetMapGroupCellsWithHttpInfoAsync(string group, int? imagesPerCell = default, System.Threading.CancellationToken cancellationToken = default)
+        {
+            // verify the required parameter 'group' is set
+            if (group == null)
+                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'group' when calling DefaultApi->GetMapGroupCells");
+
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("group", PlaceframeApiClient.Client.ClientUtils.ParameterToString(group)); // path parameter
+            if (imagesPerCell != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "images_per_cell", imagesPerCell));
+            }
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.GetAsync<List<Dictionary<string, Object>>>("/map-groups/{group}/cells", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetMapGroupCells", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetMapGroupCellsNear 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="positionX"></param>
+        /// <param name="positionY"></param>
+        /// <param name="positionZ"></param>
+        /// <param name="imagesPerCell"> (optional, default to 1000)</param>
+        /// <param name="maxDistance"> (optional, default to 30.0M)</param>
+        /// <param name="reach"> (optional)</param>
+        /// <returns>Dictionary&lt;string, Object&gt;</returns>
+        public Dictionary<string, Object> GetMapGroupCellsNear(string group, double positionX, double positionY, double positionZ, int? imagesPerCell = default, double? maxDistance = default, double? reach = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<Dictionary<string, Object>> localVarResponse = GetMapGroupCellsNearWithHttpInfo(group, positionX, positionY, positionZ, imagesPerCell, maxDistance, reach);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetMapGroupCellsNear 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="positionX"></param>
+        /// <param name="positionY"></param>
+        /// <param name="positionZ"></param>
+        /// <param name="imagesPerCell"> (optional, default to 1000)</param>
+        /// <param name="maxDistance"> (optional, default to 30.0M)</param>
+        /// <param name="reach"> (optional)</param>
+        /// <returns>ApiResponse of Dictionary&lt;string, Object&gt;</returns>
+        public PlaceframeApiClient.Client.ApiResponse<Dictionary<string, Object>> GetMapGroupCellsNearWithHttpInfo(string group, double positionX, double positionY, double positionZ, int? imagesPerCell = default, double? maxDistance = default, double? reach = default)
+        {
+            // verify the required parameter 'group' is set
+            if (group == null)
+                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'group' when calling DefaultApi->GetMapGroupCellsNear");
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("group", PlaceframeApiClient.Client.ClientUtils.ParameterToString(group)); // path parameter
+            localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "position_x", positionX));
+            localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "position_y", positionY));
+            localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "position_z", positionZ));
+            if (imagesPerCell != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "images_per_cell", imagesPerCell));
+            }
+            if (maxDistance != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "max_distance", maxDistance));
+            }
+            if (reach != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "reach", reach));
+            }
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Get<Dictionary<string, Object>>("/map-groups/{group}/cells/near", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetMapGroupCellsNear", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetMapGroupCellsNear 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="positionX"></param>
+        /// <param name="positionY"></param>
+        /// <param name="positionZ"></param>
+        /// <param name="imagesPerCell"> (optional, default to 1000)</param>
+        /// <param name="maxDistance"> (optional, default to 30.0M)</param>
+        /// <param name="reach"> (optional)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of Dictionary&lt;string, Object&gt;</returns>
+        public async Cysharp.Threading.Tasks.UniTask<Dictionary<string, Object>> GetMapGroupCellsNearAsync(string group, double positionX, double positionY, double positionZ, int? imagesPerCell = default, double? maxDistance = default, double? reach = default, System.Threading.CancellationToken cancellationToken = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<Dictionary<string, Object>> localVarResponse = await GetMapGroupCellsNearWithHttpInfoAsync(group, positionX, positionY, positionZ, imagesPerCell, maxDistance, reach, cancellationToken);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetMapGroupCellsNear 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="group"></param>
+        /// <param name="positionX"></param>
+        /// <param name="positionY"></param>
+        /// <param name="positionZ"></param>
+        /// <param name="imagesPerCell"> (optional, default to 1000)</param>
+        /// <param name="maxDistance"> (optional, default to 30.0M)</param>
+        /// <param name="reach"> (optional)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (Dictionary&lt;string, Object&gt;)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<Dictionary<string, Object>>> GetMapGroupCellsNearWithHttpInfoAsync(string group, double positionX, double positionY, double positionZ, int? imagesPerCell = default, double? maxDistance = default, double? reach = default, System.Threading.CancellationToken cancellationToken = default)
+        {
+            // verify the required parameter 'group' is set
+            if (group == null)
+                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'group' when calling DefaultApi->GetMapGroupCellsNear");
+
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("group", PlaceframeApiClient.Client.ClientUtils.ParameterToString(group)); // path parameter
+            localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "position_x", positionX));
+            localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "position_y", positionY));
+            localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "position_z", positionZ));
+            if (imagesPerCell != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "images_per_cell", imagesPerCell));
+            }
+            if (maxDistance != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "max_distance", maxDistance));
+            }
+            if (reach != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "reach", reach));
+            }
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.GetAsync<Dictionary<string, Object>>("/map-groups/{group}/cells/near", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetMapGroupCellsNear", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetMapGroups 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="positionX"> (optional)</param>
+        /// <param name="positionY"> (optional)</param>
+        /// <param name="positionZ"> (optional)</param>
+        /// <param name="radius"> (optional)</param>
+        /// <returns>List&lt;Dictionary&lt;string, Object&gt;&gt;</returns>
+        public List<Dictionary<string, Object>> GetMapGroups(double? positionX = default, double? positionY = default, double? positionZ = default, double? radius = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<List<Dictionary<string, Object>>> localVarResponse = GetMapGroupsWithHttpInfo(positionX, positionY, positionZ, radius);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetMapGroups 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="positionX"> (optional)</param>
+        /// <param name="positionY"> (optional)</param>
+        /// <param name="positionZ"> (optional)</param>
+        /// <param name="radius"> (optional)</param>
+        /// <returns>ApiResponse of List&lt;Dictionary&lt;string, Object&gt;&gt;</returns>
+        public PlaceframeApiClient.Client.ApiResponse<List<Dictionary<string, Object>>> GetMapGroupsWithHttpInfo(double? positionX = default, double? positionY = default, double? positionZ = default, double? radius = default)
+        {
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            if (positionX != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "position_x", positionX));
+            }
+            if (positionY != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "position_y", positionY));
+            }
+            if (positionZ != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "position_z", positionZ));
+            }
+            if (radius != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "radius", radius));
+            }
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Get<List<Dictionary<string, Object>>>("/map-groups", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetMapGroups", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetMapGroups 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="positionX"> (optional)</param>
+        /// <param name="positionY"> (optional)</param>
+        /// <param name="positionZ"> (optional)</param>
+        /// <param name="radius"> (optional)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of List&lt;Dictionary&lt;string, Object&gt;&gt;</returns>
+        public async Cysharp.Threading.Tasks.UniTask<List<Dictionary<string, Object>>> GetMapGroupsAsync(double? positionX = default, double? positionY = default, double? positionZ = default, double? radius = default, System.Threading.CancellationToken cancellationToken = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<List<Dictionary<string, Object>>> localVarResponse = await GetMapGroupsWithHttpInfoAsync(positionX, positionY, positionZ, radius, cancellationToken);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetMapGroups 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="positionX"> (optional)</param>
+        /// <param name="positionY"> (optional)</param>
+        /// <param name="positionZ"> (optional)</param>
+        /// <param name="radius"> (optional)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (List&lt;Dictionary&lt;string, Object&gt;&gt;)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<List<Dictionary<string, Object>>>> GetMapGroupsWithHttpInfoAsync(double? positionX = default, double? positionY = default, double? positionZ = default, double? radius = default, System.Threading.CancellationToken cancellationToken = default)
+        {
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            if (positionX != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "position_x", positionX));
+            }
+            if (positionY != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "position_y", positionY));
+            }
+            if (positionZ != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "position_z", positionZ));
+            }
+            if (radius != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "radius", radius));
+            }
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.GetAsync<List<Dictionary<string, Object>>>("/map-groups", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetMapGroups", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
         /// GetNodes 
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
@@ -6814,6 +7623,115 @@ namespace PlaceframeApiClient.Api
             if (this.ExceptionFactory != null)
             {
                 Exception _exception = this.ExceptionFactory("GetReconstructionLocalizationMap", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetReconstructionMapBundle 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns>FileParameter</returns>
+        public FileParameter GetReconstructionMapBundle(Guid id)
+        {
+            PlaceframeApiClient.Client.ApiResponse<FileParameter> localVarResponse = GetReconstructionMapBundleWithHttpInfo(id);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetReconstructionMapBundle 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns>ApiResponse of FileParameter</returns>
+        public PlaceframeApiClient.Client.ApiResponse<FileParameter> GetReconstructionMapBundleWithHttpInfo(Guid id)
+        {
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/zstd",
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(id)); // path parameter
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Get<FileParameter>("/reconstructions/{id}/map_bundle", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetReconstructionMapBundle", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetReconstructionMapBundle 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of FileParameter</returns>
+        public async Cysharp.Threading.Tasks.UniTask<FileParameter> GetReconstructionMapBundleAsync(Guid id, System.Threading.CancellationToken cancellationToken = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<FileParameter> localVarResponse = await GetReconstructionMapBundleWithHttpInfoAsync(id, cancellationToken);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetReconstructionMapBundle 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (FileParameter)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<FileParameter>> GetReconstructionMapBundleWithHttpInfoAsync(Guid id, System.Threading.CancellationToken cancellationToken = default)
+        {
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/zstd",
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(id)); // path parameter
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.GetAsync<FileParameter>("/reconstructions/{id}/map_bundle", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetReconstructionMapBundle", localVarResponse);
                 if (_exception != null) throw _exception;
             }
 
@@ -7413,10 +8331,11 @@ namespace PlaceframeApiClient.Api
         /// <param name="sessionId"></param>
         /// <param name="odometryFromCamera"></param>
         /// <param name="image"></param>
+        /// <param name="positionHint"> (optional)</param>
         /// <returns>TrackedMapLocalization</returns>
-        public TrackedMapLocalization LocalizeTracked(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image)
+        public TrackedMapLocalization LocalizeTracked(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, PositionHint? positionHint = default)
         {
-            PlaceframeApiClient.Client.ApiResponse<TrackedMapLocalization> localVarResponse = LocalizeTrackedWithHttpInfo(mapIds, cameraConfig, sessionId, odometryFromCamera, image);
+            PlaceframeApiClient.Client.ApiResponse<TrackedMapLocalization> localVarResponse = LocalizeTrackedWithHttpInfo(mapIds, cameraConfig, sessionId, odometryFromCamera, image, positionHint);
             return localVarResponse.Data;
         }
 
@@ -7429,8 +8348,9 @@ namespace PlaceframeApiClient.Api
         /// <param name="sessionId"></param>
         /// <param name="odometryFromCamera"></param>
         /// <param name="image"></param>
+        /// <param name="positionHint"> (optional)</param>
         /// <returns>ApiResponse of TrackedMapLocalization</returns>
-        public PlaceframeApiClient.Client.ApiResponse<TrackedMapLocalization> LocalizeTrackedWithHttpInfo(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image)
+        public PlaceframeApiClient.Client.ApiResponse<TrackedMapLocalization> LocalizeTrackedWithHttpInfo(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, PositionHint? positionHint = default)
         {
             // verify the required parameter 'mapIds' is set
             if (mapIds == null)
@@ -7499,6 +8419,18 @@ namespace PlaceframeApiClient.Api
                 localVarRequestOptions.FileParameters.Add("odometry_from_camera", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_odometryFromCamera));
             }
             localVarRequestOptions.FileParameters.Add("image", image);
+            if (positionHint != null)
+            {
+                // COMPLEX TYPE: Serialize to JSON and add as a "File" with application/json header
+                if (positionHint != null)
+                {
+                    var _json_positionHint = Newtonsoft.Json.JsonConvert.SerializeObject(positionHint, this.ApiClient.SerializerSettings);
+                    var _stream_positionHint = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(_json_positionHint));
+
+                    // Add as a file parameter with null filename and application/json content type
+                    localVarRequestOptions.FileParameters.Add("position_hint", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_positionHint));
+                }
+            }
 
 
             // make the HTTP request
@@ -7522,11 +8454,12 @@ namespace PlaceframeApiClient.Api
         /// <param name="sessionId"></param>
         /// <param name="odometryFromCamera"></param>
         /// <param name="image"></param>
+        /// <param name="positionHint"> (optional)</param>
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
         /// <returns>Task of TrackedMapLocalization</returns>
-        public async Cysharp.Threading.Tasks.UniTask<TrackedMapLocalization> LocalizeTrackedAsync(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, System.Threading.CancellationToken cancellationToken = default)
+        public async Cysharp.Threading.Tasks.UniTask<TrackedMapLocalization> LocalizeTrackedAsync(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, PositionHint? positionHint = default, System.Threading.CancellationToken cancellationToken = default)
         {
-            PlaceframeApiClient.Client.ApiResponse<TrackedMapLocalization> localVarResponse = await LocalizeTrackedWithHttpInfoAsync(mapIds, cameraConfig, sessionId, odometryFromCamera, image, cancellationToken);
+            PlaceframeApiClient.Client.ApiResponse<TrackedMapLocalization> localVarResponse = await LocalizeTrackedWithHttpInfoAsync(mapIds, cameraConfig, sessionId, odometryFromCamera, image, positionHint, cancellationToken);
             return localVarResponse.Data;
         }
 
@@ -7539,9 +8472,10 @@ namespace PlaceframeApiClient.Api
         /// <param name="sessionId"></param>
         /// <param name="odometryFromCamera"></param>
         /// <param name="image"></param>
+        /// <param name="positionHint"> (optional)</param>
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
         /// <returns>Task of ApiResponse (TrackedMapLocalization)</returns>
-        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<TrackedMapLocalization>> LocalizeTrackedWithHttpInfoAsync(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, System.Threading.CancellationToken cancellationToken = default)
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<TrackedMapLocalization>> LocalizeTrackedWithHttpInfoAsync(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, PositionHint? positionHint = default, System.Threading.CancellationToken cancellationToken = default)
         {
             // verify the required parameter 'mapIds' is set
             if (mapIds == null)
@@ -7612,6 +8546,18 @@ namespace PlaceframeApiClient.Api
                 localVarRequestOptions.FileParameters.Add("odometry_from_camera", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_odometryFromCamera));
             }
             localVarRequestOptions.FileParameters.Add("image", image);
+            if (positionHint != null)
+            {
+                // COMPLEX TYPE: Serialize to JSON and add as a "File" with application/json header
+                if (positionHint != null)
+                {
+                    var _json_positionHint = Newtonsoft.Json.JsonConvert.SerializeObject(positionHint, this.ApiClient.SerializerSettings);
+                    var _stream_positionHint = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(_json_positionHint));
+
+                    // Add as a file parameter with null filename and application/json content type
+                    localVarRequestOptions.FileParameters.Add("position_hint", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_positionHint));
+                }
+            }
 
 
             // make the HTTP request

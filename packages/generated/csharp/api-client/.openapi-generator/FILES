@@ -63,6 +63,7 @@ src/PlaceframeApiClient/Model/NodeBatchUpdate.cs
 src/PlaceframeApiClient/Model/NodeCreate.cs
 src/PlaceframeApiClient/Model/NodeRead.cs
 src/PlaceframeApiClient/Model/PinholeCameraConfig.cs
+src/PlaceframeApiClient/Model/PositionHint.cs
 src/PlaceframeApiClient/Model/ProgressUpdate.cs
 src/PlaceframeApiClient/Model/ReconstructionCreate.cs
 src/PlaceframeApiClient/Model/ReconstructionCreateWithOptions.cs

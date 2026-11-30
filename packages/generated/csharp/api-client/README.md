@@ -161,10 +161,15 @@ Class | Method | HTTP request | Description
 *DefaultApi* | [**GetLocalizationMap**](docs/DefaultApi.md#getlocalizationmap) | **GET** /localization-maps/{id} | GetLocalizationMap
 *DefaultApi* | [**GetLocalizationMaps**](docs/DefaultApi.md#getlocalizationmaps) | **GET** /localization-maps | GetLocalizationMaps
 *DefaultApi* | [**GetLocalizerVersion**](docs/DefaultApi.md#getlocalizerversion) | **GET** /localize/version | GetLocalizerVersion
+*DefaultApi* | [**GetMapGroup**](docs/DefaultApi.md#getmapgroup) | **GET** /map-groups/{group} | GetMapGroup
+*DefaultApi* | [**GetMapGroupCells**](docs/DefaultApi.md#getmapgroupcells) | **GET** /map-groups/{group}/cells | GetMapGroupCells
+*DefaultApi* | [**GetMapGroupCellsNear**](docs/DefaultApi.md#getmapgroupcellsnear) | **GET** /map-groups/{group}/cells/near | GetMapGroupCellsNear
+*DefaultApi* | [**GetMapGroups**](docs/DefaultApi.md#getmapgroups) | **GET** /map-groups | GetMapGroups
 *DefaultApi* | [**GetNodes**](docs/DefaultApi.md#getnodes) | **GET** /nodes | GetNodes
 *DefaultApi* | [**GetReconstruction**](docs/DefaultApi.md#getreconstruction) | **GET** /reconstructions/{id} | GetReconstruction
 *DefaultApi* | [**GetReconstructionFramePoses**](docs/DefaultApi.md#getreconstructionframeposes) | **GET** /reconstructions/{id}/frame_poses | GetReconstructionFramePoses
 *DefaultApi* | [**GetReconstructionLocalizationMap**](docs/DefaultApi.md#getreconstructionlocalizationmap) | **GET** /reconstructions/{id}/localization_map | GetReconstructionLocalizationMap
+*DefaultApi* | [**GetReconstructionMapBundle**](docs/DefaultApi.md#getreconstructionmapbundle) | **GET** /reconstructions/{id}/map_bundle | GetReconstructionMapBundle
 *DefaultApi* | [**GetReconstructionPoints**](docs/DefaultApi.md#getreconstructionpoints) | **GET** /reconstructions/{id}/points | GetReconstructionPoints
 *DefaultApi* | [**GetReconstructions**](docs/DefaultApi.md#getreconstructions) | **GET** /reconstructions | GetReconstructions
 *DefaultApi* | [**ListLocalizationEvaluations**](docs/DefaultApi.md#listlocalizationevaluations) | **GET** /reconstructions/{reconstruction_id}/localization-evaluations | ListLocalizationEvaluations
@@ -228,6 +233,7 @@ Class | Method | HTTP request | Description
  - [Model.NodeCreate](docs/NodeCreate.md)
  - [Model.NodeRead](docs/NodeRead.md)
  - [Model.PinholeCameraConfig](docs/PinholeCameraConfig.md)
+ - [Model.PositionHint](docs/PositionHint.md)
  - [Model.ProgressUpdate](docs/ProgressUpdate.md)
  - [Model.ReconstructionCreate](docs/ReconstructionCreate.md)
  - [Model.ReconstructionCreateWithOptions](docs/ReconstructionCreateWithOptions.md)

@@ -53,6 +53,7 @@ from placeframe_api_client.models.node_batch_update import NodeBatchUpdate
 from placeframe_api_client.models.node_create import NodeCreate
 from placeframe_api_client.models.node_read import NodeRead
 from placeframe_api_client.models.pinhole_camera_config import PinholeCameraConfig
+from placeframe_api_client.models.position_hint import PositionHint
 from placeframe_api_client.models.progress_update import ProgressUpdate
 from placeframe_api_client.models.reconstruction_create import ReconstructionCreate
 from placeframe_api_client.models.reconstruction_create_with_options import ReconstructionCreateWithOptions

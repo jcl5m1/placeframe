@@ -854,6 +854,37 @@ paths:
       summary: GetReconstructionFramePoses
       tags:
       - Default
+  /reconstructions/{id}/map_bundle:
+    get:
+      deprecated: false
+      operationId: get_reconstruction_map_bundle
+      parameters:
+      - deprecated: false
+        explode: false
+        in: path
+        name: id
+        required: true
+        schema:
+          format: uuid
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/zstd:
+              schema:
+                format: binary
+                type: string
+          description: Stream Response
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/get_capture_sessions_400_response"
+          description: Bad request syntax or unsupported method
+      summary: GetReconstructionMapBundle
+      tags:
+      - Default
   /localization-maps:
     delete:
       deprecated: false
@@ -1140,6 +1171,240 @@ paths:
       summary: UpdateLocalizationMap
       tags:
       - Default
+  /map-groups:
+    get:
+      deprecated: false
+      operationId: get_map_groups
+      parameters:
+      - allowEmptyValue: false
+        allowReserved: false
+        deprecated: false
+        explode: true
+        in: query
+        name: position_x
+        required: false
+        schema:
+          nullable: true
+          type: number
+        style: form
+      - allowEmptyValue: false
+        allowReserved: false
+        deprecated: false
+        explode: true
+        in: query
+        name: position_y
+        required: false
+        schema:
+          nullable: true
+          type: number
+        style: form
+      - allowEmptyValue: false
+        allowReserved: false
+        deprecated: false
+        explode: true
+        in: query
+        name: position_z
+        required: false
+        schema:
+          nullable: true
+          type: number
+        style: form
+      - allowEmptyValue: false
+        allowReserved: false
+        deprecated: false
+        explode: true
+        in: query
+        name: radius
+        required: false
+        schema:
+          nullable: true
+          type: number
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  additionalProperties: {}
+                  type: object
+                type: array
+          description: "Request fulfilled, document follows"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/get_capture_sessions_400_response"
+          description: Bad request syntax or unsupported method
+      summary: GetMapGroups
+      tags:
+      - Default
+  /map-groups/{group}:
+    get:
+      deprecated: false
+      operationId: get_map_group
+      parameters:
+      - deprecated: false
+        explode: false
+        in: path
+        name: group
+        required: true
+        schema:
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                additionalProperties: {}
+                type: object
+          description: "Request fulfilled, document follows"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/get_capture_sessions_400_response"
+          description: Bad request syntax or unsupported method
+      summary: GetMapGroup
+      tags:
+      - Default
+  /map-groups/{group}/cells:
+    get:
+      deprecated: false
+      operationId: get_map_group_cells
+      parameters:
+      - deprecated: false
+        explode: false
+        in: path
+        name: group
+        required: true
+        schema:
+          type: string
+        style: simple
+      - allowEmptyValue: false
+        allowReserved: false
+        deprecated: false
+        explode: true
+        in: query
+        name: images_per_cell
+        required: false
+        schema:
+          default: 1000
+          type: integer
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  additionalProperties: {}
+                  type: object
+                type: array
+          description: "Request fulfilled, document follows"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/get_capture_sessions_400_response"
+          description: Bad request syntax or unsupported method
+      summary: GetMapGroupCells
+      tags:
+      - Default
+  /map-groups/{group}/cells/near:
+    get:
+      deprecated: false
+      operationId: get_map_group_cells_near
+      parameters:
+      - deprecated: false
+        explode: false
+        in: path
+        name: group
+        required: true
+        schema:
+          type: string
+        style: simple
+      - allowEmptyValue: false
+        allowReserved: false
+        deprecated: false
+        explode: true
+        in: query
+        name: position_x
+        required: true
+        schema:
+          type: number
+        style: form
+      - allowEmptyValue: false
+        allowReserved: false
+        deprecated: false
+        explode: true
+        in: query
+        name: position_y
+        required: true
+        schema:
+          type: number
+        style: form
+      - allowEmptyValue: false
+        allowReserved: false
+        deprecated: false
+        explode: true
+        in: query
+        name: position_z
+        required: true
+        schema:
+          type: number
+        style: form
+      - allowEmptyValue: false
+        allowReserved: false
+        deprecated: false
+        explode: true
+        in: query
+        name: images_per_cell
+        required: false
+        schema:
+          default: 1000
+          type: integer
+        style: form
+      - allowEmptyValue: false
+        allowReserved: false
+        deprecated: false
+        explode: true
+        in: query
+        name: max_distance
+        required: false
+        schema:
+          default: 30.0
+          type: number
+        style: form
+      - allowEmptyValue: false
+        allowReserved: false
+        deprecated: false
+        explode: true
+        in: query
+        name: reach
+        required: false
+        schema:
+          nullable: true
+          type: number
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                additionalProperties: {}
+                type: object
+          description: "Request fulfilled, document follows"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/get_capture_sessions_400_response"
+          description: Bad request syntax or unsupported method
+      summary: GetMapGroupCellsNear
+      tags:
+      - Default
   /reconstructions/{reconstruction_id}/localization-evaluations:
     get:
       deprecated: false
@@ -1278,6 +1543,11 @@ paths:
                 explode: false
                 style: form
               odometry_from_camera:
+                allowReserved: false
+                contentType: application/json
+                explode: false
+                style: form
+              position_hint:
                 allowReserved: false
                 contentType: application/json
                 explode: false
@@ -3880,6 +4150,28 @@ components:
       - width
       title: PinholeCameraConfig
       type: object
+    PositionHint:
+      properties:
+        latitude:
+          maximum: 90.0
+          minimum: -90.0
+          type: number
+        longitude:
+          maximum: 180.0
+          minimum: -180.0
+          type: number
+        altitude:
+          nullable: true
+          type: number
+        horizontal_accuracy:
+          minimum: 0.0
+          type: number
+      required:
+      - horizontal_accuracy
+      - latitude
+      - longitude
+      title: PositionHint
+      type: object
     ProgressUpdate:
       example:
         progress_attempt: 1
@@ -4507,6 +4799,8 @@ components:
         image:
           format: binary
           type: string
+        position_hint:
+          $ref: "#/components/schemas/PositionHint"
       required:
       - camera_config
       - image
