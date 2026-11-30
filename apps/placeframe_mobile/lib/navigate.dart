@@ -56,6 +56,39 @@ String spokenPoi(String name) {
 // localizations as the top-down view, asks the map-updater for a route to the chosen room, and speaks the
 // engine's cues (lib/guidance.dart). The panel and the destination list are made for TalkBack: every control is a
 // labelled button of at least 48 dp, the state line is a live region, nothing needs a gesture or the map.
+// Task #345: the camera points at the floor. Of the 1,612 tracked frames of 11-29 (map 43f3fe81), the share with a
+// strong match (confidence 0.5 or more) was 25-31 % with the camera 20-35° below the horizon, 4-8 % at 35-60° and
+// about 1 % at more than 60°. After an app restart on 11-29 22:23Z the camera was 60-65° down for 2 minutes and no
+// frame matched. The camera is "low" after more than [lowDegrees] down for [lowSeconds], and stays low until it is
+// less than [raisedDegrees] down.
+class LowCamera {
+  static const lowDegrees = 45.0, raisedDegrees = 35.0, lowSeconds = 3.0;
+  bool low = false;
+  double down = 0; // the latest angle, degrees below the horizon
+  double? _since;
+
+  // The angle of the camera's optical axis below the horizon, degrees: AR world (y up), OpenCV camera axes (the
+  // camera looks along +z).
+  static double degreesDown(Pose worldFromCamera) {
+    final forwardY = worldFromCamera.rotationMatrix[5];
+    return math.asin((-forwardY).clamp(-1.0, 1.0)) * 180 / math.pi;
+  }
+
+  bool update(double t, double degreesDown) {
+    down = degreesDown;
+    if (degreesDown < raisedDegrees) {
+      low = false;
+      _since = null;
+    } else if (degreesDown > lowDegrees) {
+      _since ??= t;
+      if (t - _since! >= lowSeconds) low = true;
+    } else if (!low) {
+      _since = null;
+    }
+    return low;
+  }
+}
+
 class NavigationController extends ChangeNotifier {
   NavigationController({required this.api, required this.config, Voice? voice}) : voice = voice ?? Voice() {
     speaker = Speaker(this.voice, rate: config.speechRate, progress: () => session?.engine.s);
@@ -253,13 +286,32 @@ class NavigationController extends ChangeNotifier {
   String _pendingWhat = '';
   double _pendingSince = 0, _pendingSaidAt = 0;
 
+  // Task #345: the camera points at the floor while an action needs the position (the #288 rule: nothing is said
+  // otherwise). Said at once when the camera is low (LowCamera), then again every [findingRepeatSeconds] instead of
+  // [findingText].
+  static const raiseText = 'Raise the phone to chest height, camera forward.';
+  final lowCamera = LowCamera();
+  double _raiseSaidAt = -1e9;
+
+  // An action needs the position now: a request waits for it, or the directions run and the position is not certain.
+  bool get needsPosition => waitingForPosition || (guiding && !(engine?.certain ?? false));
+
+  void _checkLowCamera() {
+    if (!lowCamera.low || !needsPosition || _t - _raiseSaidAt < findingRepeatSeconds) return;
+    _raiseSaidAt = _pendingSaidAt = _t;
+    Sim.event({'ev': 'camera_low', 't': _t, 'down': lowCamera.down.round()});
+    speaker.say(GuidanceEngine.bad(_t, raiseText, key: 'finding', priority: 2));
+  }
+
   void whenLocalized(String what, void Function() action, {String then = ''}) {
     _pending = action;
     _pendingWhat = what;
     _pendingSince = _pendingSaidAt = _t;
     session?.engine.quiet = false;
     Sim.event({'ev': 'waiting_for_position', 'for': what, 't': _t});
-    speaker.say(GuidanceEngine.bad(_t, then.isEmpty ? findingText : '$findingText $then', key: 'finding'));
+    final first = lowCamera.low ? raiseText : findingText;
+    if (lowCamera.low) _raiseSaidAt = _t;
+    speaker.say(GuidanceEngine.bad(_t, then.isEmpty ? first : '$first $then', key: 'finding'));
   }
 
   // The user asked for something else: a remembered request is forgotten.
@@ -284,7 +336,7 @@ class NavigationController extends ChangeNotifier {
       _pending = null;
       speaker.say(GuidanceEngine.bad(_t, 'Position not found. Try again later, or in a room that is better lit.',
           key: 'finding'));
-    } else if (_t - _pendingSaidAt >= findingRepeatSeconds) {
+    } else if (_t - _pendingSaidAt >= findingRepeatSeconds && !lowCamera.low) {
       _pendingSaidAt = _t;
       speaker.say(GuidanceEngine.bad(_t, findingText, key: 'finding', priority: 2));
     }
@@ -295,6 +347,7 @@ class NavigationController extends ChangeNotifier {
     if (s == null) return;
     _t = t;
     speaker.now = t;
+    if (tracking) lowCamera.update(t, LowCamera.degreesDown(odomFromCamera));
     final cues = s.onPose(t, odomFromCamera, tracking: tracking);
     if (s.engine.certain != _certain) {
       _certain = s.engine.certain;
@@ -336,6 +389,7 @@ class NavigationController extends ChangeNotifier {
       Sim.event({'ev': 'directions_over', 't': t});
       notifyListeners();
     }
+    _checkLowCamera();
     _checkPending();
     if (cues.isNotEmpty) notifyListeners();
   }
