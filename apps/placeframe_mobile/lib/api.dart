@@ -8,6 +8,7 @@ import 'auth.dart';
 import 'config.dart';
 import 'floorplan.dart';
 import 'geo.dart';
+import 'phone_device.dart';
 
 class MapInfo {
   MapInfo(this.json);
@@ -110,7 +111,9 @@ class PlaceframeApi {
   final Auth auth;
   final http.Client _client = http.Client();
 
-  Future<Map<String, String>> _headers() async => {'Authorization': 'Bearer ${await auth.token()}'};
+  // The User-Agent names the phone's make, model and OS version; the localization recorder keeps it in the query logs.
+  Future<Map<String, String>> _headers() async =>
+      {'Authorization': 'Bearer ${await auth.token()}', 'User-Agent': (await PhoneDevice.current()).userAgent()};
 
   Uri _uri(String path, [Map<String, String>? query]) => Uri.parse('${config.serverUrl}$path').replace(queryParameters: query);
 
