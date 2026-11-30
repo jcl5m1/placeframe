@@ -135,4 +135,24 @@ void main() {
     expect(NavigationController.pickSuggestion(['no'], bath), isNull);
     expect(NavigationController.pickSuggestion(['one'], bath), isNull); // ambiguous with two
   });
+
+  test('tracking speech only in an activity that needs it (#288 work item): idle, guiding, Where am I?', () async {
+    final (nav, v, poses) = await setup();
+    // Idle: a fix, then no fix for 100 s, then a fix again: nothing is said.
+    nav.onTracked(0, probability: 0.99, sigmaM: 0.1, frameAgreed: true, odomFromMap: Pose.identity);
+    poses(100);
+    expect(nav.engine!.certain, isFalse);
+    nav.onTracked(100, probability: 0.99, sigmaM: 0.1, frameAgreed: true, odomFromMap: Pose.identity);
+    poses(105);
+    expect(nav.engine!.certain, isTrue);
+    expect(v.spoken, isEmpty);
+    // Where am I? while lost: the failure is said (it blocks the request), then the answer when found.
+    poses(180);
+    nav.whereAmI();
+    expect(v.spoken.single, NavigationController.findingText);
+    nav.onTracked(180, probability: 0.99, sigmaM: 0.1, frameAgreed: true, odomFromMap: Pose.identity);
+    poses(183);
+    expect(v.spoken.last, startsWith('You are in the hallway.'));
+    expect(v.spoken.where((s) => s.contains('Tracking') || s.contains('Position found')), isEmpty);
+  });
 }

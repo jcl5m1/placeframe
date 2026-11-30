@@ -483,8 +483,11 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (_stallWarned) {
       _stallWarned = false;
-      nav.speaker.say(Cue(nav.speaker.now, CueKind.position, 'Tracking is back.',
-          priority: 1, key: 'certain', tag: locGood, cancels: const {locBad}));
+      // Only in the same activity as the warning: the directions still run (user, #288 work item).
+      if (nav.guiding) {
+        nav.speaker.say(Cue(nav.speaker.now, CueKind.position, 'Tracking is back.',
+            priority: 1, key: 'certain', tag: locGood, cancels: const {locBad}));
+      }
     }
     if (!Sim.enabled && previous != null && p.timestamp - previous.timestamp > _arRestartGapSeconds) {
       // No poses for a while: the AR session was stopped and started again (the app was in the background), so its

@@ -374,6 +374,29 @@ void main() {
     expect(c2, isEmpty);
   });
 
+  test('guiding: "Tracking is back." only if the warning was said in the same activity (#288 work item)', () {
+    final e = GuidanceEngine(plan);
+    final out = <Cue>[];
+    void run(double t0, double t1, bool ok) {
+      for (var t = t0; t < t1; t += 0.2) {
+        out.addAll(e.update(t, p3: [2, 0, 0], forward3: [1, 0, 0], level: 0,
+            loc: ok ? good : const LocState(known: true, tracking: false)));
+      }
+    }
+    e.setRoute(NavRoute.fromJson(lRoute(), plan), 0);
+    run(0, 2, true);
+    out.clear();
+    run(2, 40, false); // lost 38 s while guiding: the warning
+    expect(out.map((c) => c.text), [GuidanceEngine.lostText]);
+    e.stop(); // the user stops the directions: another activity
+    run(40, 45, true);
+    expect(out.map((c) => c.text), [GuidanceEngine.lostText]); // no "Tracking is back."
+    // Idle: a long loss and the recovery are quiet.
+    run(45, 100, false);
+    run(100, 105, true);
+    expect(out, hasLength(1));
+  });
+
   test('a destination chosen by voice or tap: the start says the route length after "Starting directions"', () {
     final e = GuidanceEngine(plan)..setRoute(NavRoute.fromJson(lRoute(), plan), 0, announced: true);
     final c = e.update(0, p3: [0, 0, 0], forward3: [1, 0, 0], level: 0, loc: good);

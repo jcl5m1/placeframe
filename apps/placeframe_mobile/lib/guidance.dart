@@ -1020,6 +1020,7 @@ class GuidanceEngine {
   void setRoute(NavRoute r, double t, {String reason = 'start', String? goal, bool announced = false}) {
     route = r;
     _announced = announced;
+    _lostWarned = false;
     _atSaidAt = null;
     _progressMark = null;
     _helps.clear();
@@ -1041,6 +1042,7 @@ class GuidanceEngine {
   void stop() {
     route = null;
     state = GuidanceState.idle;
+    _lostWarned = false; // the activity ended: no "Tracking is back." later
   }
 
   // The host asks for a new route when this returns a request (once per request).
@@ -1223,6 +1225,9 @@ class GuidanceEngine {
     }
     _needFixAfter = null;
     quiet = false;
+    // "Tracking is back." only in the same activity as the warning (user, #288 work item): still guiding.
+    final stillGuiding = route != null && state != GuidanceState.arrived && state != GuidanceState.idle;
+    if (_lostWarned && !stillGuiding) _lostWarned = false;
     if (_lostWarned) {
       _lostWarned = false;
       out.add(Cue(t, CueKind.position, 'Tracking is back.',
