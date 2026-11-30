@@ -128,7 +128,7 @@ class DevicesApi {
   Future<void> remove(String id) => _send('DELETE', '/devices/$id');
 
   Future<PairedDevice> update(String id, {String? name, List<String>? mapIds}) async => PairedDevice(
-      await _send('PATCH', '/devices/$id', {if (name != null) 'name': name, if (mapIds != null) 'map_ids': mapIds})
+      await _send('PATCH', '/devices/$id', {'name': ?name, 'map_ids': ?mapIds})
           as Map<String, dynamic>);
 }
 
