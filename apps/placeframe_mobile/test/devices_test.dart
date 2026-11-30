@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:placeframe_mobile/devices.dart';
+import 'package:placeframe_mobile/voice_command.dart';
 
 import 'devices_fake.dart';
 
@@ -205,5 +206,10 @@ void main() {
     for (final s in ['take me to the kitchen', 'pair of shoes', 'where am i', 'add a point', 'repair the device']) {
       expect(isPairCommand(s), isFalse, reason: s);
     }
+    expect(VoiceCommand.parse('Pair a device').kind, VoiceCommandKind.pairDevice);
+    expect(VoiceCommand.parse('add a device').kind, VoiceCommandKind.pairDevice);
+    expect(VoiceCommand.parse('add a point').kind, VoiceCommandKind.addPoint);
+    expect(VoiceCommand.parse('add a point called front door').kind, VoiceCommandKind.addPoint);
+    expect(VoiceCommand.helpText, contains('Pair a device'));
   });
 }

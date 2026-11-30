@@ -161,7 +161,11 @@ class LocalizeScreen extends StatefulWidget {
 }
 
 class _LocalizeScreenState extends State<LocalizeScreen> {
-  late final _commands = VoiceCommands(nav: widget.session.nav, pois: widget.session.pois);
+  late final _commands = VoiceCommands(
+      nav: widget.session.nav,
+      pois: widget.session.pois,
+      pairDevice: (context) => Navigator.of(context)
+          .push(MaterialPageRoute<void>(builder: (_) => PairDeviceScreen(env: DevicesEnv.of(widget.session)))));
 
   @override
   Widget build(BuildContext context) {
