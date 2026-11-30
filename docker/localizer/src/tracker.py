@@ -86,6 +86,20 @@ GAP_S = 10.0  # no frame for this time: a gap, the odometry can re-anchor in it
 STALE_UNKNOWN = 0.1  # the start probability of a seed from a candidate of STALE_CONFIDENCE while the shown one is stale
 STALE_SWITCH_FRAMES = 2  # 0: off
 STALE_CONFIDENCE = 0.3  # about 50 inliers
+# Weak candidates (task #376). On 11-30 (#363 device test, map 57de7224) frames of 5-6 inliers turned the alignment by
+# 85-173 deg at p 0.99: after an odometry jump (the test sent 3 s of walking each second, so the odometry moved faster
+# than JUMP_SPEED_M_S), a re-anchoring hypothesis had no heading gate and a gain of 1, and a 3 m gate (the jump added to
+# its variance). The first candidate in the gate replaced the alignment, and its variance became the candidate's.
+# On the 39 tracked sessions of 11-29, against the reference alignment of each frame (research/tracker376 in
+# placeframe-insta360): of the candidates with fewer than 12 inliers, 0-7 % were right, and almost all wrong ones were
+# turned by more than 15 deg; 12-14 inliers: 21 % right; 15-19: 32 %.
+# Thus a candidate with fewer than MIN_INLIERS inliers does not agree and does not update a hypothesis. A seed from one
+# starts without a fix (fixes=0, last_fix=None, strongest=0): it keeps the place for a later candidate of MIN_INLIERS
+# to confirm, but alone it cannot agree, become established or confident, or turn the shown alignment.
+# After an odometry jump, only a candidate of REANCHOR_TURN_CONFIDENCE can turn an alignment by more than
+# GATE_ANGLE_RAD.
+MIN_INLIERS = 12
+REANCHOR_TURN_CONFIDENCE = STRONG_CONFIDENCE
 
 
 @dataclass
@@ -103,7 +117,7 @@ class Hypothesis:
     variance: float
     probability: float
     fixes: int = 1
-    reanchoring: bool = False  # after an odometry jump: no heading gate until the next agreeing localization
+    reanchoring: bool = False  # after an odometry jump: a turn takes a strong candidate (REANCHOR_TURN_CONFIDENCE)
     streak: int = 1  # frames that agreed with this hypothesis since the shown one last agreed
     last_fix: float | None = None  # time of the last frame that agreed with it
     strongest: float = 0.0  # highest confidence of the candidates that agreed with it
@@ -171,12 +185,16 @@ class Tracker:
         for h in self.hypotheses:
             best_term, best_candidate, best_gain_input = 0.0, None, None
             for c in candidates:
+                if c.num_inliers < MIN_INLIERS:  # a weak candidate does not agree (task #376)
+                    continue
                 p = _correct_probability(c.confidence)
                 noise = _measurement_variance(c.confidence)
                 predicted = h.odom_from_map @ c.map_from_camera  # where h puts the device for this candidate
                 s = h.variance + noise
                 d2 = float(np.sum((predicted[:3, 3] - odom_from_camera[:3, 3]) ** 2))
-                angle_gated = not h.reanchoring and _angle(predicted, odom_from_camera) > GATE_ANGLE_RAD
+                turned = _angle(predicted, odom_from_camera) > GATE_ANGLE_RAD
+                # After an odometry jump, a turn needs a strong candidate (task #376).
+                angle_gated = turned and (not h.reanchoring or c.confidence < REANCHOR_TURN_CONFIDENCE)
                 if d2 > GATE_SIGMAS**2 * s or angle_gated:
                     continue
                 term = p * exp(-0.5 * d2 / s) / (2 * pi * s) ** 1.5
@@ -213,8 +231,9 @@ class Tracker:
                     * clutter
                     * p
                     * scale,  # after a gap, a good candidate starts from more than MIN_UNKNOWN
-                    last_fix=self.last_time,
-                    strongest=c.confidence,
+                    fixes=0 if c.num_inliers < MIN_INLIERS else 1,
+                    last_fix=None if c.num_inliers < MIN_INLIERS else self.last_time,
+                    strongest=c.confidence if c.num_inliers >= MIN_INLIERS else 0.0,
                 ),
                 c,
             )
@@ -227,7 +246,9 @@ class Tracker:
         best = self._choose_shown(merged_into.get(id(shown), shown) if shown is not None else None)
         chosen = selected.get(id(best)) if best is not None else None
         if best is not None and chosen is None:
-            chosen = next((c for h, c in seeds if merged_into.get(id(h), h) is best), None)
+            chosen = next(
+                (c for h, c in seeds if merged_into.get(id(h), h) is best and c.num_inliers >= MIN_INLIERS), None
+            )
         agreed = chosen is not None
         if candidates:
             self.agreed += agreed

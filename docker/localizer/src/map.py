@@ -174,6 +174,14 @@ def _manifest_objects(id: UUID) -> dict[str, Any] | None:
     return objects
 
 
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(8 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def verify_map_files(id: UUID, files: dict[str, Path]) -> bool:
     """files: object name under <id>/ -> local copy. True when checked, False when there is no manifest."""
     objects = _manifest_objects(id)
@@ -182,14 +190,19 @@ def verify_map_files(id: UUID, files: dict[str, Path]) -> bool:
         return False
     for rel, local in files.items():
         entry = objects.get(rel)
-        h = hashlib.sha256()
-        with open(local, "rb") as f:
-            for chunk in iter(lambda: f.read(8 << 20), b""):
-                h.update(chunk)
-        if entry is None or entry["sha256"] != h.hexdigest():
+        if entry is None or entry["sha256"] != _sha256(local):
             local.unlink(missing_ok=True)
             raise MapChanged(f"map {id}: {rel} differs from its manifest; the map is not loaded")
     return True
+
+
+# The map files of the text model are downloaded into one directory per map, shared by the three localizer processes
+# (task #376): a process that loads a map another process already downloaded keeps a file whose sha256 is the
+# manifest's (the first request of a session pinned to such a process took 52 s of downloading on 11-30 and the API's
+# 60 s call timed out).
+def _file_matches(objects: dict[str, Any] | None, rel: str, local: Path) -> bool:
+    """True when the file is already here with the manifest's sha256: its download can be skipped."""
+    return objects is not None and rel in objects and local.is_file() and _sha256(local) == objects[rel]["sha256"]
 
 
 class ZstdReader(io.RawIOBase):
@@ -306,7 +319,9 @@ def load_map(
               f"extract and read {time.monotonic() - t1:.1f} s")
         return m
 
+    objects = _manifest_objects(id)
     downloaded: dict[str, Path] = {}
+    kept = 0
     for key in keys:
         if not (
             key.startswith(f"{id}/sfm_model/")
@@ -320,16 +335,28 @@ def load_map(
         ):
             continue
 
-        local_path = reconstructions_dir / str(id) / key[len(str(id)) :].lstrip("/")
+        rel = key[len(str(id)) :].lstrip("/")
+        local_path = reconstructions_dir / str(id) / rel
         local_path.parent.mkdir(parents=True, exist_ok=True)
-        print(f"Downloading s3://{reconstruction_bucket}/{key} to {local_path}")
-        s3_client.download_file(reconstruction_bucket, key, str(local_path))
-        downloaded[key[len(str(id)) :].lstrip("/")] = local_path
+        downloaded[rel] = local_path
+        if _file_matches(objects, rel, local_path):  # downloaded by another process already (task #376)
+            kept += 1
+            continue
+        # To a per-process name, then atomically into place: a process reading the directory shares it with the
+        # downloads of the others and must never read half a file.
+        part = local_path.with_name(f"{local_path.name}.{os.getpid()}.part")
+        try:
+            print(f"Downloading s3://{reconstruction_bucket}/{key} to {local_path}")
+            s3_client.download_file(reconstruction_bucket, key, str(part))
+            part.replace(local_path)
+        finally:
+            part.unlink(missing_ok=True)
 
     verify_map_files(id, downloaded)
     t1 = time.monotonic()
     m = _read_map(reconstructions_dir / str(id), raw_metrics, approved, stamp, id)
-    print(f"map {id}: loaded from the text model: download {t1 - t0:.1f} s, read {time.monotonic() - t1:.1f} s")
+    print(f"map {id}: loaded from the text model: download {t1 - t0:.1f} s, read {time.monotonic() - t1:.1f} s"
+          + (f"; {kept} of {len(downloaded)} files kept from an earlier download" if kept else ""))
     return m
 
 

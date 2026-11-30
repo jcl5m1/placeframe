@@ -193,6 +193,61 @@ def test_after_a_frame_gap_two_weak_wrong_matches_do_not_take_the_shown_alignmen
     assert tracker.switches == 0
 
 
+# Task #376: on 11-30 (#363 device test, map 57de7224) frames of 5-6 inliers turned the alignment by 85-173 deg at
+# p 0.99: after an odometry jump a re-anchoring hypothesis had no heading gate and a gain of 1. A candidate of fewer
+# than MIN_INLIERS inliers must not agree, and after a jump a turn of more than GATE_ANGLE_RAD must take a candidate of
+# REANCHOR_TURN_CONFIDENCE.
+def test_a_weak_candidate_does_not_agree_even_when_it_fits_the_trajectory() -> None:
+    rng = np.random.default_rng(13)
+    tracker = _established(rng)
+    best = tracker.best
+    assert best is not None
+    fixes = best.fixes
+    result = tracker.update(_odom(20), [_correct(_odom(20), rng, 0.05, inliers=6)], now=20.0)
+    assert not result.agreed and result.selected is None
+    assert best.fixes == fixes and _error(best.odom_from_map, _odom(20)) < 0.15
+
+
+def test_a_seed_from_a_weak_candidate_starts_without_a_fix() -> None:
+    tracker = Tracker()
+    result = tracker.update(_odom(0), [_correct(_odom(0), np.random.default_rng(14), 0.05, inliers=6)], now=0.0)
+    assert not result.agreed and result.selected is None
+    best = tracker.best
+    assert best is not None and best.fixes == 0 and best.last_fix is None and best.strongest == 0.0
+    assert not tracker.confident
+
+
+def test_after_an_odometry_jump_a_weak_candidate_does_not_take_the_alignment() -> None:
+    rng = np.random.default_rng(15)
+    tracker = Tracker()
+    for i in range(8):
+        tracker.update(_odom(i), [_correct(_odom(i), rng, 0.7)], now=float(i))
+    # The odometry re-anchors (shifted 5 m, turned 40°); a weak match somewhere else must not replace the alignment.
+    shift = np.array([[cos(0.7), 0, sin(0.7), 5], [0, 1, 0, 0], [-sin(0.7), 0, cos(0.7), 1], [0, 0, 0, 1.0]])
+    for i in range(8, 11):
+        result = tracker.update(shift @ _odom(i), [_wrong(rng, 0.04, inliers=6)], now=float(i))
+        assert not result.agreed
+        best = tracker.best
+        assert best is not None and _error(best.odom_from_map, _odom(i)) < 0.3
+    assert tracker.jumps == 1
+
+
+def test_after_an_odometry_jump_a_moderate_candidate_does_not_turn_the_alignment() -> None:
+    rng = np.random.default_rng(16)
+    tracker = Tracker()
+    for i in range(8):
+        tracker.update(_odom(i), [_correct(_odom(i), rng, 0.7)], now=float(i))
+    shift = np.array([[cos(0.7), 0, sin(0.7), 5], [0, 1, 0, 0], [-sin(0.7), 0, cos(0.7), 1], [0, 0, 0, 1.0]])
+    # A candidate at the new alignment (turned 40°) with confidence below REANCHOR_TURN_CONFIDENCE must not take the
+    # re-anchoring hypothesis at once (before the fix it did, with a gain of 1); the shown alignment stays.
+    for i in range(8, 11):
+        candidate = Candidate(np.linalg.inv(TRUTH) @ _odom(i), 0.3, 60, "retrieval")
+        result = tracker.update(shift @ _odom(i), [candidate], now=float(i))
+        assert not result.agreed
+        best = tracker.best
+        assert best is not None and _error(best.odom_from_map, _odom(i)) < 0.3
+
+
 def _at(odom_from_map: Matrix4, odom: Matrix4, confidence: float) -> Candidate:
     return Candidate(np.linalg.inv(odom_from_map) @ odom, confidence, 110, "prior")
 
@@ -202,17 +257,17 @@ def _odom(i: int) -> Matrix4:
     return np.array([[cos(a), 0, sin(a), i * 0.3], [0, 1, 0, 1.4], [-sin(a), 0, cos(a), i * 0.1], [0, 0, 0, 1]])
 
 
-def _correct(odom: Matrix4, rng: np.random.Generator, confidence: float) -> Candidate:
+def _correct(odom: Matrix4, rng: np.random.Generator, confidence: float, inliers: int = 100) -> Candidate:
     m = np.linalg.inv(TRUTH) @ odom
     m[:3, 3] += rng.uniform(-0.05, 0.05, 3)
-    return Candidate(m, confidence, 100, "retrieval")
+    return Candidate(m, confidence, inliers, "retrieval")
 
 
-def _wrong(rng: np.random.Generator, confidence: float) -> Candidate:
+def _wrong(rng: np.random.Generator, confidence: float, inliers: int = 100) -> Candidate:
     a = rng.uniform(0, 6)
     m = np.array([[cos(a), 0, sin(a), 0], [0, 1, 0, 0], [-sin(a), 0, cos(a), 0], [0, 0, 0, 1.0]])
     m[:3, 3] = [rng.uniform(0, 20), 0, rng.uniform(0, 20)]
-    return Candidate(m, confidence, 100, "retrieval")
+    return Candidate(m, confidence, inliers, "retrieval")
 
 
 def _error(odom_from_map: Matrix4, odom: Matrix4, truth_from_map: Matrix4 = TRUTH) -> float:
