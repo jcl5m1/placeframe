@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import tarfile
 from shutil import copyfileobj, rmtree
@@ -14,7 +15,16 @@ from core.axis_convention import AxisConvention
 from core.camera_config import PinholeCameraConfig
 from core.capture_session_manifest import CaptureSessionManifest
 from core.image_preprocess import canonicalize_image, tile_image
-from core.h5 import write_features, write_global_descriptors
+from core.h5 import (
+    FEATURES_FILE,
+    GLOBAL_DESCRIPTORS_FILE,
+    KEYPOINTS_DATASET_NAME,
+    PQ_CODES_DATASET_NAME,
+    GLOBAL_DESCRIPTORS_DATASET_NAME,
+    _create_dataset,
+    write_features,
+    write_global_descriptors,
+)
 from core.lightglue import DescriptorsArrays, KeypointsArrays, MatchIndices
 from core.model_wrappers import (
     LocalFeatureOutput,
@@ -22,7 +32,17 @@ from core.model_wrappers import (
     make_local_feature_extractor,
     make_local_feature_matcher_for_arrays,
 )
-from core.opq import encode_descriptors, train_opq_matrix, train_pq_quantizer, write_opq_matrix, write_pq_quantizer
+from core.opq import (
+    OPQ_MATRIX_FILE,
+    PQ_QUANTIZER_FILE,
+    encode_descriptors,
+    read_opq_matrix,
+    read_pq_quantizer,
+    train_opq_matrix,
+    train_pq_quantizer,
+    write_opq_matrix,
+    write_pq_quantizer,
+)
 from core.reconstruction_metrics import ReconstructionMetrics
 from core.reconstruction_options import ReconstructionOptions
 from core.model_wrappers import RetrievalDim
@@ -37,6 +57,7 @@ from torch import Tensor, cuda, from_numpy, inference_mode  # type: ignore
 from . import checkpoints
 from .colmap import run_colmap_reconstruction
 from .memory_log import StageMemory
+from .merge_new import BASE_MODEL_FILES, MergeRequest, image_rig, read_merge_request, split_pairs
 from .metrics_builder import MetricsBuilder
 from .options_builder import OptionsBuilder
 from .pairs import generate_image_pairs, write_pairs
@@ -161,6 +182,15 @@ def _run_reconstruction(
     # Generate image pairs
     memory.mark("pairs")
     pairs = generate_image_pairs(rigs, options.neighbors_count(), options.rotation_threshold_deg())
+    # Merge only the new recording (task #269, reuse.json "mapper_mode": "merge_new"): only the pairs with a new image,
+    # and only the new frames and their ring of map frames go on; the map's other images are not read.
+    merge = read_merge_request(CAPTURE_SESSION_DIRECTORY)
+    if merge is not None:
+        all_pairs = len(pairs)
+        pairs, ring = split_pairs(pairs, merge.new_rigs)
+        rigs = _working_rigs(rigs, merge.new_rigs, ring)
+        print(f"[merge-new] base {merge.base_id}, new rigs {sorted(merge.new_rigs)}: {len(pairs)}/{all_pairs} pairs, "
+              f"{len(ring)} ring frames, {sum(len(r.frame_poses) for r in rigs.values())} frames in the working set")
     file_name, file_bytes = write_pairs(pairs, WORK_DIR)
     _put_artifact(s3_client, settings.reconstructions_bucket, reconstruction_id, file_name, file_bytes)
 
@@ -177,7 +207,8 @@ def _run_reconstruction(
     ]
     memory.mark("features")
     publisher.set_phase(ReconstructionStatus.EXTRACTING_FEATURES, total=len(image_list))
-    loaded = checkpoints.load_features(s3_client, settings.reconstructions_bucket, reconstruction_id)
+    wanted = {name for name, _ in image_list}
+    loaded = checkpoints.load_features(s3_client, settings.reconstructions_bucket, reconstruction_id, names=wanted)
     resumed = loaded is not None
     if loaded is not None:
         keypoints, descriptors, global_descriptors, sizes = loaded
@@ -187,14 +218,21 @@ def _run_reconstruction(
     if not resumed and reuse_from is not None:
         # A merge into an existing map: the map's images are the same files, so their features are taken from the
         # base map's build; only the new recording's images are extracted.
-        base = checkpoints.load_features(s3_client, settings.reconstructions_bucket, reuse_from, reuse=True)
+        base = checkpoints.load_features(
+            s3_client, settings.reconstructions_bucket, reuse_from, reuse=True, names=wanted
+        )
         if base is not None:
-            wanted = {name for name, _ in image_list}
             for name in wanted & set(base[0]):
                 keypoints[name], descriptors[name] = base[0][name], base[1][name]
                 global_descriptors[name], sizes[name] = base[2][name], base[3][name]
             print(f"[reuse] features of {len(keypoints)}/{len(image_list)} images from {reuse_from}")
         del base  # also the base map's images that this build does not use
+    if merge is not None:
+        missing = [name for name in wanted if image_rig(name) not in merge.new_rigs and name not in keypoints]
+        if missing:
+            # The ring images need the map's own keypoints (the map's points name them by index).
+            raise RuntimeError(f"merge_new: {len(missing)} ring images have no features in the features checkpoint "
+                               f"of {merge.base_id} (e.g. {missing[0]}); build a full merge instead")
     # Keypoints dropped from features that came from storage (resumed or reused): old index -> new index (-1 =
     # dropped), so the stored matches between those images can be renumbered.
     renumbered: dict[str, NDArray[intp]] = {}  # noqa: TID251
@@ -244,7 +282,20 @@ def _run_reconstruction(
                 descriptors[image_name] = descriptors[image_name][keep]
     print(f"[person masks] dropped {dropped_keypoints} keypoints inside person masks in {masked_images} images")
 
-    if not resumed:
+    if not resumed and merge is not None:
+        memory.mark("features_checkpoint")
+        new_names = [name for name in keypoints if image_rig(name) in merge.new_rigs]
+        checkpoints.extend_features(
+            s3_client,
+            settings.reconstructions_bucket,
+            merge.base_id,
+            reconstruction_id,
+            {n: keypoints[n] for n in new_names},
+            {n: descriptors[n] for n in new_names},
+            {n: global_descriptors[n] for n in new_names},
+            {n: sizes[n] for n in new_names},
+        )
+    elif not resumed:
         memory.mark("features_checkpoint")
         checkpoints.save_features(
             s3_client,
@@ -256,60 +307,37 @@ def _run_reconstruction(
             sizes,
         )
 
-    # Write global descriptors to storage
-    memory.mark("compression")
-    _put_artifact(
-        s3_client, settings.reconstructions_bucket, reconstruction_id, *write_global_descriptors(WORK_DIR, global_descriptors)
-    )
-    del global_descriptors
-
     # Update metrics
     metrics.metrics.average_keypoints_per_image = float(
         sum(len(keypoints[name]) for name in keypoints.keys()) / len(keypoints)
     )
 
-    # Combine all descriptors into a single array for training OPQ and PQ
-    descriptor_array = _training_sample(descriptors, OPQ_TRAINING_DESCRIPTORS)
+    memory.mark("compression")
+    if merge is not None:
+        _extend_localizer_files(s3_client, settings.reconstructions_bucket, reconstruction_id, merge, keypoints,
+                                descriptors, global_descriptors)
+        del global_descriptors
+    else:
+        _compress(s3_client, settings.reconstructions_bucket, reconstruction_id, options, publisher, keypoints,
+                  descriptors, global_descriptors)
+        del global_descriptors
 
-    # Train OPQ matrix
-    publisher.set_phase(ReconstructionStatus.TRAINING_OPQ_MATRIX)
-    opq_matrix = train_opq_matrix(
-        options.compression_opq_number_of_subvectors(),
-        options.compression_opq_number_of_training_iterations(),
-        descriptor_array,
-    )
-    file_name, file_bytes = write_opq_matrix(opq_matrix, WORK_DIR)
-    _put_artifact(s3_client, settings.reconstructions_bucket, reconstruction_id, file_name, file_bytes)
-
-    # Train PQ quantizer
-    publisher.set_phase(ReconstructionStatus.TRAINING_PRODUCT_QUANTIZER)
-    product_quantizer = train_pq_quantizer(
-        options.compression_opq_number_of_subvectors(),
-        options.compression_opq_number_of_bits_per_subvector(),
-        opq_matrix,
-        descriptor_array,
-    )
-    file_name, file_bytes = write_pq_quantizer(product_quantizer, WORK_DIR)
-    _put_artifact(s3_client, settings.reconstructions_bucket, reconstruction_id, file_name, file_bytes)
-    del descriptor_array, file_bytes
-
-    # Encode image descriptors
-    image_codes = encode_descriptors(opq_matrix, product_quantizer, descriptors)
-    _put_artifact(
-        s3_client, settings.reconstructions_bucket, reconstruction_id, *write_features(WORK_DIR, keypoints, image_codes)
-    )
-    del image_codes
+    # Match features
 
     # Match features
     memory.mark("matching")
     publisher.set_phase(ReconstructionStatus.MATCHING_FEATURES, total=len(pairs))
     matching_t0 = perf_counter()
-    match_indices = checkpoints.load_matches(s3_client, settings.reconstructions_bucket, reconstruction_id)
+    match_indices = checkpoints.load_matches(
+        s3_client, settings.reconstructions_bucket, reconstruction_id, pairs=set(pairs) if merge is not None else None
+    )
     if match_indices is not None and renumbered:
         match_indices = _renumber_matches(match_indices, renumbered)
     if match_indices is None:
+        # A merge of only the new recording has no map-map pairs: nothing to reuse.
         reused = _renumber_matches(
-            _reused_matches(s3_client, settings.reconstructions_bucket, reuse_from, pairs), renumbered
+            _reused_matches(s3_client, settings.reconstructions_bucket, None if merge else reuse_from, pairs),
+            renumbered,
         )
         todo = [pair for pair in pairs if pair not in reused]
         match_indices = (
@@ -329,7 +357,12 @@ def _run_reconstruction(
             print(f"[reuse] matches of {len(reused)}/{len(pairs)} pairs from {reuse_from}")
         del reused  # the same arrays as in match_indices: COLMAP frees them after the verification
         memory.mark("matches_checkpoint")
-        checkpoints.save_matches(s3_client, settings.reconstructions_bucket, reconstruction_id, match_indices)
+        if merge is not None:
+            checkpoints.extend_matches(
+                s3_client, settings.reconstructions_bucket, merge.base_id, reconstruction_id, match_indices
+            )
+        else:
+            checkpoints.save_matches(s3_client, settings.reconstructions_bucket, reconstruction_id, match_indices)
     print(f"matching_features wall_time={perf_counter() - matching_t0:.2f}s pairs={len(pairs)}")
     # No later stage reads the local descriptors (the map keeps the PQ codes in features.h5).
     del descriptors
@@ -339,6 +372,11 @@ def _run_reconstruction(
     # Run COLMAP reconstruction
     sfm_output_path = WORK_DIR / "sfm_output"
     sfm_output_path.mkdir(parents=True, exist_ok=True)
+    base_model = None
+    if merge is not None:
+        base_model = WORK_DIR / "base_model"
+        _download_dir(s3_client, settings.reconstructions_bucket, f"{merge.base_id}/sfm_model", BASE_MODEL_FILES,
+                      base_model)
     reconstruction = run_colmap_reconstruction(
         WORK_DIR,
         sfm_output_path,
@@ -351,6 +389,7 @@ def _run_reconstruction(
         match_indices,
         publisher,
         stage=memory.mark,
+        merge=(merge, base_model) if merge is not None and base_model is not None else None,
     )
 
     # Verify reconstruction was successful and write to storage
@@ -517,3 +556,114 @@ def _reused_matches(
             first, second = base[(b, a)]
             reused[(a, b)] = (second, first)
     return reused
+
+
+def _compress(
+    s3_client: Any,
+    bucket: str,
+    reconstruction_id: UUID,
+    options: OptionsBuilder,
+    publisher: ReconstructionPublisher,
+    keypoints: dict[str, Any],
+    descriptors: dict[str, Any],
+    global_descriptors: dict[str, Any],
+) -> None:
+    # The localizer files of a full build: global descriptors, the OPQ matrix and the PQ quantizer trained on this
+    # build's descriptors, and the PQ codes of every image.
+    _put_artifact(s3_client, bucket, reconstruction_id, *write_global_descriptors(WORK_DIR, global_descriptors))
+    global_descriptors.clear()  # the caller's dict: not needed after this (task #291)
+
+    # Combine all descriptors into a single array for training OPQ and PQ
+    descriptor_array = _training_sample(descriptors, OPQ_TRAINING_DESCRIPTORS)
+
+    # Train OPQ matrix
+    publisher.set_phase(ReconstructionStatus.TRAINING_OPQ_MATRIX)
+    opq_matrix = train_opq_matrix(
+        options.compression_opq_number_of_subvectors(),
+        options.compression_opq_number_of_training_iterations(),
+        descriptor_array,
+    )
+    file_name, file_bytes = write_opq_matrix(opq_matrix, WORK_DIR)
+    _put_artifact(s3_client, bucket, reconstruction_id, file_name, file_bytes)
+
+    # Train PQ quantizer
+    publisher.set_phase(ReconstructionStatus.TRAINING_PRODUCT_QUANTIZER)
+    product_quantizer = train_pq_quantizer(
+        options.compression_opq_number_of_subvectors(),
+        options.compression_opq_number_of_bits_per_subvector(),
+        opq_matrix,
+        descriptor_array,
+    )
+    file_name, file_bytes = write_pq_quantizer(product_quantizer, WORK_DIR)
+    _put_artifact(s3_client, bucket, reconstruction_id, file_name, file_bytes)
+    del descriptor_array, file_bytes
+
+    # Encode image descriptors
+    image_codes = encode_descriptors(opq_matrix, product_quantizer, descriptors)
+    _put_artifact(s3_client, bucket, reconstruction_id, *write_features(WORK_DIR, keypoints, image_codes))
+    del image_codes
+
+
+# Task #269: the base map's localizer files with the new images added. The OPQ matrix and the PQ quantizer stay the
+# map's (the map's PQ codes need them); the new images are encoded with them. The ring images are already in the
+# files with the same keypoints.
+def _extend_localizer_files(
+    s3_client: Any,
+    bucket: str,
+    reconstruction_id: UUID,
+    merge: MergeRequest,
+    keypoints: dict[str, Any],
+    descriptors: dict[str, Any],
+    global_descriptors: dict[str, Any],
+) -> None:
+    from h5py import File  # noqa: PLC0415
+
+    base_dir = WORK_DIR / "base_files"
+    files = (GLOBAL_DESCRIPTORS_FILE, FEATURES_FILE, OPQ_MATRIX_FILE, PQ_QUANTIZER_FILE)
+    _download_dir(s3_client, bucket, merge.base_id, files, base_dir)
+    new_names = [name for name in keypoints if image_rig(name) in merge.new_rigs]
+    with File(str(base_dir / GLOBAL_DESCRIPTORS_FILE), "a") as file:
+        for name in new_names:
+            if name in file:
+                del file[name]
+            _create_dataset(file.create_group(name), GLOBAL_DESCRIPTORS_DATASET_NAME, global_descriptors[name])
+    global_descriptors.clear()
+    codes = encode_descriptors(read_opq_matrix(base_dir), read_pq_quantizer(base_dir),
+                               {name: descriptors[name] for name in new_names})
+    with File(str(base_dir / FEATURES_FILE), "a") as file:
+        for name in new_names:
+            if name in file:
+                del file[name]
+            group = file.create_group(name)
+            _create_dataset(group, KEYPOINTS_DATASET_NAME, keypoints[name])
+            _create_dataset(group, PQ_CODES_DATASET_NAME, codes[name])
+    del codes
+    for file_name in files:
+        checkpoints.upload_file(s3_client, base_dir / file_name, bucket, f"{reconstruction_id}/{file_name}")
+    print(f"[merge-new] localizer files of {merge.base_id} + {len(new_names)} new images (OPQ and PQ of the map)")
+    rmtree(base_dir, ignore_errors=True)
+
+
+def _download_dir(s3_client: Any, bucket: str, prefix: str, names: tuple[str, ...], directory: Path) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        key, path = f"{prefix}/{name}", directory / name
+        if hasattr(s3_client, "download_file"):
+            s3_client.download_file(bucket, key, str(path))
+        else:
+            with path.open("wb") as f:
+                copyfileobj(s3_client.get_object(Bucket=bucket, Key=key)["Body"], f, 16 * 2**20)
+
+
+def _working_rigs(rigs: dict[str, Rig], new_rigs: frozenset[str], ring: set[tuple[str, str]]) -> dict[str, Rig]:
+    """The new rigs with all their frames, the map's rigs with their ring frames only (task #269)."""
+    out: dict[str, Rig] = {}
+    for rig_id, rig in rigs.items():
+        frames = rig.frame_poses if rig_id in new_rigs else {
+            f: t for f, t in rig.frame_poses.items() if (rig_id, f) in ring
+        }
+        if frames:
+            working = copy.copy(rig)
+            working.frame_poses = dict(frames)
+            out[rig_id] = working
+    return out

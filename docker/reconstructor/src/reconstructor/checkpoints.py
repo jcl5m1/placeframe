@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import os
+import zipfile
+from collections.abc import Collection
 from contextlib import contextmanager
 from pathlib import Path
+from shutil import copyfileobj
 from typing import Any, Iterator
 
 from numpy import asarray, float16, load, ndarray, savez
+from numpy.lib.format import write_array
 
 # Stage checkpoints for workers that can be preempted (rented interruptible GPUs): extracted features and
 # feature matches are written to object storage as they complete, so a re-leased job resumes after the last
@@ -22,18 +26,22 @@ PREFIX = "checkpoints"
 LOCAL_DIR = Path(os.environ.get("RECONSTRUCTOR_CHECKPOINT_DIR", "/tmp/reconstruction_checkpoints"))
 
 
+# names: read only these images (task #269: a merge of only the new recording reads the map's ring images, not all
+# of them; the npz members are read one at a time). None: all images.
 def load_features(
-    s3_client: Any, bucket: str, reconstruction_id: object, reuse: bool = False
+    s3_client: Any, bucket: str, reconstruction_id: object, reuse: bool = False, names: Collection[str] | None = None
 ) -> tuple[dict[str, ndarray], dict[str, ndarray], dict[str, ndarray], dict[str, tuple[int, int]]] | None:
     with _get(s3_client, bucket, reconstruction_id, "features", reuse) as arrays:
         if arrays is None:
             return None
-        names = [str(n) for n in arrays["names"]]
+        stored = [(i, str(n)) for i, n in enumerate(arrays["names"])]
+        if names is not None:
+            stored = [(i, n) for i, n in stored if n in names]
         stored_sizes = arrays["sizes"]
-        keypoints = {n: arrays[f"k{i}"] for i, n in enumerate(names)}
-        descriptors = {n: arrays[f"d{i}"] for i, n in enumerate(names)}  # half precision, as stored
-        global_descriptors = {n: arrays[f"g{i}"] for i, n in enumerate(names)}
-        sizes = {n: (int(stored_sizes[i][0]), int(stored_sizes[i][1])) for i, n in enumerate(names)}
+        keypoints = {n: arrays[f"k{i}"] for i, n in stored}
+        descriptors = {n: arrays[f"d{i}"] for i, n in stored}  # half precision, as stored
+        global_descriptors = {n: arrays[f"g{i}"] for i, n in stored}
+        sizes = {n: (int(stored_sizes[i][0]), int(stored_sizes[i][1])) for i, n in stored}
         return keypoints, descriptors, global_descriptors, sizes
 
 
@@ -55,14 +63,21 @@ def save_features(
     _put(s3_client, bucket, reconstruction_id, "features", arrays)
 
 
+# pairs: read only these pairs (task #269). None: all pairs.
 def load_matches(
-    s3_client: Any, bucket: str, reconstruction_id: object, reuse: bool = False
+    s3_client: Any,
+    bucket: str,
+    reconstruction_id: object,
+    reuse: bool = False,
+    pairs: Collection[tuple[str, str]] | None = None,
 ) -> dict[tuple[str, str], tuple[ndarray, ndarray]] | None:
     with _get(s3_client, bucket, reconstruction_id, "matches", reuse) as arrays:
         if arrays is None:
             return None
-        pairs = arrays["pairs"]
-        return {(str(a), str(b)): (arrays[f"a{i}"], arrays[f"b{i}"]) for i, (a, b) in enumerate(pairs)}
+        stored = [(i, (str(a), str(b))) for i, (a, b) in enumerate(arrays["pairs"])]
+        if pairs is not None:
+            stored = [(i, pair) for i, pair in stored if pair in pairs]
+        return {pair: (arrays[f"a{i}"], arrays[f"b{i}"]) for i, pair in stored}
 
 
 def save_matches(
@@ -73,6 +88,87 @@ def save_matches(
     for i, pair in enumerate(pairs):
         arrays[f"a{i}"], arrays[f"b{i}"] = matches[pair]
     _put(s3_client, bucket, reconstruction_id, "matches", arrays)
+
+
+# Task #269 (merge only the new recording): this build's checkpoint is the base map's checkpoint with the new images
+# (features) or the new pairs (matches) added, so that a later merge into the new map finds every image and pair. The
+# base map's members are copied from file to file, one at a time; only the new arrays are in memory.
+def extend_features(
+    s3_client: Any,
+    bucket: str,
+    base_id: object,
+    reconstruction_id: object,
+    keypoints: dict[str, ndarray],
+    descriptors: dict[str, ndarray],
+    global_descriptors: dict[str, ndarray],
+    sizes: dict[str, tuple[int, int]],
+) -> None:
+    names = list(keypoints)
+
+    def added(offset: int) -> Iterator[tuple[str, ndarray]]:
+        for j, n in enumerate(names):
+            yield f"k{offset + j}", keypoints[n]
+            yield f"d{offset + j}", descriptors[n].astype(float16, copy=False)
+            yield f"g{offset + j}", global_descriptors[n]
+
+    def index(base: Any) -> tuple[int, dict[str, ndarray]]:
+        old_names = [str(n) for n in base["names"]]
+        old_sizes = [tuple(int(v) for v in row) for row in base["sizes"]]
+        return len(old_names), {"names": asarray(old_names + names),
+                                "sizes": asarray(old_sizes + [sizes[n] for n in names])}
+
+    _extend(s3_client, bucket, base_id, reconstruction_id, "features", index, added)
+
+
+def extend_matches(
+    s3_client: Any,
+    bucket: str,
+    base_id: object,
+    reconstruction_id: object,
+    matches: dict[tuple[str, str], tuple[ndarray, ndarray]],
+) -> None:
+    pairs = list(matches)
+
+    def added(offset: int) -> Iterator[tuple[str, ndarray]]:
+        for j, pair in enumerate(pairs):
+            yield f"a{offset + j}", matches[pair][0]
+            yield f"b{offset + j}", matches[pair][1]
+
+    def index(base: Any) -> tuple[int, dict[str, ndarray]]:
+        old = [(str(a), str(b)) for a, b in base["pairs"]]
+        return len(old), {"pairs": asarray(old + pairs)}
+
+    _extend(s3_client, bucket, base_id, reconstruction_id, "matches", index, added)
+
+
+def _extend(s3_client: Any, bucket: str, base_id: object, reconstruction_id: object, name: str, index: Any,
+            added: Any) -> None:
+    if not (ENABLED or KEEP):
+        return
+    LOCAL_DIR.mkdir(parents=True, exist_ok=True)
+    path = LOCAL_DIR / f"{reconstruction_id}_{name}.npz"
+    try:
+        with _get(s3_client, bucket, base_id, name, reuse=True) as base:
+            if base is None:
+                print(f"[checkpoint] no {name} checkpoint of {base_id} to extend; {name} checkpoint not saved")
+                return
+            offset, replaced = index(base)
+            # NpzFile keeps the zip open: its members are copied as they are (savez stores them uncompressed).
+            source = base.zip
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED, allowZip64=True) as out:
+                for info in source.infolist():
+                    if info.filename.removesuffix(".npy") in replaced:
+                        continue
+                    with source.open(info) as src, out.open(info.filename, "w", force_zip64=True) as dst:
+                        copyfileobj(src, dst, 16 * 2**20)
+                for key, array in [*replaced.items(), *added(offset)]:
+                    with out.open(f"{key}.npy", "w", force_zip64=True) as dst:
+                        write_array(dst, asarray(array), allow_pickle=False)
+        size = path.stat().st_size
+        upload_file(s3_client, path, bucket, f"{reconstruction_id}/{PREFIX}/{name}.npz")
+        print(f"[checkpoint] saved {name} checkpoint ({size / 1e6:.1f} MB: {base_id} + {name} of this build)")
+    finally:
+        path.unlink(missing_ok=True)
 
 
 # reuse: read another (earlier) build's stage outputs regardless of the resume setting. Gives the open npz file (None:
