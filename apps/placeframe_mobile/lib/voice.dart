@@ -154,6 +154,27 @@ class Voice {
     return said;
   }
 
+  // Duplex (Duplex.kt): the microphone opens now, while the question [echo] is said; the answer, best first (empty:
+  // nothing heard). Null when not possible (no permission or recognizer): then the speech dialog after the question.
+  Future<List<String>?> listenDuplex(String echo, {int timeoutMs = 12000}) async {
+    List<dynamic>? r;
+    try {
+      r = await _channel.invokeMethod<List<dynamic>>('listenDuplex', {'echo': echo, 'timeout_ms': timeoutMs});
+    } catch (_) {
+      return null;
+    }
+    if (r == null) return null;
+    final said = [for (final s in r) s as String];
+    Sim.event({'ev': 'listen_result', 'phrases': said, 'duplex': true});
+    final feedback = onFeedback == null ? null : VoiceFeedback.fromAlternatives(said);
+    lastWasFeedback = feedback != null;
+    if (feedback != null) {
+      onFeedback!(feedback);
+      return const [];
+    }
+    return said;
+  }
+
   void dispose() {
     _sub?.cancel();
     stop();
@@ -245,8 +266,28 @@ class Speaker {
   void Function(Cue c)? onBarge;
   Cue? _bargeCue;
 
+  // A question asked with the microphone open (user, device test barge-in 11-29): listening starts with the
+  // question, the user can answer or interrupt at once; the app's own voice is filtered out (Duplex.kt). Without
+  // barge-in, or when it is not possible: the question, then the speech dialog.
+  bool _duplex = false;
+  Future<List<String>> ask(Cue question, {required String prompt}) async {
+    if (bargeIn) {
+      _duplex = true;
+      final answer = voice.listenDuplex(question.text);
+      say(question);
+      final r = await answer;
+      _duplex = false;
+      if (r != null) {
+        if (_currentId != null && r.isNotEmpty) stop(); // answered over the question
+        return r;
+      }
+    }
+    await sayAndWait(question);
+    return voice.listen(prompt: prompt);
+  }
+
   void _bargeFor(Cue? c) {
-    final on = bargeIn && c != null && bargeKeys.contains(c.key);
+    final on = bargeIn && !_duplex && c != null && bargeKeys.contains(c.key);
     if (on == (_bargeCue != null)) {
       _bargeCue = on ? c : null;
       return;

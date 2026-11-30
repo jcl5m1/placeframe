@@ -100,6 +100,12 @@ class Voice(private val activity: Activity) : EventChannel.StreamHandler, TextTo
         return altVoice
     }
 
+    private var duplexPending: MethodChannel.Result? = null
+    private val duplex = Duplex(activity, { tts?.isSpeaking == true }) {
+        tts?.stop()
+        sink?.success(mapOf("event" to "barge"))
+    }
+
     private val barge = BargeIn(activity) {
         tts?.stop()
         sink?.success(mapOf("event" to "barge"))
@@ -162,6 +168,24 @@ class Voice(private val activity: Activity) : EventChannel.StreamHandler, TextTo
             "screenReader" -> {
                 val am = activity.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
                 result.success(am.isEnabled && am.isTouchExplorationEnabled)
+            }
+            "listenDuplex" -> {
+                // The microphone opens now, while the app says the question (Duplex.kt). Null: not possible here
+                // (no microphone permission or no recognizer): the app uses the speech dialog after the question.
+                if (!duplex.available || !barge.allowed) return result.success(null)
+                barge.stop()
+                duplex.stop() // an older question ends (its result: nothing heard)
+                duplexPending?.success(emptyList<String>())
+                duplexPending = result
+                duplex.start(call.argument<String>("echo") ?: "", (call.argument<Int>("timeout_ms") ?: 12000).toLong()) { texts ->
+                    val r = duplexPending
+                    duplexPending = null
+                    r?.success(texts)
+                }
+            }
+            "stopDuplex" -> {
+                duplex.stop()
+                result.success(null)
             }
             "bargeIn" -> {
                 // Listen for the user's voice over the app's speech (BargeIn.kt), or stop listening.
@@ -241,6 +265,7 @@ class Voice(private val activity: Activity) : EventChannel.StreamHandler, TextTo
 
     fun shutdown() {
         barge.stop()
+        duplex.shutdown()
         tts?.shutdown()
         tts = null
     }

@@ -827,8 +827,9 @@ class GuidanceConfig {
     this.uncertainSeconds = 2.0,
     this.certainSeconds = 1.5,
     this.correctionDeg = 40,
-    this.correctionSeconds = 2.5,
-    this.correctionCooldownSeconds = 8,
+    // Faster (user, device test directions-stuck-turn 11-29: "very slow at giving me the corrective guidance").
+    this.correctionSeconds = 1.5,
+    this.correctionCooldownSeconds = 5,
     this.reassureSilenceSeconds = 12,
     this.reassureGapSeconds = 20,
     this.stuckSeconds = 5, // user, device test directions-stuck-turn 11-29 (was 8)
@@ -975,6 +976,7 @@ class GuidanceEngine {
   bool _announced = false; // the host said "Starting directions to ..." already
   double? _needFixAfter; // relocalize(): certain again only with a fix newer than this
   bool paused = false; // the phone is put down (task #288): nothing about the position is said
+  P2? _atSaidAt; // where "You are at X" was said last
   bool quiet = false; // re-localizing after a pick-up: "Position found." is not said (the host clears it on a request)
 
   bool get certain => _certain;
@@ -997,6 +999,7 @@ class GuidanceEngine {
   void setRoute(NavRoute r, double t, {String reason = 'start', String? goal, bool announced = false}) {
     route = r;
     _announced = announced;
+    _atSaidAt = null;
     _progressMark = null;
     _helps.clear();
     _lastReassureAt = null;
@@ -1055,6 +1058,13 @@ class GuidanceEngine {
     }
     _facing = _facingOf(forward3) ?? _walkHeading();
     final r = route;
+    if (r != null && state == GuidanceState.arrived && (level != r.goalLevel || q.dist(r.goal) > 4.0)) {
+      // Arrived, then walked away: the directions are over (no more "You are at X").
+      route = null;
+      state = GuidanceState.idle;
+      _atSaidAt = null;
+      return out;
+    }
     if (r == null || state == GuidanceState.arrived || state == GuidanceState.rerouting) return out;
     if (!_certain) {
       if (_startPending) return out; // the route starts with a certain position
@@ -1095,7 +1105,19 @@ class GuidanceEngine {
     if (plan.levels.length > 1) parts.add('${_cap(plan.levelName(k))} level.');
     final r = route;
     if (r != null && state == GuidanceState.guiding) parts.add(nextInstruction());
-    if (state == GuidanceState.arrived) parts.add('You are at ${_goalPhrase(route)}.');
+    // "You are at X" only when the user is really there (within 1.5 m of the goal, in the goal's room), and not again
+    // until the user has moved (user, device tests where-am-i and tracking-put-down 11-29: after arriving at the
+    // treadmill, every Where am I? said "You are at the treadmill" far away from it).
+    final r2 = route;
+    if (state == GuidanceState.arrived && r2 != null && k == r2.goalLevel && q.dist(r2.goal) <= 1.5) {
+      final here = plan.roomAt(k, q).room, goalRoom = r2.goalRoom ?? plan.roomAt(k, r2.goal).room;
+      final sameRoom = here == null || goalRoom == null || here.id == goalRoom.id;
+      final moved = _atSaidAt == null || _atSaidAt!.dist(q) >= 1.0;
+      if (sameRoom && moved) {
+        parts.add('You are at ${_goalPhrase(route)}.');
+        _atSaidAt = q;
+      }
+    }
     // Last, as it matters least (user, device test localize-menus 11-29): "North."
     final f = _facing, comp = f == null ? null : compass?.name(f);
     if (comp != null) parts.add('${_cap(comp)}.');
@@ -1316,7 +1338,7 @@ class GuidanceEngine {
     sMax = math.max(sMax, s);
   }
 
-  double? _lastRerouteAt, _facingAwaySince;
+  double? _lastRerouteAt, _facingAwaySince, _offWideSince;
 
   void _arrival(double t, NavRoute r, int level, P2 q, List<Cue> out) {
     final rest = r.length - s;
@@ -1479,9 +1501,13 @@ class GuidanceEngine {
       _driftSince = _wrongSince = null;
       // Standing and facing away from the route for 4 s (after a turn, or at the start): where the route is.
       final f = _facing;
-      if (f != null && plan.turn(f, r.headingAt(s)).abs() > 100 && _routeSetAt != null && t - _routeSetAt! > 6) {
+      // Facing more than 60 degrees away from the way on for 1.5 s (was 100 degrees for 4 s).
+      final way = r.pointAt(math.min(r.length, s + 2.0));
+      final q0 = _pos!;
+      if (f != null && q0.dist(way) > 0.4 && plan.turn(f, headingOf(q0, way)).abs() > 60 && _routeSetAt != null &&
+          t - _routeSetAt! > 4 && (lastInstruction == null || t - lastInstruction!.t > 3)) {
         _facingAwaySince ??= t;
-        if (t - _facingAwaySince! >= 4 && _cool(t)) {
+        if (t - _facingAwaySince! >= c.correctionSeconds && _cool(t)) {
           _lastCorrection = t;
           _facingAwaySince = null;
           final dir = _dirToward(r, math.min(r.length, s + 2.0));
@@ -1493,6 +1519,21 @@ class GuidanceEngine {
       return;
     }
     _facingAwaySince = null;
+    // More than 1 m off the route for 1.5 s (walking): where the route is, at once (before the re-route at 1.5 m).
+    if (lateral > 1.0 && !r.turns.any((x) => (x.s - s).abs() < 1.0)) {
+      _offWideSince ??= t;
+      if (t - _offWideSince! >= c.correctionSeconds && _cool(t)) {
+        _lastCorrection = t;
+        _offWideSince = null;
+        final dir = _dirToward(r, math.min(r.length, s + 1.5));
+        if (dir != null && dir != 'straight ahead') {
+          out.add(_say(t, CueKind.turn, 'Off the route. Bear $dir.', haptic: Haptic.tick, priority: 2, key: 'bear'));
+          return;
+        }
+      }
+    } else {
+      _offWideSince = null;
+    }
     final routeH = r.headingAt(s);
     final back = plan.turn(routeH, w).abs() > 135 && sMax - s > 1.5;
     if (back) {

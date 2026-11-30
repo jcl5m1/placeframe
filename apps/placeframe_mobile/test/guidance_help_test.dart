@@ -295,6 +295,40 @@ void main() {
     expect(q.finished(6.0), same(found)); // 5.5 s later: still said
   });
 
+  test('"You are at X" only near the goal, not again until the user moved; walking away ends the directions', () {
+    final e = GuidanceEngine(plan)..setRoute(NavRoute.fromJson(lRoute(), plan), 0);
+    final w = Walk(e)..along(const [P2(0, 0), P2(10, 0), P2(10, 6.0)]);
+    expect(e.state, GuidanceState.arrived);
+    e.update(w.t, p3: [10, 0, 6], forward3: [1, 0, 0], level: 0, loc: good);
+    expect(e.whereAmI(w.t).single.text, contains('You are at the kitchen.'));
+    expect(e.whereAmI(w.t + 1).single.text, isNot(contains('You are at'))); // not repeated without moving
+    // 2.5 m away (still in the kitchen): not "at" it.
+    e.update(w.t + 2, p3: [12, 0, 4.5], forward3: [1, 0, 0], level: 0, loc: good);
+    expect(e.whereAmI(w.t + 2).single.text, isNot(contains('You are at')));
+    // Walked away: the directions are over.
+    stand(w, const P2(2, 0), [1, 0, 0], 1);
+    expect(e.route, isNull);
+    expect(e.state, GuidanceState.idle);
+    expect(e.whereAmI(w.t).single.text, isNot(contains('kitchen.')));
+  });
+
+  test('fast corrections: facing more than 60 degrees away, or more than 1 m off the route, for 1.5 s', () {
+    final p = NavPlan.fromJson(planJson()); // no walls: the corrections, not the wall help
+    final r = NavRoute.fromJson(longRoute(), p);
+    final e = GuidanceEngine(p)..setRoute(r, 0);
+    final w = Walk(e)..along(const [P2(0, 0), P2(6, 0)]);
+    // Standing, facing 90 degrees off the route.
+    final c = stand(w, const P2(6, 0), [0, 0, 1], 4).where((c) => c.key == 'facing').toList();
+    expect(c, isNotEmpty);
+    expect(c.first.text, "The route is at 3 o'clock.");
+    // Walking 1.2 m beside the route.
+    final w2 = Walk(GuidanceEngine(p)..setRoute(r, 0))..along(const [P2(0, 0), P2(3, 0), P2(4, 1.2), P2(12, 1.2)]);
+    final bear = w2.cues.where((c) => c.$3.key == 'bear').toList();
+    expect(bear, isNotEmpty);
+    expect(bear.first.$3.text, contains('Bear to'));
+    expect(bear.first.$1, lessThan(7)); // within about 2 s of being 1 m off (at 4 s)
+  });
+
   test('a destination chosen by voice or tap: the start says the route length after "Starting directions"', () {
     final e = GuidanceEngine(plan)..setRoute(NavRoute.fromJson(lRoute(), plan), 0, announced: true);
     final c = e.update(0, p3: [0, 0, 0], forward3: [1, 0, 0], level: 0, loc: good);

@@ -226,6 +226,14 @@ class NavigationController extends ChangeNotifier {
       Sim.event({'ev': 'reroute', 't': t, 'reason': rq.reason, 'level': rq.level, 'p': [rq.at.x, rq.at.z]});
       _reroute(rq);
     }
+    if (destination != null && !busy && s.engine.route == null && s.engine.state == GuidanceState.idle) {
+      // Arrived and walked away: the directions are over.
+      destination = null;
+      _goal = null;
+      voice.keepScreenOn(false);
+      Sim.event({'ev': 'directions_over', 't': t});
+      notifyListeners();
+    }
     _checkPending();
     if (cues.isNotEmpty) notifyListeners();
   }
@@ -413,8 +421,8 @@ class NavigationController extends ChangeNotifier {
     try {
       // The prompt first, then the dialog: the dialog takes the audio focus (the prompt was ducked and cut on the
       // emulator), and the microphone must not hear the prompt.
-      await speaker.sayAndWait(Cue(speaker.now, CueKind.info, 'Where would you like to go?', priority: 3, key: 'ask'));
-      said = await voice.listen(prompt: 'Where would you like to go?');
+      said = await speaker.ask(Cue(speaker.now, CueKind.info, 'Where would you like to go?', priority: 3, key: 'ask'),
+          prompt: 'Where would you like to go?');
     } catch (_) {
       const text = 'Speech recognition is not available on this phone.';
       speaker.say(Cue(speaker.now, CueKind.info, text, priority: 3));
@@ -467,8 +475,7 @@ class NavigationController extends ChangeNotifier {
   // Says [question] and listens at once; null without speech recognition.
   Future<List<String>?> _ask(String question, String prompt) async {
     try {
-      await speaker.sayAndWait(Cue(speaker.now, CueKind.info, question, priority: 3, key: 'suggest'));
-      return await voice.listen(prompt: prompt);
+      return await speaker.ask(Cue(speaker.now, CueKind.info, question, priority: 3, key: 'suggest'), prompt: prompt);
     } catch (_) {
       return null;
     }
