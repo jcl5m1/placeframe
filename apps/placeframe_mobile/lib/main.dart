@@ -785,16 +785,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           onPressed: () => Navigator.of(context)
               .push(MaterialPageRoute<void>(builder: (_) => const DeviceTestsScreen()))),
       const SizedBox(height: 12),
-      // Barge-in (user 11-29): speak to interrupt the app's questions, suggestions and "Where am I?".
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        value: c.bargeIn,
-        onChanged: (v) => setState(() => c.bargeIn = v),
-        title: const Text('Interrupt the app by speaking'),
-        subtitle: const Text('The microphone listens only while the app asks a question, gives suggestions or says '
-            'where you are. Only the sound level is used, on the phone; nothing is recorded or sent. A small battery '
-            'cost while it listens.'),
-      ),
       // Microphone first in Report an issue (#317): the microphone opens with the form, sent when the speech ends.
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
@@ -838,6 +828,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
           label: const Text('Report an issue'),
           onPressed: () => openIssueReport(context, screenName: 'Settings')),
       const SizedBox(height: 8),
+      // Barge-in (user 11-29): speak to interrupt the app's questions, suggestions and "Where am I?".
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        value: c.bargeIn,
+        onChanged: (v) => setState(() => c.bargeIn = v),
+        title: const Text('Interrupt the app by speaking'),
+        subtitle: const Text('The microphone listens only while the app asks a question, gives suggestions or says '
+            'where you are. Only the sound level is used, on the phone; nothing is recorded or sent. A small battery '
+            'cost while it listens.'),
+      ),
+
       OutlinedButton(
           onPressed: () async {
             await widget.auth.logout();
