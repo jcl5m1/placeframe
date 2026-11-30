@@ -238,6 +238,10 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
 - **Localization session** (`session`, task #304): localization starts with no tap, keeps running (no stop or
   restart, poses all the time) while Settings, Work items and the Localize tab again are opened, and Stop
   localizing / Start localizing at the bottom of the tab stop and start it.
+- **Pair a device** (`pair_device`, task #362): Settings > Devices > Pair a device through the accessibility tree; the
+  test server has the device pairing API in memory (`DeviceStubs` in `sim_server.py`), and `POST /sim/pair` is the
+  device camera that reads the code. The test checks the spoken guidance and a hint, "Found. Paired: Hall camera. It
+  localizes in <map>.", Undo (`DELETE /devices/{id}`), the empty list, and that the code is not in the log.
 - **What is checked** comes from the app's `PF:EV {json}` log lines (cues with text, kind and priority; TTS start
   and end; route requests, routes, re-routes, errors; speech results and the matched destination; certainty and
   guidance state). They are also useful in device logs (`adb logcat | grep PF:EV`).
