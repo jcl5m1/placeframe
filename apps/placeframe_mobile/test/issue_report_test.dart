@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:placeframe_mobile/issue_report.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 // 'Report an issue' (#126): the request the map-updater gets (mapper/issues.py), errors, and the form with TalkBack
 // labels.
@@ -18,7 +19,11 @@ void main() {
       token: () async => 'tok',
       client: MockClient((r) async {
         sent.add(r);
-        if (status != 200) return http.Response(jsonEncode({'detail': 'too many reports'}), status);
+        if (status == 429) {
+          return http.Response(jsonEncode({'detail': 'Please wait 20 s, then send your report again.'}), 429,
+              headers: {'retry-after': '20'});
+        }
+        if (status != 200) return http.Response(jsonEncode({'detail': 'down'}), status);
         return http.Response(jsonEncode({'id': '20261119-120000-abcdef', 'area': 'app', 'status': 'new'}), 200);
       }));
 
@@ -27,6 +32,8 @@ void main() {
     status = 200;
     ClientLog.lines.clear();
     ClientLog.errors.clear();
+    SharedPreferences.setMockInitialValues({});
+    IssueReporter.notBefore = DateTime.fromMillisecondsSinceEpoch(0);
   });
 
   test('a report carries text, source, screen, map, version, device, log and screenshot', () async {
@@ -62,8 +69,12 @@ void main() {
     await expectLater(reporter(url: '').send('x'), throwsA(isA<IssueReportException>()));
     expect(sent, isEmpty);
     status = 429;
+    // The server's text and its Retry-After (mapper/issues.py: one report per 30 s).
     await expectLater(
-        reporter().send('x'), throwsA(predicate((e) => e is IssueReportException && e.message.contains('Too many'))));
+        reporter().send('x'),
+        throwsA(predicate((e) =>
+            e is IssueReportException && e.message.startsWith('Please wait 20 s') && e.retryAfter!.inSeconds == 20)));
+    expect(IssueReporter.notBefore.isAfter(DateTime.now().add(const Duration(seconds: 18))), isTrue);
   });
 
   test('the log keeps only the last lines', () {
@@ -112,6 +123,105 @@ void main() {
     expect(find.text(IssueReporter.thanks), findsOneWidget); // the snack bar
     expect(spoken, [IssueReporter.thanks]);
     IssueReporter.speak = (_) {};
+  });
+
+  // The form in a navigator, as the app opens it.
+  Future<GlobalKey<NavigatorState>> open(WidgetTester tester, IssueReportScreen form) async {
+    final nav = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(navigatorKey: nav, home: const Scaffold(body: Text('home'))));
+    nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => form));
+    await tester.pumpAndSettle();
+    return nav;
+  }
+
+  testWidgets('not sent (429 or no network): kept on the phone, sent later by the outbox', (tester) async {
+    final spoken = <String>[];
+    IssueReporter.speak = spoken.add;
+    final outbox = ReportOutbox(reporter: () => null);
+    status = 429;
+    await open(tester, IssueReportScreen(reporter: reporter(), screenName: 'Localize', outbox: outbox));
+    await tester.enterText(find.byType(TextField), 'The map is wrong');
+    await tester.tap(find.text('Send report'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+    final kept = await tester.runAsync(() => outbox.pending.all());
+    expect(kept!.map((p) => (p.text, p.source, p.screen)), [('The map is wrong', 'app', 'Localize')]);
+    expect(outbox.scheduled, isTrue);
+    expect(spoken, ['Your report is saved on the phone and will be sent later.']);
+    expect(find.byType(IssueReportScreen), findsNothing);
+    outbox.cancel();
+    IssueReporter.speak = (_) {};
+  });
+
+  group('microphone first (#317)', () {
+    late List<String> asked;
+    late List<String> answer;
+    Future<List<String>> listen(String q) async {
+      asked.add(q);
+      return answer;
+    }
+
+    setUp(() {
+      asked = [];
+      answer = ['the arrival came too late'];
+    });
+
+    testWidgets('asks, listens and sends by itself when the speech ends', (tester) async {
+      await open(tester, IssueReportScreen(reporter: reporter(), screenName: 'Localize', micFirst: true, listen: listen));
+      expect(asked, ['What is the problem?']);
+      expect(find.text('the arrival came too late'), findsOneWidget); // in the text field
+      expect(find.textContaining('Sending in 5 seconds'), findsOneWidget);
+      expect(find.text('Edit'), findsOneWidget);
+      expect(find.text('Cancel'), findsOneWidget);
+      expect(sent, isEmpty);
+      await tester.pump(IssueReportScreen.autoSendDelay);
+      await tester.pumpAndSettle();
+      final b = jsonDecode(sent.single.body) as Map<String, dynamic>;
+      expect((b['text'], b['source']), ('the arrival came too late', 'app'));
+      expect(find.byType(IssueReportScreen), findsNothing);
+    });
+
+    testWidgets('Edit stops the sending; the text can be changed and sent', (tester) async {
+      await open(tester, IssueReportScreen(reporter: reporter(), micFirst: true, listen: listen));
+      await tester.tap(find.text('Edit'));
+      await tester.pump(IssueReportScreen.autoSendDelay * 2);
+      expect(sent, isEmpty);
+      await tester.enterText(find.byType(TextField), 'the arrival came 2 s too late');
+      await tester.tap(find.text('Send report'));
+      await tester.pumpAndSettle();
+      expect((jsonDecode(sent.single.body) as Map)['text'], 'the arrival came 2 s too late');
+    });
+
+    testWidgets('Cancel closes the form; nothing is sent', (tester) async {
+      await open(tester, IssueReportScreen(reporter: reporter(), micFirst: true, listen: listen));
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.pump(IssueReportScreen.autoSendDelay * 2);
+      expect(find.byType(IssueReportScreen), findsNothing);
+      expect(sent, isEmpty);
+    });
+
+    testWidgets("nothing heard, or only 'feedback': nothing is sent, the form stays", (tester) async {
+      for (final a in [<String>[], ['feedback']]) {
+        answer = a;
+        await open(tester, IssueReportScreen(reporter: reporter(), micFirst: true, listen: listen));
+        expect(find.textContaining('Nothing was heard'), findsOneWidget);
+        await tester.pump(IssueReportScreen.autoSendDelay * 2);
+        expect(sent, isEmpty);
+        expect(find.byType(IssueReportScreen), findsOneWidget);
+        expect(find.text('Speak'), findsOneWidget);
+      }
+    });
+
+    testWidgets('switch off: no microphone at the start, Speak fills the text without sending', (tester) async {
+      await open(tester, IssueReportScreen(reporter: reporter(), listen: listen));
+      expect(asked, isEmpty);
+      await tester.tap(find.text('Speak'));
+      await tester.pumpAndSettle();
+      expect(find.text('the arrival came too late'), findsOneWidget);
+      await tester.pump(IssueReportScreen.autoSendDelay * 2);
+      expect(sent, isEmpty);
+    });
   });
 
   testWidgets('the top bar button has a TalkBack label', (tester) async {

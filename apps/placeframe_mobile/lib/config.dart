@@ -71,6 +71,11 @@ class Config {
   bool get bargeIn => _prefs.getBool('bargeIn') ?? true;
   set bargeIn(bool v) => _prefs.setBool('bargeIn', v);
 
+  // Report an issue by voice first (#317, user 11-29): the feedback form opens the microphone at once, and the report
+  // is sent when the speech ends (5 s to edit or cancel it first). On by default.
+  bool get feedbackMicFirst => _prefs.getBool('feedbackMicFirst') ?? true;
+  set feedbackMicFirst(bool v) => _prefs.setBool('feedbackMicFirst', v);
+
   String get directionsStyle => _prefs.getString('directionsStyle') ?? 'direct';
   set directionsStyle(String v) => _prefs.setString('directionsStyle', v);
 

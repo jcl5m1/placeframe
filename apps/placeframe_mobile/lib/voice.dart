@@ -4,6 +4,7 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
 import 'guidance.dart';
+import 'issue_report.dart';
 import 'sim.dart';
 import 'voice_feedback.dart';
 
@@ -137,18 +138,19 @@ class Voice {
   }
 
   // The system speech dialog: what the user said (best first), empty when cancelled. Throws when the phone has no
-  // speech recognition.
-  Future<List<String>> listen({String prompt = 'Where to?'}) async {
+  // speech recognition. feedback: false when the answer is a report already (the feedback form, #317), so that
+  // 'feedback' in it is not taken as voice feedback.
+  Future<List<String>> listen({String prompt = 'Where to?', bool feedback = true}) async {
     // Silence first: the microphone must not hear the app's own voice (user feedback 11-29).
     await stop();
     onListen?.call();
     final r = await _channel.invokeMethod<List<dynamic>>('listen', {'prompt': prompt});
     final said = [for (final s in r ?? const []) s as String];
     Sim.event({'ev': 'listen_result', 'phrases': said});
-    final feedback = onFeedback == null ? null : VoiceFeedback.fromAlternatives(said);
-    lastWasFeedback = feedback != null;
-    if (feedback != null) {
-      onFeedback!(feedback);
+    final report = !feedback || onFeedback == null ? null : VoiceFeedback.fromAlternatives(said);
+    lastWasFeedback = report != null;
+    if (report != null) {
+      onFeedback!(report);
       return const [];
     }
     return said;
@@ -188,6 +190,15 @@ class Speaker {
     voice.onDone = _done;
     voice.onListen = _cut;
     voice.onBarge = _barged;
+    // The feedback form and voice feedback ask "What is the problem?" with this speaker's voice (#317).
+    IssueReporter.listen = ask;
+  }
+
+  // Says [question] (cue key 'ask'), then opens the speech dialog with it; 'feedback' in the answer is not voice
+  // feedback. Throws when the phone has no speech recognition.
+  Future<List<String>> ask(String question) async {
+    await sayAndWait(Cue(now, CueKind.info, question, priority: 3, key: 'ask'));
+    return voice.listen(prompt: question, feedback: false);
   }
 
   // The speech dialog cut what was being said: no 'done' comes for it. Without this, the next cues (for example
