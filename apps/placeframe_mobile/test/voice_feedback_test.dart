@@ -31,6 +31,31 @@ void main() {
       }
     });
 
+    test("only trigger words, also repeated ('feedback feedback'): empty, the app asks (#338)", () {
+      for (final s in ['feedback feedback', 'Feedback. Feedback.', 'feedback, feed back', 'feedback report',
+          'feedback um', 'feedback the', 'feedback bug', 'feedback send', 'feedback, um, a problem', 'send feedback',
+          'report an issue feedback', 'feedback feedback feedback', 'um feedback uh']) {
+        expect(VoiceFeedback.extract(s), '', reason: s);
+      }
+    });
+
+    test("a real report with 'feedback' in it keeps its text (#338)", () {
+      expect(VoiceFeedback.extract('feedback the map is wrong'), 'the map is wrong');
+      expect(VoiceFeedback.extract('feedback feedback the map is wrong'), 'the map is wrong');
+      expect(VoiceFeedback.extract('feedback the feedback button is too small'), 'the feedback button is too small');
+      expect(VoiceFeedback.extract('feedback this is a test from the phone'), 'this is a test from the phone');
+    });
+
+    test('isEmptyReport: empty, trigger words and filler only', () {
+      for (final s in ['', '  ', 'feedback', 'Feedback feedback', 'report', 'problem', 'send', 'bug', 'issue',
+          'um, the', 'a feedback report', 'I have a problem', 'Feed back.']) {
+        expect(VoiceFeedback.isEmptyReport(s), isTrue, reason: s);
+      }
+      for (final s in ['the map is wrong', 'test', 'kitchen', 'the feedback button is too small', 'it said left']) {
+        expect(VoiceFeedback.isEmptyReport(s), isFalse, reason: s);
+      }
+    });
+
     test('the problem before the keyword: the whole phrase', () {
       expect(VoiceFeedback.extract('the arrival came too late feedback'), 'the arrival came too late feedback');
     });
@@ -47,6 +72,11 @@ void main() {
       expect(VoiceFeedback.fromAlternatives(['kitchen', 'kitten']), isNull);
       expect(VoiceFeedback.fromAlternatives(['feedback', 'feed back the cue']), 'the cue');
       expect(VoiceFeedback.fromAlternatives(['feedback', 'kitchen']), '');
+      // The recognizer's alternatives of 'feedback' (#338): never the keyword as the text.
+      expect(VoiceFeedback.fromAlternatives(['feedback', 'feed back']), '');
+      expect(VoiceFeedback.fromAlternatives(['feedback', 'feedback feedback']), '');
+      expect(VoiceFeedback.fromAlternatives(['feedback feedback', 'feed back feedback', 'feedback report']), '');
+      expect(VoiceFeedback.fromAlternatives(['feedback', 'feedback the map is wrong']), 'the map is wrong');
     });
   });
 
@@ -149,8 +179,54 @@ void main() {
       expect(said, [VoiceFeedback.thanks]);
     });
 
+    test("'feedback feedback' or the text 'feedback' asks; only a real answer is sent (#338)", () async {
+      for (final heard in [['feedback feedback'], ['feedback', 'feedback feedback'], ['feedback', 'feed back']]) {
+        sent.clear();
+        said.clear();
+        final asked = <String>[];
+        final fb = voiceFeedback(reporter(), ask: (q) async {
+          asked.add(q);
+          return ['the map is wrong'];
+        });
+        await fb.handle(VoiceFeedback.fromAlternatives(heard)!);
+        expect(asked, ['What is the problem?'], reason: '$heard');
+        expect((jsonDecode(sent.single.body) as Map)['text'], 'the map is wrong');
+      }
+      // handle() itself: a text that is only the keyword is not sent.
+      sent.clear();
+      final asked = <String>[];
+      await voiceFeedback(reporter(), ask: (q) async {
+        asked.add(q);
+        return ['feedback feedback'];
+      }).handle('feedback');
+      expect(asked, ['What is the problem?']);
+      expect(sent, isEmpty);
+      expect(said.last, VoiceFeedback.nothing);
+    });
+
+    test("a kept report 'feedback' (older app) is never sent: send refuses it and the outbox drops it (#338)", () async {
+      final r = reporter();
+      await expectLater(r.send('feedback', source: 'voice'),
+          throwsA(isA<IssueReportException>().having((e) => e.keep, 'keep', isFalse)));
+      await expectLater(r.send('feedback feedback'), throwsA(isA<IssueReportException>()));
+      // Kept by an older build: in the preferences as is.
+      SharedPreferences.setMockInitialValues({
+        PendingReports.key: [
+          jsonEncode({'text': 'feedback', 'screen': 'Localizing', 'at': '2026-11-29T19:18:45Z', 'source': 'voice'}),
+          jsonEncode({'text': 'the map is wrong', 'screen': 'Localizing', 'at': '2026-11-29T19:18:56Z', 'source': 'voice'}),
+        ]
+      });
+      final box = ReportOutbox(reporter: () => r);
+      addTearDown(box.cancel);
+      expect(await box.flush(), isTrue);
+      expect(sent.map((q) => (jsonDecode(q.body) as Map)['text']), ['the map is wrong']);
+      expect(await box.pending.all(), isEmpty);
+      await PendingReports().add('feedback', 'x'); // never kept either
+      expect(await PendingReports().all(), isEmpty);
+    });
+
     test('never an empty report: no answer, or the keyword again, sends nothing', () async {
-      for (final answer in [<String>[], ['feedback'], ['  ']]) {
+      for (final answer in [<String>[], ['feedback'], ['  '], ['feedback feedback'], ['report'], ['um']]) {
         said.clear();
         final fb = voiceFeedback(reporter(), ask: (q) async => answer);
         await fb.handle('');

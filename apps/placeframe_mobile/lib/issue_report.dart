@@ -144,7 +144,8 @@ class IssueReporter {
   // Sends a report; returns its id. source: 'app' (the form) or 'voice' (voice feedback, #127).
   Future<String> send(String text, {String source = 'app', Uint8List? screenshot, String? screenName}) async {
     if (!available) throw const IssueReportException('No map-updater URL in Settings: the report cannot be sent');
-    if (text.trim().isEmpty) throw const IssueReportException('Say what went wrong first', keep: false);
+    // Empty, or only trigger words ('feedback'): no report (#338). keep: false, so the outbox drops such a kept report.
+    if (VoiceFeedback.isEmptyReport(text)) throw const IssueReportException('Say what went wrong first', keep: false);
     if (screenshot != null && screenshot.length > maxScreenshotBytes) screenshot = null;
     final String t;
     try {
@@ -279,7 +280,7 @@ class _IssueReportScreenState extends State<IssueReportScreen> {
 
   // Asks, listens, and puts what was said in the text field (after the text already there). With micFirst it is
   // then sent by itself after autoSendDelay.
-  Future<void> _dictate() async {
+  Future<void> _dictate({bool again = false}) async {
     final listen = _listen;
     if (listen == null || _listening || _sentId != null) return;
     _stopAutoSend();
@@ -295,9 +296,14 @@ class _IssueReportScreenState extends State<IssueReportScreen> {
     }
     if (!mounted) return;
     setState(() => _listening = false);
-    // 'feedback' alone is no report: the keyword is taken away (VoiceFeedback.extract).
-    final heard = said.isEmpty ? '' : (VoiceFeedback.fromAlternatives(said) ?? said.first).trim();
+    // 'feedback' alone is no report: the keyword is taken away (VoiceFeedback.extract). Only trigger words ('feedback
+    // feedback', 'report'): the app asks one more time (#338); nothing heard: the normal timeout, nothing is sent.
+    var heard = said.isEmpty ? '' : (VoiceFeedback.fromAlternatives(said) ?? said.first).trim();
+    if (VoiceFeedback.isEmptyReport(heard)) heard = '';
     Sim.event({'ev': 'issue_form_heard', 'text': heard});
+    if (heard.isEmpty && said.isNotEmpty && !again) {
+      return _dictate(again: true);
+    }
     if (heard.isEmpty) return _say('Nothing was heard, and nothing was sent. Type the problem, or tap Speak.');
     final before = _text.text.trim();
     _text.text = before.isEmpty ? heard : '$before $heard';
@@ -332,7 +338,7 @@ class _IssueReportScreenState extends State<IssueReportScreen> {
     _stopAutoSend();
     final r = _reporter;
     if (r == null || !r.available) return _say('Set the map-updater URL in Settings first. The report was not sent.', bad: true);
-    if (_text.text.trim().isEmpty) return _say('Write what went wrong first.', bad: true);
+    if (VoiceFeedback.isEmptyReport(_text.text)) return _say('Write what went wrong first.', bad: true);
     setState(() => _busy = true);
     final screen = widget.screenName ?? r.screen;
     final shot = _withShot ? widget.screenshot : null;
@@ -493,7 +499,7 @@ class PendingReports {
   }
 
   Future<void> add(String text, String? screen, {String source = 'voice', Uint8List? screenshot}) async {
-    if (text.trim().isEmpty) return;
+    if (VoiceFeedback.isEmptyReport(text)) return;
     final at = DateTime.now().toUtc().toIso8601String();
     String? shot;
     if (screenshot != null) {
