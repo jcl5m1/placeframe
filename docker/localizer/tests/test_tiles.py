@@ -98,19 +98,23 @@ def test_groups_from_the_folder() -> None:
 def test_localize_in_tiles_keeps_the_tile_with_the_most_inliers() -> None:
     import asyncio
 
+    from src.tiles import localize_in_tiles
+
     router = TileRouter.from_plan(plan())
-    inliers = {"b": 80, "a": 200, "c": 0}
+    # b and a see the same place (b's overlap), c another one
+    found = {"b": [(80, at(19.8, 5))], "a": [(200, at(20.0, 5))], "c": [(50, at(50, 5))]}
     asked: list[str] = []
 
     async def candidates_for(tile: str) -> list:
         asked.append(tile)
-        return [SimpleNamespace(num_inliers=inliers[tile])] if inliers.get(tile) else []
-
-    from src.tiles import localize_in_tiles
+        return [SimpleNamespace(num_inliers=n, map_from_camera=m) for n, m in found.get(tile, [])]
 
     tile, cands, tried, why = asyncio.run(localize_in_tiles(router, None, None, at(30, 5)[:3, 3], candidates_for))
     assert (tile, why, tried, asked) == ("a", "gps", ["b", "a", "c"], ["b", "a", "c"])
-    assert cands[0].num_inliers == 200
+    assert [c.num_inliers for c in cands] == [200, 50]  # all tiles' candidates, a's first; b's copy of a's place left out
     asked.clear()
-    tile, _, tried, why = asyncio.run(localize_in_tiles(router, "a", at(21, 5), None, candidates_for))
-    assert (tile, tried, why) == ("a", ["a"], "routed")  # 1 m into b: hysteresis keeps a
+    tile, cands, tried, why = asyncio.run(localize_in_tiles(router, "a", at(21, 5), None, candidates_for))
+    assert (tile, tried, why) == ("a", ["a"], "routed")  # confident, 1 m into b: hysteresis keeps a
+    assert [c.num_inliers for c in cands] == [200]
+    tile, cands, tried, why = asyncio.run(localize_in_tiles(router, "a", at(21, 5), None, candidates_for, confident=False))
+    assert (tried, why) == (["a", "b", "c"], "routed+near")  # not confident yet: the tiles near the prediction too

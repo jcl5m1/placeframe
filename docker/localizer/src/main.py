@@ -255,8 +255,12 @@ async def localize_tracked(
             tracker.predicted_map_from_camera(odom_from_camera),
             hint,
             partial(lambda tile, tracker: candidates_for(UUID(tile), tracker), tracker=tracker),
+            tracker.confident,
         )
-        results.append((UUID(tracker.tile), tracker, tracker.update(odom_from_camera, candidates), len(candidates)))
+        frame = tracker.update(odom_from_camera, candidates)
+        # The tile of the place the tracker holds now (its most probable hypothesis), with the hysteresis.
+        tracker.tile = router.choose(tracker.tile, tracker.predicted_map_from_camera(odom_from_camera, 0.0)) or tracker.tile
+        results.append((UUID(tracker.tile), tracker, frame, len(candidates)))
         log(tracker, f"group={group} tile={tracker.tile[:8]} ({why}: " + ",".join(t[:8] for t in tiles) + ")", candidates)
     id, tracker, frame, num_candidates = max(results, key=lambda r: r[1].best.probability if r[1].best else 0.0)
     best = tracker.best

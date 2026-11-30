@@ -183,13 +183,23 @@ class TileGroups:
 
 
 def tiles_to_try(
-    router: TileRouter, current: str | None, predicted: np.ndarray | None, position: np.ndarray | None
+    router: TileRouter,
+    current: str | None,
+    predicted: np.ndarray | None,
+    position: np.ndarray | None,
+    confident: bool = True,
 ) -> tuple[list[str], str]:
-    """The tiles that a tracked frame is localized against, and why: with a prediction, the routed tile; else the
-    tiles near the GPS position (at most 4); else the last tile and its neighbours; else every tile."""
+    """The tiles that a tracked frame is localized against, and why: with a prediction of a confident track, the
+    routed tile; with a prediction of a track that is not confident yet, the routed tile and the tiles near the
+    predicted position (at most 4), so that the right place can still take over when it is in another tile; without a
+    prediction, the tiles near the GPS position (at most 4); else the last tile and its neighbours; else every tile."""
     tile = router.choose(current, predicted)
     if tile is not None:
-        return [tile], "routed"
+        if confident:
+            return [tile], "routed"
+        assert predicted is not None
+        near = [t for t in router.near(np.asarray(predicted)[:3, 3]) if t != tile]
+        return [tile, *near][:MAX_FIRST_FRAME_TILES], "routed+near"
     if position is not None:
         return router.near(position), "gps"
     if current in router.cores:
@@ -204,16 +214,34 @@ def most_inliers(per_tile: dict[str, list]) -> str | None:
     return max(scored)[1] if scored else None
 
 
+SAME_CANDIDATE_M = 0.5  # candidates of two tiles closer than this are one pose (the overlap holds the same images)
+
+
+def merged_candidates(per_tile: dict[str, list], first: str) -> list:
+    """The candidates of all tried tiles (one world frame), those of `first` first; a candidate within
+    SAME_CANDIDATE_M of one kept already is left out (the same place seen in the overlap of two tiles)."""
+    out: list = []
+    for t in [first, *[t for t in per_tile if t != first]]:
+        for c in per_tile.get(t, []):
+            p = np.asarray(c.map_from_camera)[:3, 3]
+            if all(np.linalg.norm(p - np.asarray(k.map_from_camera)[:3, 3]) > SAME_CANDIDATE_M for k in out):
+                out.append(c)
+    return out
+
+
 async def localize_in_tiles(
     router: TileRouter,
     current: str | None,
     predicted: np.ndarray | None,
     position: np.ndarray | None,
     candidates_for: Callable[[str], Awaitable[list]],
+    confident: bool = True,
 ) -> tuple[str, list, list[str], str]:
-    """One tracked frame of a tiled place: the candidates of the routed tile, or of the tile with the most inliers
-    among the tiles to try. Returns (tile, its candidates, the tiles tried, why they were tried)."""
-    tiles, why = tiles_to_try(router, current, predicted, position)
+    """One tracked frame of a tiled place. The tile is the routed one, or among several tried tiles the one with the
+    most inliers. The candidates for the tracker are that tile's; when several tiles were tried, the candidates of
+    all of them (the tracker weighs the places over the next frames, as it does with the places of one map).
+    Returns (tile, candidates, the tiles tried, why they were tried)."""
+    tiles, why = tiles_to_try(router, current, predicted, position, confident)
     per_tile = {t: await candidates_for(t) for t in tiles}
     tile = most_inliers(per_tile) or current or tiles[0]
-    return tile, per_tile.get(tile, []), tiles, why
+    return tile, merged_candidates(per_tile, tile), tiles, why
