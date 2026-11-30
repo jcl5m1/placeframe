@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -25,12 +26,25 @@ import 'voice_feedback.dart';
 //   ClientLog.install()                                  keeps the last debugPrint lines and errors (in main())
 //   IssueReportScreen                                    the form (top bar button and Settings)
 //   ReportOutbox.instance                                reports that could not be sent: kept, sent again later
+//
+// A kept report keeps what was true when the user made it (#342): its time (spoken_at), the app version, the map,
+// the session id and the log lines and errors of that session. When the outbox sends it later, the report has these
+// values, plus resent: true, resent_at and the version and session that sent it (sent_by_version, sent_by_session).
+// Thus triage does not think that the installed build or its session made the report.
 
 // The last log lines and errors of this run, sent with a report.
 class ClientLog {
   static const maxLines = 200, maxErrors = 50;
   static final List<String> lines = [], errors = [];
   static bool _installed = false;
+  // This run of the app: a report carries it (session_id), and a kept report keeps the one of its own run.
+  static final String session = _newSession();
+
+  static String _newSession() {
+    final r = Random();
+    final t = DateTime.now().toUtc().toIso8601String().replaceAll(RegExp(r'[^0-9]'), '').substring(0, 14);
+    return '$t-${List.generate(6, (_) => r.nextInt(16).toRadixString(16)).join()}';
+  }
 
   static String _stamp() => DateTime.now().toIso8601String().substring(11, 23);
 
@@ -127,22 +141,45 @@ class IssueReporter {
         'dart': Platform.version.split(' ').first,
       };
 
-  // The report as the server takes it (mapper/issues.py).
-  Map<String, dynamic> body(String text, {String source = 'app', Uint8List? screenshot, String? screenName}) => {
-        'text': text,
-        'source': source,
-        'page': screenName ?? screen,
-        'url': 'app:${screenName ?? screen}',
+  // The report as the server takes it (mapper/issues.py). [kept]: a report kept on the phone and sent now by the
+  // outbox: its own time, version, map, session and log go out, not those of this run (#342).
+  Map<String, dynamic> body(String text,
+      {String source = 'app', Uint8List? screenshot, String? screenName, PendingReport? kept}) {
+    final now = DateTime.now().toUtc().toIso8601String();
+    return {
+      'text': text,
+      'source': source,
+      'page': screenName ?? screen,
+      'url': 'app:${screenName ?? screen}',
+      'client': device(),
+      if (kept == null) ...{
         'map_id': mapId,
         'version': version,
-        'client': device(),
+        'session_id': ClientLog.session,
+        'spoken_at': now,
         'log': List<String>.of(ClientLog.lines),
         'errors': List<String>.of(ClientLog.errors),
-        if (screenshot != null) 'screenshot': base64Encode(screenshot),
-      };
+      } else ...{
+        'map_id': kept.mapId,
+        // Kept by a build before #342: its version is not known; never the version of this build.
+        'version': kept.version ?? PendingReport.unknownVersion,
+        'session_id': kept.session,
+        'spoken_at': kept.at,
+        'log': kept.log ?? const <String>[],
+        'errors': kept.errors ?? const <String>[],
+        'resent': true,
+        'resent_at': now,
+        'sent_by_version': version,
+        'sent_by_session': ClientLog.session,
+      },
+      if (screenshot != null) 'screenshot': base64Encode(screenshot),
+    };
+  }
 
-  // Sends a report; returns its id. source: 'app' (the form) or 'voice' (voice feedback, #127).
-  Future<String> send(String text, {String source = 'app', Uint8List? screenshot, String? screenName}) async {
+  // Sends a report; returns its id. source: 'app' (the form) or 'voice' (voice feedback, #127). [kept]: the outbox
+  // sends a kept report (body).
+  Future<String> send(String text,
+      {String source = 'app', Uint8List? screenshot, String? screenName, PendingReport? kept}) async {
     if (!available) throw const IssueReportException('No map-updater URL in Settings: the report cannot be sent');
     // Empty, or only trigger words ('feedback'): no report (#338). keep: false, so the outbox drops such a kept report.
     if (VoiceFeedback.isEmptyReport(text)) throw const IssueReportException('Say what went wrong first', keep: false);
@@ -158,7 +195,8 @@ class IssueReporter {
       r = await _client
           .post(Uri.parse('${baseUrl()}/issues'),
               headers: {'Authorization': 'Bearer $t', 'Content-Type': 'application/json'},
-              body: jsonEncode(body(text.trim(), source: source, screenshot: screenshot, screenName: screenName)))
+              body: jsonEncode(
+                  body(text.trim(), source: source, screenshot: screenshot, screenName: screenName, kept: kept)))
           .timeout(timeout);
     } on TimeoutException {
       throw const IssueReportException('The server did not answer: the report was not sent');
@@ -181,7 +219,7 @@ class IssueReporter {
     }
     notBefore = DateTime.now().add(gap);
     final id = (jsonDecode(r.body) as Map)['id'] as String;
-    debugPrint('PF: issue report $id sent ($source, ${screenName ?? screen})');
+    debugPrint('PF: issue report $id sent ($source, ${screenName ?? screen}${kept == null ? '' : ', kept from ${kept.at}'})');
     Sim.event({'ev': 'issue_sent', 'source': source});
     return id;
   }
@@ -360,7 +398,7 @@ class _IssueReportScreenState extends State<IssueReportScreen> {
 
   // Not sent now (no network, the server's limit of one report per 30 s, ...): kept on the phone and sent later.
   Future<void> _keep(String screen, Uint8List? shot, String why, [Duration? wait]) async {
-    await _outbox.pending.add(_text.text.trim(), screen, source: 'app', screenshot: shot);
+    await _outbox.pending.add(_text.text.trim(), screen, source: 'app', screenshot: shot, mapId: _reporter?.mapId);
     _outbox.later();
     _sentId = 'kept';
     Sim.event({'ev': 'issue_kept', 'error': why});
@@ -464,15 +502,59 @@ class _IssueReportScreenState extends State<IssueReportScreen> {
   }
 }
 
+// A report kept on the phone. It keeps the values of when the user made it (#342): at (UTC, sent as spoken_at), the
+// app version, the map, the session id and the last log lines and errors of that session. Reports kept by a build
+// before #342 have only text, screen, at, source and shot (version, log, ... null).
 class PendingReport {
-  const PendingReport(this.text, this.screen, this.at, {this.source = 'voice', this.shot});
+  const PendingReport(this.text, this.screen, this.at,
+      {this.source = 'voice', this.shot, this.version, this.mapId, this.session, this.log, this.errors});
   final String text;
   final String? screen;
   final String at;
   final String source; // 'voice' or 'app' (the form)
   final String? shot; // the screenshot's file (form reports), or null
-  Map<String, dynamic> toJson() =>
-      {'text': text, 'screen': screen, 'at': at, 'source': source, if (shot != null) 'shot': shot};
+  final String? version; // IssueReporter.version when it was kept
+  final String? mapId;
+  final String? session; // ClientLog.session when it was kept
+  final List<String>? log, errors; // the last lines of that session
+
+  static const unknownVersion = 'unknown (kept by a build before #342)';
+  // The log excerpt that a kept report keeps (in the app's preferences, so not all 200 lines of 1000 characters).
+  static const logLines = 100, errorLines = 20, lineMax = 500;
+
+  static List<String> excerpt(List<String> lines, int n) => [
+        for (final l in lines.length > n ? lines.sublist(lines.length - n) : lines)
+          l.length > lineMax ? l.substring(0, lineMax) : l,
+      ];
+
+  Map<String, dynamic> toJson() => {
+        'text': text,
+        'screen': screen,
+        'at': at,
+        'source': source,
+        if (shot != null) 'shot': shot,
+        if (version != null) 'version': version,
+        if (mapId != null) 'map_id': mapId,
+        if (session != null) 'session': session,
+        if (log != null) 'log': log,
+        if (errors != null) 'errors': errors,
+      };
+
+  static List<String>? _strings(Object? v) => v is List ? [for (final x in v) '$x'] : null;
+
+  static PendingReport? fromJson(Map m) {
+    if (m case {'text': final String t, 'at': final String at}) {
+      return PendingReport(t, m['screen'] as String?, at,
+          source: m['source'] as String? ?? 'voice',
+          shot: m['shot'] as String?,
+          version: m['version'] as String?,
+          mapId: m['map_id'] as String?,
+          session: m['session'] as String?,
+          log: _strings(m['log']),
+          errors: _strings(m['errors']));
+    }
+    return null;
+  }
 
   Future<Uint8List?> screenshot() async {
     try {
@@ -492,13 +574,13 @@ class PendingReports {
     final raw = (await SharedPreferences.getInstance()).getStringList(key) ?? const [];
     return [
       for (final s in raw)
-        if (jsonDecode(s) case {'text': final String t, 'at': final String at} && final Map m)
-          PendingReport(t, m['screen'] as String?, at,
-              source: m['source'] as String? ?? 'voice', shot: m['shot'] as String?),
+        if (jsonDecode(s) case final Map m)
+          if (PendingReport.fromJson(m) case final PendingReport p) p,
     ];
   }
 
-  Future<void> add(String text, String? screen, {String source = 'voice', Uint8List? screenshot}) async {
+  // Keeps a report with the values of now: time, app version, map ([mapId], default the reporter's), session and log.
+  Future<void> add(String text, String? screen, {String source = 'voice', Uint8List? screenshot, String? mapId}) async {
     if (VoiceFeedback.isEmptyReport(text)) return;
     final at = DateTime.now().toUtc().toIso8601String();
     String? shot;
@@ -512,7 +594,15 @@ class PendingReports {
       } catch (_) {} // no folder (tests): kept without the screenshot
     }
     final prefs = await SharedPreferences.getInstance();
-    final item = jsonEncode(PendingReport(text, screen, at, source: source, shot: shot).toJson());
+    final item = jsonEncode(PendingReport(text, screen, at,
+            source: source,
+            shot: shot,
+            version: IssueReporter.version,
+            mapId: mapId ?? IssueReporter.maybe?.mapId,
+            session: ClientLog.session,
+            log: PendingReport.excerpt(ClientLog.lines, PendingReport.logLines),
+            errors: PendingReport.excerpt(ClientLog.errors, PendingReport.errorLines))
+        .toJson());
     await prefs.setStringList(key, [...prefs.getStringList(key) ?? const [], item]);
   }
 
@@ -578,8 +668,9 @@ class ReportOutbox {
       final all = await pending.all();
       for (final p in all) {
         try {
-          final id = await r.send(p.text, source: p.source, screenName: p.screen, screenshot: await p.screenshot());
-          Sim.event({'ev': 'pending_report_sent', 'id': id, 'source': p.source});
+          final id = await r.send(p.text,
+              source: p.source, screenName: p.screen, screenshot: await p.screenshot(), kept: p);
+          Sim.event({'ev': 'pending_report_sent', 'id': id, 'source': p.source, 'spoken_at': p.at});
           await pending.remove(p);
           if (all.length > 1) later(); // the next one when the server allows it
           return true;

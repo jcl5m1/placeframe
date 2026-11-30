@@ -58,6 +58,103 @@ void main() {
     expect(base64Decode(b['screenshot'] as String), [1, 2, 3]);
   });
 
+  group('kept reports keep their own time, version, map and log (#342)', () {
+    test('a new report: session id and spoken_at of now, not resent', () async {
+      final before = DateTime.now().toUtc();
+      await reporter().send('Directions stopped');
+      final b = jsonDecode(sent.single.body) as Map<String, dynamic>;
+      expect(b['session_id'], ClientLog.session);
+      expect(DateTime.parse(b['spoken_at'] as String).isBefore(before.subtract(const Duration(seconds: 1))), isFalse);
+      expect(b.containsKey('resent'), isFalse);
+      expect(b.containsKey('sent_by_version'), isFalse);
+    });
+
+    test('kept: the values of when it was made; sent later: those values, resent and the resend time', () async {
+      ClientLog.add('PF: listen_result the arrow points the wrong way');
+      ClientLog.error('StateError: old');
+      await PendingReports().add('the arrow points the wrong way', 'Localizing', mapId: 'map-old');
+      final kept = (await PendingReports().all()).single;
+      expect(kept.version, IssueReporter.version);
+      expect(kept.mapId, 'map-old');
+      expect(kept.session, ClientLog.session);
+      expect(kept.log!.last, contains('ERROR StateError: old'));
+      expect(kept.errors, hasLength(1));
+
+      // A later run: other log lines, another map.
+      ClientLog.lines.clear();
+      ClientLog.errors.clear();
+      ClientLog.add('PF: app started');
+      final r = reporter()..mapId = 'map-new';
+      final box = ReportOutbox(reporter: () => r);
+      addTearDown(box.cancel);
+      expect(await box.flush(), isTrue);
+      final b = jsonDecode(sent.single.body) as Map<String, dynamic>;
+      expect(b['text'], 'the arrow points the wrong way');
+      expect(b['spoken_at'], kept.at);
+      expect(b['map_id'], 'map-old');
+      expect(b['version'], kept.version);
+      expect(b['session_id'], kept.session);
+      expect((b['log'] as List).join('\n'), contains('listen_result'));
+      expect((b['log'] as List).join('\n'), isNot(contains('app started')));
+      expect(b['errors'], hasLength(1));
+      expect(b['resent'], isTrue);
+      expect(DateTime.parse(b['resent_at'] as String).isAfter(DateTime.parse(kept.at)), isTrue);
+      expect(b['sent_by_version'], IssueReporter.version);
+      expect(b['sent_by_session'], ClientLog.session);
+      expect(await box.pending.all(), isEmpty);
+    });
+
+    test('kept by an older build (another version and session): sent with those, not with this build', () async {
+      SharedPreferences.setMockInitialValues({
+        PendingReports.key: [
+          jsonEncode({
+            'text': 'the map is wrong', 'screen': 'Localizing', 'at': '2026-11-29T22:18:45Z', 'source': 'voice',
+            'version': '1.0.0+1 (d6a18038)', 'map_id': 'map-1', 'session': '20261129221500-abc123',
+            'log': ['14:18:40.000 PF: listen_result the map is wrong'], 'errors': <String>[],
+          }),
+        ]
+      });
+      ClientLog.add('PF: app started');
+      final box = ReportOutbox(reporter: () => reporter());
+      addTearDown(box.cancel);
+      expect(await box.flush(), isTrue);
+      final b = jsonDecode(sent.single.body) as Map<String, dynamic>;
+      expect(b['version'], '1.0.0+1 (d6a18038)');
+      expect(b['session_id'], '20261129221500-abc123');
+      expect(b['spoken_at'], '2026-11-29T22:18:45Z');
+      expect(b['log'], ['14:18:40.000 PF: listen_result the map is wrong']);
+      expect(b['resent'], isTrue);
+    });
+
+    test('kept by a build before #342 (no version, no log): version unknown, no log of this run', () async {
+      SharedPreferences.setMockInitialValues({
+        PendingReports.key: [
+          jsonEncode({'text': 'this is a test', 'screen': 'Localizing', 'at': '2026-11-29T22:18:45Z', 'source': 'voice'}),
+        ]
+      });
+      ClientLog.add('PF: app started');
+      final box = ReportOutbox(reporter: () => reporter()..mapId = 'map-new');
+      addTearDown(box.cancel);
+      expect(await box.flush(), isTrue);
+      final b = jsonDecode(sent.single.body) as Map<String, dynamic>;
+      expect(b['version'], PendingReport.unknownVersion);
+      expect(b['map_id'], isNull);
+      expect(b['session_id'], isNull);
+      expect(b['log'], isEmpty);
+      expect(b['spoken_at'], '2026-11-29T22:18:45Z');
+      expect(b['resent'], isTrue);
+      expect(b['sent_by_version'], IssueReporter.version);
+    });
+
+    test('the kept log is an excerpt: the last lines, each one short', () {
+      final lines = [for (var i = 0; i < 150; i++) 'line $i ${'x' * 600}'];
+      final e = PendingReport.excerpt(lines, PendingReport.logLines);
+      expect(e, hasLength(PendingReport.logLines));
+      expect(e.first, startsWith('line 50 '));
+      expect(e.every((l) => l.length <= PendingReport.lineMax), isTrue);
+    });
+  });
+
   test('voice feedback (#127) sends source voice, no screenshot', () async {
     await reporter().send('the voice did not hear me', source: 'voice', screenName: 'Localizing');
     final b = jsonDecode(sent.single.body) as Map<String, dynamic>;
