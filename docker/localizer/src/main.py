@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from asyncio import get_running_loop
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
@@ -36,10 +37,12 @@ from pydantic import BeforeValidator, Json
 from scipy.spatial.transform import Rotation
 
 from core.calibration import CalibrationArtifact
-from .map import Map, load_map
+from .map import MAP_MANIFESTS, Map, load_map
+from .map_cache import MapCache
 from .schemas import LoadState, Localization, TrackedLocalization
 from .settings import get_settings
-from .tracker import FrameResult, Sessions, Tracker, pose_from_quaternion, sigma
+from .tiles import TileGroups, localize_in_tiles
+from .tracker import Candidate, FrameResult, Sessions, Tracker, pose_from_quaternion, sigma
 
 RECONSTRUCTIONS_DIR = Path("/tmp/reconstructions")
 CALIBRATION_GLOBAL_PATH = Path("/etc/placeframe/calibration/global.json")
@@ -50,8 +53,19 @@ _track_executor = ThreadPoolExecutor(max_workers=int(environ.get("LOCALIZER_TRAC
 _load_lock = Lock()
 _load_state: dict[UUID, LoadState] = {}
 _load_error: dict[UUID, str] = {}
-_maps: dict[UUID, Map] = {}
+
+
+def _forget_map(key: int) -> None:
+    from .tracked import forget_map
+
+    forget_map(key)
+
+
+# Loaded maps of this process: least recently used ones dropped above LOCALIZER_MAP_CACHE_GB (map_cache.py, #295).
+_maps: MapCache[Map] = MapCache(on_free=_forget_map)
 _sessions = Sessions()
+# Tile plans of places built as tiles (fleet/tiler.py map groups, mounted with the manifests; tiles.py, #295).
+_tile_groups = TileGroups(MAP_MANIFESTS / "groups")
 
 settings = get_settings()
 s3_client = create_s3_client(
@@ -68,6 +82,7 @@ if not environ.get("CODEGEN"):
     from .localize import load_models
 
     load_models()
+    _maps.start_idle_sweep()
     pipeline_version = environ["LOCALIZER_SHA"]
     calibration = load_global_calibration(CALIBRATION_GLOBAL_PATH, pipeline_version)
     print(f"Loaded global calibration (pipeline_version={pipeline_version[:12]}…)")
@@ -92,6 +107,10 @@ def checked_load_map(id: UUID, metrics):
     except MapChanged as e:
         print(f"REFUSED: {e}")
         raise HTTPException(status_code=HTTP_409_CONFLICT, detail=str(e)) from e
+
+
+def get_map(id: UUID, metrics) -> Map:
+    return _maps.get(id, partial(checked_load_map, id, metrics))
 
 
 # Query images come from any signed-in user. Phones send JPEG, at most 1920 x 1080 so far (2,484 recorded queries,
@@ -134,13 +153,12 @@ async def localize_image(
     errors: list[str] = []
 
     for id in data.reconstruction_ids:
-        if id not in _maps:
-            _maps[id] = checked_load_map(id, data.metrics[id])
+        map = get_map(id, data.metrics[id])
 
         try:
             assert calibration is not None  # CODEGEN-guarded; runtime always has it
             result = localize_image_against_reconstruction(
-                _maps[id],
+                map,
                 data.camera_config,
                 data.axis_convention,
                 image,
@@ -170,6 +188,9 @@ class TrackedLocalizationRequest(MultipartRequestModel):
     session_id: str
     odometry_from_camera: Annotated[Json[Transform], BeforeValidator(multipart_json)]
     image: UploadFile
+    # Optional: the client's GPS position in the frame of the requested maps, JSON [x, y, z] (the tiles of a place share
+    # one frame). Without a prediction, a tiled place is localized against the tiles near it (at most 4; tiles.py).
+    position_hint: str | None = None
 
 
 # Localization of a moving client: each frame comes with its odometry pose, and a per-session multi-hypothesis
@@ -189,19 +210,19 @@ async def localize_tracked(
     if not data.reconstruction_ids:
         raise HTTPException(status_code=HTTP_422_UNPROCESSABLE_ENTITY, detail="No reconstructions to localize against")
     check_query_image(image)
-    results: list[tuple[UUID, Tracker, FrameResult, int]] = []
-    for id in data.reconstruction_ids:
-        if id not in _maps:
-            _maps[id] = checked_load_map(id, data.metrics[id])
-        tracker = _sessions.get(data.session_id, str(id))
-        assert calibration is not None  # CODEGEN-guarded; runtime always has it
+    assert calibration is not None  # CODEGEN-guarded; runtime always has it
+    hint = _position_hint(data.position_hint)
+    groups, single = _tile_groups.split([str(i) for i in data.reconstruction_ids])
+
+    async def candidates_for(id: UUID, tracker: Tracker) -> list[Candidate]:
+        map = get_map(id, data.metrics[id])
         # On a worker thread: one request's CPU work (decoding, pose estimation) overlaps another's GPU work, and
         # the server keeps answering while a frame is processed.
-        candidates = await get_running_loop().run_in_executor(
+        return await get_running_loop().run_in_executor(
             _track_executor,
             partial(
                 localize_candidates,
-                _maps[id],
+                map,
                 data.camera_config,
                 image,
                 tracker.predicted_map_from_camera(odom_from_camera),
@@ -210,12 +231,33 @@ async def localize_tracked(
                 calibration,
             ),
         )
-        results.append((id, tracker, tracker.update(odom_from_camera, candidates), len(candidates)))
+
+    def log(tracker: Tracker, label: str, candidates: list[Candidate]) -> None:
         print(
-            f"track session={data.session_id[:8]} map={str(id)[:8]} candidates="
+            f"track session={data.session_id[:8]} {label} candidates="
             + ",".join(f"{c.source}:{c.confidence:.2f}/{c.num_inliers}" for c in candidates)
             + f" best={tracker.best.probability if tracker.best else 0:.3f} hyps={len(tracker.hypotheses)}"
         )
+
+    results: list[tuple[UUID, Tracker, FrameResult, int]] = []
+    for id in (UUID(i) for i in single):
+        tracker = _sessions.get(data.session_id, str(id))
+        candidates = await candidates_for(id, tracker)
+        results.append((id, tracker, tracker.update(odom_from_camera, candidates), len(candidates)))
+        log(tracker, f"map={str(id)[:8]}", candidates)
+    # A tiled place: one tracker per session for all its tiles (one world frame); each frame is matched against the
+    # routed tile only, or, without a prediction, against the tiles near the phone, and the most inliers win.
+    for group, (router, _) in groups.items():
+        tracker = _sessions.get(data.session_id, f"group:{group}")
+        tracker.tile, candidates, tiles, why = await localize_in_tiles(
+            router,
+            tracker.tile,
+            tracker.predicted_map_from_camera(odom_from_camera),
+            hint,
+            partial(lambda tile, tracker: candidates_for(UUID(tile), tracker), tracker=tracker),
+        )
+        results.append((UUID(tracker.tile), tracker, tracker.update(odom_from_camera, candidates), len(candidates)))
+        log(tracker, f"group={group} tile={tracker.tile[:8]} ({why}: " + ",".join(t[:8] for t in tiles) + ")", candidates)
     id, tracker, frame, num_candidates = max(results, key=lambda r: r[1].best.probability if r[1].best else 0.0)
     best = tracker.best
     frame_info: _FrameInfo = {
@@ -249,6 +291,18 @@ async def localize_tracked(
         odometry_from_map=_transform(best.odom_from_map),
         **frame_info,
     )
+
+
+def _position_hint(text: str | None) -> np.ndarray | None:
+    if not text:
+        return None
+    try:
+        p = np.asarray(json.loads(text), dtype=float)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(status_code=HTTP_422_UNPROCESSABLE_ENTITY, detail="position_hint: JSON [x, y, z]") from e
+    if p.shape != (3,) or not np.isfinite(p).all():
+        raise HTTPException(status_code=HTTP_422_UNPROCESSABLE_ENTITY, detail="position_hint: JSON [x, y, z]")
+    return p
 
 
 class _FrameInfo(TypedDict):

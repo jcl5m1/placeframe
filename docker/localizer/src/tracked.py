@@ -248,3 +248,12 @@ def _map_features(map: Map, image_ids: list[int]) -> tuple[Keypoints, Descriptor
                 while len(cache) > FEATURE_CACHE_IMAGES:
                     cache.popitem(last=False)
     return (Keypoints({str(i): found[i][0] for i in image_ids}), Descriptors({str(i): found[i][1] for i in image_ids}))
+
+
+def forget_map(key: int) -> None:
+    """Drop the per-map caches of a freed map (key: id() of the map; map_cache.MapCache calls this when a dropped map
+    is freed, so a later map with the same id() does not get its features)."""
+    _gpu_descriptors.pop(key, None)
+    _geometry.pop(key, None)
+    with _feature_lock:
+        _feature_cache.pop(key, None)
