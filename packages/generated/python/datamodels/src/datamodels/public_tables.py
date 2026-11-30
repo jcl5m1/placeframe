@@ -76,6 +76,7 @@ class Tenant(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text("gen_random_uuid()"))
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text("now()"))
 
+    camera_profiles: Mapped[list["CameraProfile"]] = relationship("CameraProfile", back_populates="tenant")
     capture_sessions: Mapped[list["CaptureSession"]] = relationship("CaptureSession", back_populates="tenant")
     groups: Mapped[list["Group"]] = relationship("Group", back_populates="tenant")
     layers: Mapped[list["Layer"]] = relationship("Layer", back_populates="tenant")
@@ -134,6 +135,56 @@ class SpatialRefSy(Base):
     auth_srid: Mapped[Optional[int]] = mapped_column(Integer)
     srtext: Mapped[Optional[str]] = mapped_column(String(2048))
     proj4text: Mapped[Optional[str]] = mapped_column(String(2048))
+
+
+class CameraProfile(Base):
+    __tablename__ = "camera_profiles"
+    __table_args__ = (
+        CheckConstraint(
+            "COALESCE(array_length(distortion, 1), 0) =\nCASE model\n    WHEN 'PINHOLE'::text THEN 0\n    ELSE 4\nEND",
+            name="camera_profiles_distortion_length",
+        ),
+        CheckConstraint(
+            "model = ANY (ARRAY['PINHOLE'::text, 'OPENCV'::text, 'OPENCV_FISHEYE'::text])", name="camera_profiles_model"
+        ),
+        CheckConstraint(
+            "orientation = ANY (ARRAY['TOP_LEFT'::text, 'TOP_RIGHT'::text, 'BOTTOM_RIGHT'::text, 'BOTTOM_LEFT'::text, 'LEFT_TOP'::text, 'RIGHT_TOP'::text, 'RIGHT_BOTTOM'::text, 'LEFT_BOTTOM'::text])",
+            name="camera_profiles_orientation",
+        ),
+        CheckConstraint(
+            "rectified_hfov_deg >= 60::double precision AND rectified_hfov_deg <= 130::double precision",
+            name="camera_profiles_rectified_hfov",
+        ),
+        CheckConstraint(
+            "width > 0 AND height > 0 AND fx > 0::double precision AND fy > 0::double precision",
+            name="camera_profiles_size",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id"], ["auth.tenants.id"], ondelete="RESTRICT", name="camera_profiles_tenant_id_fkey"
+        ),
+        PrimaryKeyConstraint("id", name="camera_profiles_pkey"),
+        UniqueConstraint("tenant_id", "params_hash", name="camera_profiles_params_key"),
+        {"schema": "public"},
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, server_default=text("current_tenant()"))
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text("gen_random_uuid()"))
+    rectified_hfov_deg: Mapped[float] = mapped_column(Double(53), nullable=False)
+    fx: Mapped[float] = mapped_column(Double(53), nullable=False)
+    fy: Mapped[float] = mapped_column(Double(53), nullable=False)
+    cx: Mapped[float] = mapped_column(Double(53), nullable=False)
+    cy: Mapped[float] = mapped_column(Double(53), nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text("now()"))
+    width: Mapped[int] = mapped_column(Integer, nullable=False)
+    height: Mapped[int] = mapped_column(Integer, nullable=False)
+    distortion: Mapped[list[float]] = mapped_column(ARRAY[float](Double(53)), nullable=False)
+    orientation: Mapped[str] = mapped_column(Text, nullable=False)
+    model: Mapped[str] = mapped_column(Text, nullable=False)
+    params_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by_device_id: Mapped[Optional[uuid.UUID]] = mapped_column(Uuid)
+
+    tenant: Mapped["Tenant"] = relationship("Tenant", back_populates="camera_profiles")
 
 
 class CaptureSession(Base):

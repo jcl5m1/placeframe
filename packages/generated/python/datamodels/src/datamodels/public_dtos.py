@@ -7,6 +7,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import inspect as sa_inspect
 
 from .public_tables import (
+    CameraProfile,
     CaptureSession,
     DeviceType,
     Group,
@@ -27,6 +28,91 @@ from .public_tables import (
 
 class Model(BaseModel):
     pass
+
+
+class CameraProfileCreate(BaseModel):
+    id: UUID | None = Field(None, title="Id")
+    rectified_hfov_deg: float = Field(..., title="Rectified Hfov Deg")
+    fx: float = Field(..., title="Fx")
+    fy: float = Field(..., title="Fy")
+    cx: float = Field(..., title="Cx")
+    cy: float = Field(..., title="Cy")
+    width: int = Field(..., title="Width")
+    height: int = Field(..., title="Height")
+    distortion: list[Any] = Field(..., title="Distortion")
+    orientation: str = Field(..., title="Orientation")
+    model: str = Field(..., title="Model")
+    params_hash: str = Field(..., title="Params Hash")
+    name: str = Field(..., title="Name")
+    created_by_device_id: UUID | None = Field(None, title="Created By Device Id")
+
+
+class CameraProfileBatchCreate(BaseModel):
+    id: UUID = Field(..., title="Id")
+    rectified_hfov_deg: float = Field(..., title="Rectified Hfov Deg")
+    fx: float = Field(..., title="Fx")
+    fy: float = Field(..., title="Fy")
+    cx: float = Field(..., title="Cx")
+    cy: float = Field(..., title="Cy")
+    width: int = Field(..., title="Width")
+    height: int = Field(..., title="Height")
+    distortion: list[Any] = Field(..., title="Distortion")
+    orientation: str = Field(..., title="Orientation")
+    model: str = Field(..., title="Model")
+    params_hash: str = Field(..., title="Params Hash")
+    name: str = Field(..., title="Name")
+    created_by_device_id: UUID | None = Field(None, title="Created By Device Id")
+
+
+class CameraProfileUpdate(BaseModel):
+    rectified_hfov_deg: float | None = Field(None, title="Rectified Hfov Deg")
+    fx: float | None = Field(None, title="Fx")
+    fy: float | None = Field(None, title="Fy")
+    cx: float | None = Field(None, title="Cx")
+    cy: float | None = Field(None, title="Cy")
+    width: int | None = Field(None, title="Width")
+    height: int | None = Field(None, title="Height")
+    distortion: list[Any] | None = Field(None, title="Distortion")
+    orientation: str | None = Field(None, title="Orientation")
+    model: str | None = Field(None, title="Model")
+    params_hash: str | None = Field(None, title="Params Hash")
+    name: str | None = Field(None, title="Name")
+    created_by_device_id: UUID | None = Field(None, title="Created By Device Id")
+
+
+class CameraProfileBatchUpdate(BaseModel):
+    id: UUID = Field(..., title="Id")
+    rectified_hfov_deg: float | None = Field(None, title="Rectified Hfov Deg")
+    fx: float | None = Field(None, title="Fx")
+    fy: float | None = Field(None, title="Fy")
+    cx: float | None = Field(None, title="Cx")
+    cy: float | None = Field(None, title="Cy")
+    width: int | None = Field(None, title="Width")
+    height: int | None = Field(None, title="Height")
+    distortion: list[Any] | None = Field(None, title="Distortion")
+    orientation: str | None = Field(None, title="Orientation")
+    model: str | None = Field(None, title="Model")
+    params_hash: str | None = Field(None, title="Params Hash")
+    name: str | None = Field(None, title="Name")
+    created_by_device_id: UUID | None = Field(None, title="Created By Device Id")
+
+
+class CameraProfileRead(BaseModel):
+    id: UUID = Field(..., title="Id")
+    rectified_hfov_deg: float = Field(..., title="Rectified Hfov Deg")
+    fx: float = Field(..., title="Fx")
+    fy: float = Field(..., title="Fy")
+    cx: float = Field(..., title="Cx")
+    cy: float = Field(..., title="Cy")
+    created_at: AwareDatetime = Field(..., title="Created At")
+    width: int = Field(..., title="Width")
+    height: int = Field(..., title="Height")
+    distortion: list[Any] = Field(..., title="Distortion")
+    orientation: str = Field(..., title="Orientation")
+    model: str = Field(..., title="Model")
+    params_hash: str = Field(..., title="Params Hash")
+    name: str = Field(..., title="Name")
+    created_by_device_id: UUID | None = Field(None, title="Created By Device Id")
 
 
 class GroupCreate(BaseModel):
@@ -573,6 +659,40 @@ class ReconstructionRead(BaseModel):
     progress_total: int | None = Field(None, title="Progress Total")
     progress_attempt: int | None = Field(None, title="Progress Attempt")
     error: str | None = Field(None, title="Error")
+
+
+def camera_profile_from_dto(create: CameraProfileCreate) -> CameraProfile:
+    data = create.model_dump(exclude_unset=True, mode="json")
+    return CameraProfile(**data)
+
+
+def camera_profile_from_batch_create_dto(create: CameraProfileBatchCreate) -> CameraProfile:
+    data = create.model_dump(exclude_unset=True, mode="json")
+    return CameraProfile(**data)
+
+
+def camera_profile_from_dto_overwrite(instance: CameraProfile, create: CameraProfileCreate) -> CameraProfile:
+    for field, value in create.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
+def camera_profile_to_dto(instance: CameraProfile) -> CameraProfileRead:
+    column_keys = tuple(attr.key for attr in sa_inspect(CameraProfile).mapper.column_attrs)
+    data = {k: getattr(instance, k) for k in column_keys}
+    return CameraProfileRead.model_validate(data)
+
+
+def camera_profile_apply_dto(instance: CameraProfile, update: CameraProfileUpdate) -> CameraProfile:
+    for field, value in update.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
+def camera_profile_apply_batch_update_dto(instance: CameraProfile, update: CameraProfileBatchUpdate) -> CameraProfile:
+    for field, value in update.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
 
 
 def capture_session_from_dto(create: CaptureSessionCreate) -> CaptureSession:
