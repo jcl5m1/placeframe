@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -28,6 +29,7 @@ class Auth {
   String? _refreshToken;
   DateTime _accessExpiry = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _refreshExpiry = DateTime.fromMillisecondsSinceEpoch(0);
+  Future<void>? _refreshing;
 
   bool get loggedIn => _refreshToken != null && DateTime.now().isBefore(_refreshExpiry);
 
@@ -43,32 +45,85 @@ class Auth {
   }
 
   // idp: 'google' or 'apple' (Keycloak's provider alias).
-  Future<void> signIn(String idp) async {
-    final AuthorizationTokenResponse r;
+  // Two steps (task #301), so the screen can tell the user what happens: the provider's login in the browser
+  // (authorize), then "Signing in…" while this app exchanges the code for tokens (here, with a time limit). onStep
+  // tells the caller each step. resumed: an event each time the app comes to the front again; when the app is in
+  // front and the browser has not given an answer after [limit], the sign-in fails with a clear message (the user
+  // can try again) and does not wait for ever.
+  Future<void> signIn(String idp,
+      {void Function(SignInStep step)? onStep, Stream<void>? resumed, Duration limit = const Duration(seconds: 30)}) async {
+    onStep?.call(SignInStep.browser);
+    final AuthorizationResponse r;
     try {
-      r = await _appAuth.authorizeAndExchangeCode(AuthorizationTokenRequest(
-        config.clientId,
-        redirectUrl,
-        serviceConfiguration: AuthorizationServiceConfiguration(
-            authorizationEndpoint: config.authorizeUrl,
-            tokenEndpoint: config.tokenUrl,
-            endSessionEndpoint: config.logoutUrl),
-        scopes: const ['openid'],
-        additionalParameters: {'kc_idp_hint': idp},
-        externalUserAgent: ExternalUserAgent.ephemeralAsWebAuthenticationSession,
-      ));
+      r = await _authorize(idp, onStep, resumed, limit);
     } on FlutterAppAuthUserCancelledException {
       throw const AuthException('Sign-in was cancelled');
     } on FlutterAppAuthPlatformException catch (e) {
       throw AuthException('Sign-in failed: ${e.platformErrorDetails.errorDescription ?? e.message}');
     }
-    final now = DateTime.now();
-    await _keep(
-        access: r.accessToken!,
-        refresh: r.refreshToken,
-        accessExpiry: r.accessTokenExpirationDateTime ?? now.add(const Duration(minutes: 5)),
-        refreshSeconds: _refreshSeconds(r.tokenAdditionalParameters));
-    config.username = _claim(r.accessToken!, 'preferred_username') ?? '';
+    final code = r.authorizationCode;
+    if (code == null) throw const AuthException('Sign-in failed: the provider sent no code');
+    onStep?.call(SignInStep.exchanging);
+    try {
+      await _token({
+        'grant_type': 'authorization_code',
+        'code': code,
+        'redirect_uri': redirectUrl,
+        if (r.codeVerifier != null) 'code_verifier': r.codeVerifier!,
+      }).timeout(limit);
+    } on TimeoutException {
+      throw AuthException('Sign-in took more than ${limit.inSeconds} s: the server did not answer. Try again.');
+    } on AuthException {
+      rethrow;
+    } catch (e) {
+      throw AuthException('Sign-in failed: cannot reach the server ($e)');
+    }
+    config.username = _claim(_accessToken!, 'preferred_username') ?? '';
+  }
+
+  // The browser step. The answer usually comes when the browser sends the user back to the app. If the app is in
+  // front again but no answer comes in [limit], stop waiting.
+  Future<AuthorizationResponse> _authorize(
+      String idp, void Function(SignInStep)? onStep, Stream<void>? resumed, Duration limit) {
+    final done = Completer<AuthorizationResponse>();
+    Timer? timer;
+    StreamSubscription<void>? sub;
+    void finish() {
+      timer?.cancel();
+      sub?.cancel();
+    }
+
+    sub = resumed?.listen((_) {
+      if (done.isCompleted) return;
+      onStep?.call(SignInStep.returned);
+      timer?.cancel();
+      timer = Timer(limit, () {
+        if (done.isCompleted) return;
+        finish();
+        done.completeError(AuthException(
+            'Sign-in did not finish: no answer from the browser in ${limit.inSeconds} s. Try again.'));
+      });
+    });
+    _appAuth
+        .authorize(AuthorizationRequest(
+          config.clientId,
+          redirectUrl,
+          serviceConfiguration: AuthorizationServiceConfiguration(
+              authorizationEndpoint: config.authorizeUrl,
+              tokenEndpoint: config.tokenUrl,
+              endSessionEndpoint: config.logoutUrl),
+          scopes: const ['openid'],
+          additionalParameters: {'kc_idp_hint': idp},
+          externalUserAgent: ExternalUserAgent.ephemeralAsWebAuthenticationSession,
+        ))
+        .then((r) {
+      finish();
+      if (!done.isCompleted) done.complete(r);
+    }, onError: (Object e, StackTrace st) {
+      finish();
+      if (!done.isCompleted) done.completeError(e, st);
+    });
+    return done.future;
   }
 
   // Emulator tests only (lib/sim.dart, debug builds with PF_SIM): the test server issues a token for any name. Release
@@ -100,7 +155,11 @@ class Auth {
     final skew = const Duration(seconds: 30);
     if (_accessToken != null && DateTime.now().add(skew).isBefore(_accessExpiry)) return _accessToken!;
     if (_refreshToken != null && DateTime.now().add(skew).isBefore(_refreshExpiry)) {
-      await _token({'grant_type': 'refresh_token', 'refresh_token': _refreshToken!});
+      // One refresh at a time: requests that start together share it (two refreshes with the same refresh token
+      // can end the session when Keycloak revokes used refresh tokens).
+      final f = _refreshing ??= _token({'grant_type': 'refresh_token', 'refresh_token': _refreshToken!})
+          .whenComplete(() => _refreshing = null);
+      await f;
       return _accessToken!;
     }
     throw const AuthException('Session expired: sign in again');
@@ -113,7 +172,11 @@ class Auth {
         await logout();
         throw const AuthException('Session expired: sign in again');
       }
-      throw AuthException('Sign-in failed (${r.statusCode})');
+      String? why;
+      try {
+        why = (jsonDecode(r.body) as Map<String, dynamic>)['error_description'] as String?;
+      } catch (_) {}
+      throw AuthException('Sign-in failed (${r.statusCode}${why == null ? '' : ': $why'})');
     }
     final j = jsonDecode(r.body) as Map<String, dynamic>;
     final now = DateTime.now();
@@ -137,11 +200,6 @@ class Auth {
     }
   }
 
-  static int? _refreshSeconds(Map<String, dynamic>? extra) {
-    final v = extra?['refresh_expires_in'];
-    return v is num ? v.toInt() : v is String ? int.tryParse(v) : null;
-  }
-
   // A claim of a JWT (not verified here: the server checks the token).
   @visibleForTesting
   static String? claim(String jwt, String name) => _claim(jwt, name);
@@ -157,6 +215,10 @@ class Auth {
     }
   }
 }
+
+// The steps of a sign-in, for the sign-in screen: the provider's page in the browser; the app is in front again and
+// waits for the browser's answer; the app exchanges the code for tokens ("Signing in…").
+enum SignInStep { browser, returned, exchanging }
 
 class AuthException implements Exception {
   const AuthException(this.message);
