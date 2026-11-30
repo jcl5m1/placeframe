@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import dataclass
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from shutil import rmtree
@@ -23,7 +24,10 @@ from numpy import (
     eye,
     float32,
     float64,
+    full,
     intp,
+    ones,
+    percentile,
     savez_compressed,
     sign,
     stack,
@@ -34,7 +38,7 @@ from numpy import (
 from numpy.linalg import det, norm, svd
 from numpy.typing import NDArray  # noqa: TID251 — Phase T piece 3 follow-up migration
 from pycolmap import Camera as ColmapCamera
-from pycolmap import Database, Frame, Point3D, PosePrior, PosePriorCoordinateSystem, Reconstruction, Rigid3d, Sim3d
+from pycolmap import Database, Frame, Point3D, PosePrior, PosePriorCoordinateSystem, Reconstruction, Rigid3d, Rotation3d, Sim3d
 from pycolmap import Image as pycolmapImage
 from pycolmap._core import apply_rig_config, estimate_two_view_geometry, incremental_mapping  # noqa: PLC2701 — no public API
 from scipy.spatial.transform import Rotation
@@ -51,7 +55,7 @@ COLMAP_SFM_DIRECTORY = "sfm_model"
 #   {"mode": "incremental" | "prior_poses" | "auto", "incremental_completion": false, "reanchor_dropped": false,
 #    "ba_use_gpu": false (needs a CUDA-enabled pycolmap),
 #    "ba_global_frames_ratio": 1.1, "ba_global_points_ratio": 1.1, "ba_global_max_num_iterations": 50,
-#    "gravity_align": false, "num_threads": -1}
+#    "gravity_align": false, "num_threads": -1, "placement": "first_frame" | "all_frames"}
 # prior_poses starts every frame at its capture pose and refines with pose-prior bundle adjustment instead of
 # growing the map frame by frame; the ba_* values thin out the incremental mapper's global bundle adjustments.
 MAPPER_CONFIG_PATH = Path(os.environ.get("RECONSTRUCTOR_MAPPER_CONFIG", "/etc/placeframe/mapper.json"))
@@ -63,6 +67,20 @@ TRUSTED_PRIOR_SIGMA_M = 0.5
 # frame's levelling error tilts the whole map (3.1 deg on Fairhills, 8.1 deg on the lake house).
 # A capture whose cameras are not level (median tilt from the mean above this) is left as it is.
 GRAVITY_ALIGN_MAX_MEDIAN_TILT_DEG = 15.0
+# Placement of the map in the capture frame (SPEC decisions D1 and D3). "first_frame" (D1): the first registered frame
+# is pinned to its prior. "all_frames" (D3, task #293): a robust similarity fit to the priors of all registered frames,
+# for the tiles of a map group. A tile capture carries tile.json (fleet/tiler.py), and that selects all_frames; the
+# mapper config key "placement" sets it for every build of a host (tests).
+PLACEMENT_FIRST_FRAME = "first_frame"
+PLACEMENT_ALL_FRAMES = "all_frames"
+TILE_FILE = "tile.json"
+# The fit: frames with a residual above max(PRIOR_FIT_MIN_THRESHOLD_M, PRIOR_FIT_MEDIAN_FACTOR x median) are left out
+# and the fit is made again (3 rounds). Each frame's orientation adds 3 points at PRIOR_FIT_LEVER_M along its axes with
+# weight PRIOR_FIT_ROTATION_WEIGHT: the positions alone do not fix the roll about a straight walk.
+PRIOR_FIT_MIN_THRESHOLD_M = 0.10
+PRIOR_FIT_MEDIAN_FACTOR = 5.0
+PRIOR_FIT_LEVER_M = 1.0
+PRIOR_FIT_ROTATION_WEIGHT = 0.05
 MAPPER_BUNDLE_ADJUSTMENT_KEYS = (
     "ba_global_frames_ratio",
     "ba_global_points_ratio",
@@ -240,27 +258,38 @@ def run_colmap_reconstruction(
 
     metrics.build_reconstruction_metrics(best_reconstruction)
 
-    # Use the first frame that is registered in the best reconstruction to determine the similarity transform
-    anchor = next(_registered_frames(rigs, colmap_image_ids, best_reconstruction), None)
-    if anchor is None:
-        raise RuntimeError("Could not find anchor frame in best reconstruction")
-    anchor_frame_prior_pose, anchor_rig_from_world_transform = anchor
+    placement = _placement(images_path, mapper_config)
+    if placement == PLACEMENT_ALL_FRAMES:
+        # A tile of a map group (task #293, SPEC decision D3): a similarity fit to the priors of all registered frames.
+        # Neighbour tiles then agree at their shared frames; the single anchor put them 0.1-0.6 m apart (#110).
+        fit = prior_similarity(*_prior_correspondences(rigs, colmap_image_ids, best_reconstruction))
+        best_reconstruction.transform(Sim3d(fit.scale, Rotation3d(fit.rotation), fit.translation))
+        print(f"[mapper] placement=all_frames: {fit.inliers}/{fit.frames} frames, scale {fit.scale:.5f}, "
+              f"residual rms {fit.rms_m:.3f} m, p90 {fit.p90_m:.3f} m")
+    else:
+        # Use the first frame that is registered in the best reconstruction to determine the similarity transform
+        anchor = next(_registered_frames(rigs, colmap_image_ids, best_reconstruction), None)
+        if anchor is None:
+            raise RuntimeError("Could not find anchor frame in best reconstruction")
+        anchor_frame_prior_pose, anchor_rig_from_world_transform = anchor
 
-    # Transform the reconstruction to align with the rig coordinate system
-    best_reconstruction.transform(
-        Sim3d(
-            concatenate(
-                [
-                    anchor_frame_prior_pose.rotation @ anchor_rig_from_world_transform.rotation.matrix(),
-                    anchor_frame_prior_pose.rotation @ anchor_rig_from_world_transform.translation.reshape(3, 1)
-                    + anchor_frame_prior_pose.translation.reshape(3, 1),
-                ],
-                axis=1,
+        # Transform the reconstruction to align with the rig coordinate system
+        best_reconstruction.transform(
+            Sim3d(
+                concatenate(
+                    [
+                        anchor_frame_prior_pose.rotation @ anchor_rig_from_world_transform.rotation.matrix(),
+                        anchor_frame_prior_pose.rotation @ anchor_rig_from_world_transform.translation.reshape(3, 1)
+                        + anchor_frame_prior_pose.translation.reshape(3, 1),
+                    ],
+                    axis=1,
+                )
             )
         )
-    )
 
-    if mapper_config.get("gravity_align", False):
+    # The all-frames fit already uses the priors' vertical; a rotation about the map origin would move the tile's far
+    # side away from its neighbours.
+    if mapper_config.get("gravity_align", False) and placement != PLACEMENT_ALL_FRAMES:
         _gravity_align(best_reconstruction)
 
     # Rigid Umeyama best-fit of map centers to truth — fit not applied; only the residual is
@@ -376,6 +405,87 @@ def _gravity_align(reconstruction: Reconstruction) -> None:
     reconstruction.transform(Sim3d(concatenate([rotation, zeros((3, 1))], axis=1)))
     print(f"[mapper] gravity_align: rotated the map by {removed_deg:.2f} deg ({len(camera_down)} frames, "
           f"median frame tilt {median_tilt_deg:.2f} deg)")
+
+
+@dataclass
+class PriorFit:
+    scale: float
+    rotation: NDArray[float64]  # world_from_map
+    translation: NDArray[float64]
+    frames: int
+    inliers: int
+    rms_m: float  # residuals of the inlier frame positions
+    p90_m: float
+
+
+def _weighted_similarity(
+    source: NDArray[float64], target: NDArray[float64], weights: NDArray[float64]
+) -> tuple[float, NDArray[float64], NDArray[float64]]:
+    # Umeyama: the scale, rotation and translation that take source to target with the least weighted squared error.
+    w = weights / weights.sum()
+    source_mean, target_mean = w @ source, w @ target
+    source_c, target_c = source - source_mean, target - target_mean
+    u, singular, vt = svd((target_c * w[:, None]).T @ source_c)
+    d = array([1.0, 1.0, sign(det(u @ vt))])
+    rotation = u @ diag(d) @ vt
+    scale = float((singular * d).sum() / (w @ (source_c**2).sum(axis=1)))
+    return scale, rotation, target_mean - scale * rotation @ source_mean
+
+
+def prior_similarity(
+    prior_centres: NDArray[float64],
+    prior_rotations: NDArray[float64],
+    map_centres: NDArray[float64],
+    map_rotations: NDArray[float64],
+) -> PriorFit:
+    # world_from_map from all frames: prior_* are world_from_rig (N x 3, N x 3 x 3), map_* are map_from_rig.
+    # Positions decide; each frame's axes add 3 points of small weight, so a straight walk keeps a defined roll.
+    n = len(prior_centres)
+    if n < 3:
+        raise RuntimeError(f"Need >=3 registered frames for the all-frames placement (got {n})")
+    keep = ones(n, dtype=bool)
+    # The lever in map units needs the scale: first from the positions alone (a straight walk fixes it too).
+    scale = _weighted_similarity(map_centres, prior_centres, ones(n))[0]
+    for _ in range(4):
+        lever = PRIOR_FIT_LEVER_M / scale
+        source = concatenate([map_centres[keep]] + [map_centres[keep] + lever * map_rotations[keep][:, :, k]
+                                                    for k in range(3)])
+        target = concatenate([prior_centres[keep]] + [prior_centres[keep] + PRIOR_FIT_LEVER_M
+                                                      * prior_rotations[keep][:, :, k] for k in range(3)])
+        weights = concatenate([ones(int(keep.sum()))] + [full(int(keep.sum()), PRIOR_FIT_ROTATION_WEIGHT)] * 3)
+        scale, rotation, translation = _weighted_similarity(source, target, weights)
+        residuals = norm(scale * map_centres @ rotation.T + translation - prior_centres, axis=1)
+        threshold = max(PRIOR_FIT_MIN_THRESHOLD_M, PRIOR_FIT_MEDIAN_FACTOR * float(median(residuals)))
+        fitted = keep
+        keep = residuals <= threshold
+        if keep.sum() < 3 or (keep == fitted).all():
+            break
+    inlier = residuals[fitted]
+    return PriorFit(scale, rotation, translation, n, int(fitted.sum()), float((inlier**2).mean() ** 0.5),
+                    float(percentile(inlier, 90)))
+
+
+def _prior_correspondences(
+    rigs: dict[str, Rig], colmap_image_ids: dict[str, int], reconstruction: Reconstruction
+) -> tuple[NDArray[float64], NDArray[float64], NDArray[float64], NDArray[float64]]:
+    prior_c, prior_r, map_c, map_r = [], [], [], []
+    for transform, rig_from_world in _registered_frames(rigs, colmap_image_ids, reconstruction):
+        map_from_rig = rig_from_world.rotation.matrix().T
+        prior_c.append(transform.translation.astype(float64))
+        prior_r.append(transform.rotation.astype(float64))
+        map_c.append(-map_from_rig @ rig_from_world.translation)
+        map_r.append(map_from_rig)
+    return asarray(prior_c), asarray(prior_r), asarray(map_c), asarray(map_r)
+
+
+def _placement(capture_directory: Path, mapper_config: dict[str, Any]) -> str:
+    if (capture_directory / TILE_FILE).exists():
+        return PLACEMENT_ALL_FRAMES
+    placement = mapper_config.get("placement", PLACEMENT_FIRST_FRAME)
+    if placement not in (PLACEMENT_FIRST_FRAME, PLACEMENT_ALL_FRAMES):
+        print(f"[mapper] unknown placement {placement!r}: {PLACEMENT_FIRST_FRAME}")
+        return PLACEMENT_FIRST_FRAME
+    return placement
 
 
 def _mapper_config() -> dict[str, Any]:

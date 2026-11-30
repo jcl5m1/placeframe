@@ -153,6 +153,16 @@ The full lease state machine lives in `docker/api/src/routers/leases.py`. Worth 
 
 **Consequences:** No schema migration for new option fields. The manifest is the single source of truth for "what was requested." Trade-off: options cannot be indexed in SQL; queries like "find reconstructions with random_seed=42" require a JSONB scan. This is acceptable because options are inspected per-row, not filtered at scale.
 
+### D3 -- Tiles of a map group are placed by all their frame priors (2026-11, task #293)
+
+**Status:** accepted (amends D1 for tile builds only)
+
+**Context:** A large map is built as overlapping tiles in one world frame (insta360 `fleet/tiler.py`, research/bounded_builds.md). With D1 each tile is pinned to its own first registered frame, so two tiles put the same camera 0.1-0.6 m apart (p90, #110): the first frame's prior error becomes the whole tile's offset.
+
+**Decision:** When the capture holds `tile.json` (written by the tiler into each tile tar), the map is placed by a robust similarity fit (Umeyama, with scale) of the registered frames' COLMAP centres to their prior centres. Frames with a residual above max(0.10 m, 5 x median) are left out and the fit is made again. Each frame's orientation adds 3 low-weight points at 1 m along its axes, so a straight walk keeps a defined roll. `gravity_align` is not applied after this fit (the priors give the vertical; a rotation about the origin would move the far side of a tile). The mapper config key `placement` ("first_frame" | "all_frames") sets it for every build of a host, for tests. Every other build keeps D1. The remaining offsets at tile borders are removed after the builds by a pose graph over the tiles (insta360 `fleet/tile_graph.py`); the reconstructor does not need the other tiles.
+
+**Consequences:** Neighbour tiles agree at their shared frames to the level of their own solutions (measured in research/bounded_builds.md, #293). The truth-alignment diagnostic (`truth_alignment_*`) is unchanged. A single map keeps the D1 origin, so existing maps and their anchors do not move.
+
 ## See also
 
 - `docker/SPEC.md` -- stack-level data flow, MinIO bucket layout, lease lifecycle from the operational-debugging angle. Includes the "sfm_model/ presence means SfM completed regardless of DB status" recovery hazard documented from the operator's perspective.
