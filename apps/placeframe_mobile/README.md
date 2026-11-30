@@ -99,6 +99,36 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   point. While the walk plays or is paused part way, the view follows the yellow marker and shows the slices, map
   points and floor level within ±1 m of the walk height there. The planned route (magenta) and the points of
   interest are drawn on the level shown.
+- **Devices and Pair a device** (task #362, design: placeframe-insta360 `docs/client_api.md` sections 2.3 and 3.5):
+  pairs an embedded device (for example an ESP32-P4 board with a fisheye camera) with the user's account. The
+  phone shows a QR code and the device camera reads it. Settings > **Devices** opens the list.
+  - **The list** (`GET /devices`, active devices only): name, model, "Last seen 2 minutes ago" (or "Not seen
+    yet") and the names of the device's maps. A tap on a device opens **Rename**, **Change maps** (the map picker of
+    the app, `PATCH /devices/{id}`) and **Remove** (a confirm dialog, then `DELETE /devices/{id}`). With no devices
+    the list says "No paired devices".
+  - **Pair a device** (at the top of the list, and the voice command "pair a device"): the app asks for a code
+    (`POST /devices/pairings` with the maps that localization uses now) and shows the QR code (`qr_text`, error
+    correction M) across the full width, with the screen at full brightness and kept on. Under the QR code: the
+    8-character code in large letters and "Code is good for 4:32". The app asks the state every 2 s
+    (`GET /devices/pairings/{id}`). There is no "Allow this device?" step (user decision 11-30): the scan of the
+    code is the consent.
+  - **Paired**: the phone vibrates, and shows and says "Found. Paired: Hall camera. It localizes in Lakehouse."
+    with a large **Undo** button. **Undo** removes the device at once (`DELETE /devices/{id}`) and says "Removed:
+    Hall camera".
+  - **Expired**: "The code expired." and a **New code** button. When you leave the screen while the code waits,
+    the app cancels the code (`DELETE /devices/pairings/{id}`).
+  - **Without the screen** (blind users): every control has a TalkBack label and a hint, and is at least 88 dp
+    high. The QR code's label is "Pairing code. Hold the phone screen 15 to 30 centimetres in front of the device
+    camera." The app says each state change with its own voice, also when TalkBack is off: "Pairing code ready.
+    Hold the phone screen 15 to 30 centimetres in front of the device camera, screen to the camera. Keep it still
+    for a few seconds." While the code waits, it says a hint every 15 s ("Move the phone slowly closer to the
+    camera.", "Move the phone slowly away from the camera.", "Turn the screen to face the camera."), "One minute
+    left." and, when the device has read the code, "Found." with the paired text. The device does not tell the
+    server when it sees the QR code, so these hints come at fixed times. They are not measured.
+  - **Say the code**: says the code one character at a time, for a device that takes a typed code.
+  - The app does not log the code (no `PF:EV` event, no issue report log line has it).
+  - Errors are said and shown: "This server cannot pair devices yet." (`503`), "Too many codes. Try again later."
+    (`429`), "A map is not found. Choose the maps again." (`404`), "No connection to the server."
 - **Capture**: record frames + AR poses + the best GPS fix while walking, then upload (`POST /capture_sessions`),
   build (`POST /reconstructions`), follow the build status and create a map when it succeeds. The capture includes
   `location.json`, so Placeframe places the new map on the globe and **Nearby** finds it.
@@ -123,6 +153,8 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
 | `lib/walk_replay.dart` | Walk replay: smoothed walk height, play head, player controls |
 | `lib/voice.dart` | TTS, speech recognition, vibration (Android: `Voice.kt`) |
 | `lib/device_tests.dart` | Settings > What to test: the device tests, their steps and the result buttons |
+| `lib/devices.dart` | Devices API client, the pairing state machine and its spoken texts (pure Dart) |
+| `lib/devices_screen.dart` | Settings > Devices: the device list, Rename, Change maps, Remove, and the Pair a device screen |
 | `lib/test_guide.dart` | The spoken test guide and its bar over every tab |
 | `lib/voice_feedback.dart` | Voice feedback: the keyword match, the report, the spoken thanks, reports kept offline |
 | `lib/issue_report.dart` | Report an issue (top bar button, Settings): text, screenshot of the app, screen, map, version, device, last log lines and errors → `<map-updater>/issues` (`source` app or voice) |
