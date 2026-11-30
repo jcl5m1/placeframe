@@ -36,7 +36,8 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
     // The work item guide (#236) speaks in its own voice and never over the app (user, device test where-am-i 11-29:
     // the instructions interrupted the app): it waits until the app is silent, and the app's speech cuts it.
     TestGuide.instance.say = nav.speaker.sayGuide;
-    TestGuide.instance.sayQueued = nav.speaker.sayGuide;
+    TestGuide.instance.sayQueued = (text) => nav.speaker.sayGuide(text, key: 'guide:auto');
+    TestGuide.instance.sayConfirm = (text) => nav.speaker.sayGuide(text, key: 'guide:confirm');
     IssueReporter.speak = (text) => nav.speaker.say(Cue(nav.speaker.now, CueKind.info, text, priority: 3));
     // The guide asks for a work item's result by voice: the question first (the dialog takes the audio), then the
     // speech dialog.
@@ -300,7 +301,7 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
   // "Start localizing" (only shown when stopped). Said, as "Stop localizing" is: the user may not see the screen.
   Future<void> startByUser() async {
     _wanted = true;
-    nav.speaker.say(Cue(nav.speaker.now, CueKind.info, 'Localizing.', priority: 3));
+    nav.speaker.say(Cue(nav.speaker.now, CueKind.info, 'Localizing.', priority: 3, key: 'confirm'));
     await _ensure();
   }
 
@@ -400,7 +401,7 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (byUser) {
       status = 'Stopped. Tap Start localizing to localize again.';
-      nav.speaker.say(Cue(nav.speaker.now, CueKind.info, 'Localizing stopped.', priority: 3));
+      nav.speaker.say(Cue(nav.speaker.now, CueKind.info, 'Localizing stopped.', priority: 3, key: 'confirm'));
     }
     notifyListeners();
   }

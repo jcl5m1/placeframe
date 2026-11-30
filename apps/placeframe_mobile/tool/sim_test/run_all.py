@@ -739,10 +739,13 @@ def t_tests_card(rn: Runner):
     # guide goes to step 2 by itself, and the app's own "Position found." (or a position known already) to step 3.
     # A step done already is passed by itself; when the position is known before step 2 is said, step 3 replaces it
     # in the speech queue (same key), so either counts; both come after the long intro.
-    step2 = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith(("Step 2:", "Step 3:")), 90)
-    step3 = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith("Step 3:"), 90)
+    # Verbose speech is off by default (#321): the steps the guide goes to by itself, and "Work item stopped.", are
+    # not said; the app logs them as cue_muted.
+    said = ("cue", "cue_muted")
+    step2 = rn.log.wait(i, lambda e: e["ev"] in said and e["text"].startswith(("Step 2:", "Step 3:")), 90)
+    step3 = rn.log.wait(i, lambda e: e["ev"] in said and e["text"].startswith("Step 3:"), 90)
     stop = rn.tap_retry("Stop work item", 10)
-    stopped = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"] == "Work item stopped.", 15)
+    stopped = rn.log.wait(i, lambda e: e["ev"] in said and e["text"] == "Work item stopped.", 15)
     time.sleep(3)
     rn.record("tests_card_and_guide", [
         ("first screen: card lists the tests that need the user", bool(card and card["needed"]),

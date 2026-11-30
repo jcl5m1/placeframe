@@ -23,6 +23,8 @@ class TestGuide extends ChangeNotifier {
   // A text that does not answer a button (the next step after the app saw a step done): it waits for what is being
   // said, for example 'Starting directions to ...' (task #283). Null: [say].
   void Function(String text)? sayQueued;
+  // A confirmation of a button ('Work item stopped.'): verbose speech only. Null: [say].
+  void Function(String text)? sayConfirm;
   void Function(DeviceTest test, String? started)? onFinished;
   // Says a question, then opens the speech dialog: what the user said, best first (empty: nothing heard). Throws
   // without speech recognition. Set by the app (the directions' voice); null: no voice result, the result page opens.
@@ -69,7 +71,8 @@ class TestGuide extends ChangeNotifier {
     if (t == null || want == null || e['key'] == cueKey) return;
     final i = want.indexOf(':');
     final ev = i < 0 ? want : want.substring(0, i);
-    if (e['ev'] != ev) return;
+    // A text muted by Verbose speech off (lib/speech_level.dart) still completes a step that waits for it.
+    if ((e['ev'] == 'cue_muted' ? 'cue' : e['ev']) != ev) return;
     if (i >= 0) {
       final prefix = want.substring(i + 1).toLowerCase();
       final value = (e['text'] ?? e['name'] ?? e['label'] ?? e['source'] ?? e['certain'] ?? '').toString().toLowerCase();
@@ -222,7 +225,7 @@ class TestGuide extends ChangeNotifier {
   void stop({bool silent = false}) {
     if (test == null) return;
     _auto?.cancel();
-    if (!silent) _speak('Work item stopped.');
+    if (!silent && spoken) (sayConfirm ?? say)('Work item stopped.');
     test = null;
     step = 0;
     notifyListeners();

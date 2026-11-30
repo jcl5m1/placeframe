@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'guidance.dart';
 import 'sim.dart';
+import 'speech_level.dart';
 import 'voice_feedback.dart';
 
 // The phone's voice for spoken directions (task #43). On Android: text to speech on the navigation-guidance audio
@@ -225,7 +226,24 @@ class Speaker {
     return done.future.timeout(timeout, onTimeout: () {});
   }
 
+  // Settings > Verbose speech (lib/speech_level.dart): off, a cue whose key is verbose is not said (only logged).
+  // [verboseSetting]: read at each cue (the Settings switch works at once); null: [verbose].
+  bool verbose = false;
+  bool Function()? verboseSetting;
+  bool _muted(String key, String text) {
+    if (spoken(key, verbose: verboseSetting?.call() ?? verbose)) return false;
+    Sim.event({'ev': 'cue_muted', 'key': key, 'text': text});
+    return true;
+  }
+
   void say(Cue c) {
+    if (_muted(c.key, c.text)) {
+      if (identical(c, _awaited)) {
+        _awaitDone?.complete();
+        _awaitDone = _awaited = null;
+      }
+      return;
+    }
     // The app's own speech always wins over the work item guide: a guide text being said is cut, and said again
     // when the app is silent.
     if (_guideId != null) {
@@ -241,7 +259,9 @@ class Speaker {
   String? _guidePending, _guideText, _guideId;
   bool get silent => _currentId == null && queue.speaking == null;
 
-  void sayGuide(String text) {
+  // [key]: 'guide', or 'guide:auto' for a step the guide says by itself (verbose only).
+  void sayGuide(String text, {String key = 'guide'}) {
+    if (_muted(key, text)) return;
     _guidePending = text;
     _maybeGuide();
   }

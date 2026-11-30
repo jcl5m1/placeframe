@@ -851,6 +851,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'where you are. Only the sound level is used, on the phone; nothing is recorded or sent. A small battery '
             'cost while it listens.'),
       ),
+      // Verbose speech (lib/speech_level.dart): all the voice-over, for blind and low-vision users who want it.
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        value: c.verboseSpeech,
+        onChanged: (v) => setState(() => c.verboseSpeech = v),
+        title: const Text('Verbose speech'),
+        subtitle: const Text('Off: the app says only what you need: directions, corrections, where you are, answers '
+            'and errors. On: it also says each tracking change and how sure it is, "On route" while you walk, each work '
+            'item step, and confirmations of buttons.'),
+      ),
       Text('Server: ${c.serverUrl}\nUser: ${c.username}'),
       TextFormField(initialValue: c.realm, decoration: const InputDecoration(labelText: 'Keycloak realm'), onChanged: (v) => c.realm = v),
       TextFormField(initialValue: c.clientId, decoration: const InputDecoration(labelText: 'Client id'), onChanged: (v) => c.clientId = v),
