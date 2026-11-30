@@ -1,50 +1,78 @@
-import 'dart:convert';
-
-import 'package:shared_preferences/shared_preferences.dart';
-
 import 'issue_report.dart';
 import 'sim.dart';
 
 // Voice feedback (task #127): in any voice input of the app (Speak a destination, Points by voice, renaming a point),
 // a phrase with the keyword 'feedback' or 'report an issue' is not a destination or a name. What follows the
-// keyword (or, with nothing after it, the whole phrase) goes out as an issue report (IssueReporter, source 'voice'),
-// and the app thanks the user out loud. A report that cannot be sent is kept on the phone and sent with the next one.
+// keyword goes out as an issue report (IssueReporter, source 'voice'), and the app thanks the user out loud. With
+// nothing after the keyword ('feedback', 'I have feedback'), the app asks "What is the problem?" and sends the answer;
+// it never sends an empty report (#317). A report that cannot be sent is kept on the phone and sent later
+// (ReportOutbox, lib/issue_report.dart).
 class VoiceFeedback {
-  VoiceFeedback({required this.say, IssueReporter? Function()? reporter, PendingReports? pending})
+  VoiceFeedback(
+      {required this.say,
+      IssueReporter? Function()? reporter,
+      PendingReports? pending,
+      Future<List<String>> Function(String question)? ask,
+      ReportOutbox? outbox})
       : _reporter = reporter ?? (() => IssueReporter.maybe),
-        pending = pending ?? PendingReports();
+        _ask = ask, // ignore: prefer_initializing_formals
+        pending = pending ?? outbox?.pending ?? PendingReports(),
+        _outbox = outbox;
 
   static const thanks = 'Thank you for giving feedback to help us improve.';
   static const notSent = 'Your feedback could not be sent now. It is saved on the phone and will be sent later.';
+  static const question = IssueReporter.question;
+  static const nothing = 'No feedback was sent.';
 
   // 'feedback' (also 'feed back', 'feed-back': recognizers write it apart), 'report issue', 'report an issue',
   // 'reporting a problem', 'report a bug'.
   static final _keyword = RegExp(r'\b(?:feed[\s-]?back|report(?:ing)?\s+(?:an?\s+)?(?:issue|problem|bug))\b',
       caseSensitive: false);
   static final _lead = RegExp(r'^[\s,.:;!-]*(?:(?:is|that|about|on|for)\b[\s,:]*)?', caseSensitive: false);
+  // Words before the keyword that say nothing about the problem ('I want to give feedback').
+  static final _filler = RegExp(
+      r"\b(?:i'd|i'm|i've|i|we|have|has|got|a|an|some|my|more|give|giving|send|sending|leave|here's|here|is|there's|there|"
+      r"want|wanna|to|would|like|let|me|can|could|you|please|um|uh|ok|okay|so|and|new|quick|just|another)\b|[\s,.:;!?-]",
+      caseSensitive: false);
 
-  // The report text when [phrase] is feedback, else null.
+  // The report text when [phrase] is feedback, else null. Empty: the keyword only, the app must ask for the text.
   static String? extract(String phrase) {
     final m = _keyword.firstMatch(phrase);
     if (m == null) return null;
     final rest = phrase.substring(m.end).replaceFirst(_lead, '').trim();
-    return rest.isEmpty ? phrase.trim() : rest;
+    if (rest.isNotEmpty) return rest;
+    final before = phrase.substring(0, m.start);
+    return before.replaceAll(_filler, '').isEmpty ? '' : phrase.trim();
   }
 
-  // The first of the recognizer's alternatives that is feedback.
+  // The first of the recognizer's alternatives that is feedback with a text (else '' when one is the keyword only).
   static String? fromAlternatives(List<String> said) {
+    String? found;
     for (final s in said) {
       final text = extract(s);
-      if (text != null) return text;
+      if (text != null && text.isNotEmpty) return text;
+      found ??= text;
     }
-    return null;
+    return found;
   }
 
   final void Function(String text) say;
   final IssueReporter? Function() _reporter;
+  final Future<List<String>> Function(String question)? _ask;
   final PendingReports pending;
+  final ReportOutbox? _outbox;
+  ReportOutbox get outbox => _outbox ?? ReportOutbox.instance;
 
   Future<void> handle(String text) async {
+    if (text.trim().isEmpty) {
+      final answer = await _askText();
+      if (answer == null) {
+        Sim.event({'ev': 'voice_feedback_empty'});
+        say(nothing);
+        return;
+      }
+      text = answer;
+    }
     final reporter = _reporter();
     final screen = reporter?.screen;
     Sim.event({'ev': 'voice_feedback', 'text': text, 'screen': screen});
@@ -52,61 +80,37 @@ class VoiceFeedback {
       if (reporter == null || !reporter.available) {
         throw const IssueReportException('No map-updater URL in Settings');
       }
-      await sendPending(reporter);
+      // The new report first (the user waits for the answer); the kept ones follow, one at a time (the server takes
+      // one report per 30 s).
       final id = await reporter.send(text, source: 'voice', screenName: screen);
       Sim.event({'ev': 'voice_feedback_sent', 'id': id});
       say(thanks);
+    } on IssueReportException catch (e) {
+      if (!e.keep) return say(nothing);
+      await pending.add(text, screen);
+      Sim.event({'ev': 'voice_feedback_kept', 'error': e.toString()});
+      say(notSent);
     } on Exception catch (e) {
       await pending.add(text, screen);
       Sim.event({'ev': 'voice_feedback_kept', 'error': e.toString()});
       say(notSent);
     }
+    if ((await pending.all()).isNotEmpty) outbox.later();
   }
 
-  // Sends the kept reports, oldest first; stops at the first that fails (it stays kept). Throws that failure.
-  Future<void> sendPending([IssueReporter? reporter]) async {
-    final r = reporter ?? _reporter();
-    if (r == null || !r.available) return;
-    for (final p in await pending.all()) {
-      await r.send(p.text, source: 'voice', screenName: p.screen);
-      await pending.remove(p);
+  // "What is the problem?" and the answer; null when nothing (or only the keyword again) was said.
+  Future<String?> _askText() async {
+    final ask = _ask ?? IssueReporter.listen;
+    if (ask == null) return null;
+    Sim.event({'ev': 'voice_feedback_ask'});
+    List<String> said;
+    try {
+      said = await ask(question);
+    } catch (_) {
+      return null;
     }
-  }
-}
-
-class PendingReport {
-  const PendingReport(this.text, this.screen, this.at);
-  final String text;
-  final String? screen;
-  final String at;
-  Map<String, dynamic> toJson() => {'text': text, 'screen': screen, 'at': at};
-}
-
-// Voice reports that could not be sent, in the app's preferences.
-class PendingReports {
-  static const key = 'pf_pending_voice_reports';
-
-  Future<List<PendingReport>> all() async {
-    final raw = (await SharedPreferences.getInstance()).getStringList(key) ?? const [];
-    return [
-      for (final s in raw)
-        if (jsonDecode(s) case {'text': final String t, 'at': final String at} && final Map m)
-          PendingReport(t, m['screen'] as String?, at),
-    ];
-  }
-
-  Future<void> add(String text, String? screen) async {
-    final prefs = await SharedPreferences.getInstance();
-    final item = jsonEncode(PendingReport(text, screen, DateTime.now().toUtc().toIso8601String()).toJson());
-    await prefs.setStringList(key, [...prefs.getStringList(key) ?? const [], item]);
-  }
-
-  Future<void> remove(PendingReport p) async {
-    final prefs = await SharedPreferences.getInstance();
-    final keep = (prefs.getStringList(key) ?? const []).where((s) {
-      final m = jsonDecode(s) as Map;
-      return !(m['text'] == p.text && m['at'] == p.at);
-    }).toList();
-    await prefs.setStringList(key, keep);
+    if (said.isEmpty) return null;
+    final text = (fromAlternatives(said) ?? said.first).trim();
+    return text.isEmpty ? null : text;
   }
 }

@@ -68,9 +68,18 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   step and Stop. The start is recorded on the map-updater, so each walk is matched to its test.
 - **Voice feedback** (task #127): in any voice input (Speak a destination, Points by voice, Rename), a phrase with
   "feedback" or "report an issue" (also "feed back", "report issue", "report a problem") is not a destination or a name: what
-  follows the keyword, or the whole phrase when nothing follows, goes out as an issue report with `source` voice
+  follows the keyword goes out as an issue report with `source` voice
   (`lib/voice_feedback.dart`, through `IssueReporter`), and the app says "Thank you for giving feedback to help us
-  improve." If it cannot be sent, the app says so and keeps the report on the phone; it is sent before the next one.
+  improve." The keyword only ("feedback", "I have feedback"): the app asks "What is the problem?" and sends the
+  answer; no answer: "No feedback was sent." (never an empty report, #317).
+- **Reports not sent** (voice and the form: no network, or the server's limit of one report per 30 s, HTTP 429 with
+  Retry-After): kept on the phone (a form report with its screenshot) and sent again by themselves, oldest first and
+  one at a time: 15 s after the app starts, then when the server allows the next report, else every 2 minutes
+  (`ReportOutbox` in `lib/issue_report.dart`).
+- **Microphone first in Report an issue** (Settings switch, on by default, #317): the form says "What is the problem?"
+  and opens the speech dialog at once; 5 s after the speech ends the report is sent by itself. In these 5 s, **Edit**
+  stops the sending (change the text, then Send report; typing also stops it) and **Cancel** closes the form without
+  sending. **Speak** adds spoken text at any time; with the switch off it only fills the text.
 - **Points of interest** (task #78, for blind users): **Add a point** and **List points** below the directions
   buttons, and the points commands of the microphone. **Add a point** opens the speech
   dialog for a name, saves the point at the phone's map position (map frame x, y, z and the floor plan level) and

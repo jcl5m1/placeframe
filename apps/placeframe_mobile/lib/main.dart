@@ -851,6 +851,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'where you are. Only the sound level is used, on the phone; nothing is recorded or sent. A small battery '
             'cost while it listens.'),
       ),
+      // Microphone first in Report an issue (#317): the microphone opens with the form, sent when the speech ends.
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        value: c.feedbackMicFirst,
+        onChanged: (v) => setState(() => c.feedbackMicFirst = v),
+        title: const Text('Microphone first in Report an issue'),
+        subtitle: const Text('The microphone opens when the report form opens. The report is sent 5 seconds after '
+            'you stop speaking; tap Edit or Cancel before that.'),
+      ),
       Text('Server: ${c.serverUrl}\nUser: ${c.username}'),
       TextFormField(initialValue: c.realm, decoration: const InputDecoration(labelText: 'Keycloak realm'), onChanged: (v) => c.realm = v),
       TextFormField(initialValue: c.clientId, decoration: const InputDecoration(labelText: 'Client id'), onChanged: (v) => c.clientId = v),

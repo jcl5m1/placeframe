@@ -13,4 +13,12 @@ void main() {
     c.mapperUrl = '';
     expect(c.mapperUrl, 'https://host/mapper/api');
   });
+
+  test('report an issue by voice first (#317): on by default, kept when switched off', () async {
+    SharedPreferences.setMockInitialValues({});
+    final c = await Config.load();
+    expect(c.feedbackMicFirst, isTrue);
+    c.feedbackMicFirst = false;
+    expect((await Config.load()).feedbackMicFirst, isFalse);
+  });
 }

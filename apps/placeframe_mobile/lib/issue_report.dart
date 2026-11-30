@@ -7,8 +7,12 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'config.dart';
 import 'sim.dart';
+import 'voice_feedback.dart';
 
 // 'Report an issue' (task #126): a report goes to the map-updater (POST <mapperUrl>/issues, the same login as the
 // rest of the app), which stores it for triage (insta360 mapper/issues.py) and tells the team. A report holds the
@@ -20,6 +24,7 @@ import 'sim.dart';
 //   IssueReporter.instance.screen / mapId                what the app shows now (set by the screens)
 //   ClientLog.install()                                  keeps the last debugPrint lines and errors (in main())
 //   IssueReportScreen                                    the form (top bar button and Settings)
+//   ReportOutbox.instance                                reports that could not be sent: kept, sent again later
 
 // The last log lines and errors of this run, sent with a report.
 class ClientLog {
@@ -65,8 +70,10 @@ class ClientLog {
 }
 
 class IssueReportException implements Exception {
-  const IssueReportException(this.message);
+  const IssueReportException(this.message, {this.retryAfter, this.keep = true});
   final String message;
+  final Duration? retryAfter; // the server's limit (429, Retry-After): send again after this
+  final bool keep; // false: sending it again cannot help (an empty report)
   @override
   String toString() => message;
 }
@@ -77,11 +84,21 @@ class IssueReporter {
   // Set in main(): the map-updater URL (Config.mapperUrl) and the login's token.
   static IssueReporter? _instance;
   static IssueReporter get instance => _instance ?? (throw StateError('IssueReporter.instance is not set'));
-  static set instance(IssueReporter r) => _instance = r;
+  static set instance(IssueReporter r) {
+    _instance = r;
+    ReportOutbox.instance.later(ReportOutbox.startDelay); // reports kept from an earlier run
+  }
   static IssueReporter? get maybe => _instance; // null in tests that do not set it
   // Says a text with the app's voice (set in main: the directions' speech queue); the form thanks the user with it.
   static void Function(String text) speak = (_) {};
   static const thanks = 'Thank you for submitting feedback.';
+  // Says [question], opens the speech dialog and returns what was said (set by the Speaker, lib/voice.dart); null in
+  // tests and without the directions' voice. Used by the form (microphone first, #317) and by voice feedback.
+  static Future<List<String>> Function(String question)? listen;
+  static const question = 'What is the problem?';
+  // The server takes one report per user per 30 s (mapper/issues.py): no report goes out before this.
+  static DateTime notBefore = DateTime.fromMillisecondsSinceEpoch(0);
+  static const gap = Duration(seconds: 31);
   static bool get ready => _instance != null && _instance!.available;
 
   // Builds can carry the git commit: --dart-define=PF_GIT_COMMIT=$(git rev-parse --short=8 HEAD).
@@ -127,7 +144,7 @@ class IssueReporter {
   // Sends a report; returns its id. source: 'app' (the form) or 'voice' (voice feedback, #127).
   Future<String> send(String text, {String source = 'app', Uint8List? screenshot, String? screenName}) async {
     if (!available) throw const IssueReportException('No map-updater URL in Settings: the report cannot be sent');
-    if (text.trim().isEmpty) throw const IssueReportException('Say what went wrong first');
+    if (text.trim().isEmpty) throw const IssueReportException('Say what went wrong first', keep: false);
     if (screenshot != null && screenshot.length > maxScreenshotBytes) screenshot = null;
     final String t;
     try {
@@ -152,8 +169,16 @@ class IssueReporter {
       try {
         why = (jsonDecode(r.body) as Map)['detail']?.toString() ?? why;
       } catch (_) {}
-      throw IssueReportException(r.statusCode == 429 ? 'Too many reports: wait a while' : 'Not sent: $why');
+      if (r.statusCode == 429) {
+        // The server's text says how long to wait ("Please wait 20 s, then send your report again.").
+        final secs = int.tryParse(r.headers['retry-after'] ?? '') ?? gap.inSeconds;
+        final wait = Duration(seconds: secs.clamp(1, 3600));
+        notBefore = DateTime.now().add(wait);
+        throw IssueReportException(why.startsWith('error ') ? 'Too many reports: wait $secs s' : why, retryAfter: wait);
+      }
+      throw IssueReportException('Not sent: $why');
     }
+    notBefore = DateTime.now().add(gap);
     final id = (jsonDecode(r.body) as Map)['id'] as String;
     debugPrint('PF: issue report $id sent ($source, ${screenName ?? screen})');
     Sim.event({'ev': 'issue_sent', 'source': source});
@@ -178,12 +203,20 @@ class IssueReporter {
   }
 }
 
-// Opens the form: takes the screenshot of the screen under it first.
+// Opens the form: takes the screenshot of the screen under it first. With "Microphone first in Report an issue"
+// (Config.feedbackMicFirst, #317) the form opens the microphone at once.
 Future<void> openIssueReport(BuildContext context, {String? screenName}) async {
   final shot = await IssueReporter.screenshot();
+  bool micFirst = false;
+  try {
+    micFirst = (await Config.load()).feedbackMicFirst && IssueReporter.listen != null;
+  } catch (_) {}
   if (!context.mounted) return;
   await Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => IssueReportScreen(screenshot: shot, screenName: screenName ?? (IssueReporter.ready ? IssueReporter.instance.screen : null))));
+      builder: (_) => IssueReportScreen(
+          screenshot: shot,
+          micFirst: micFirst,
+          screenName: screenName ?? (IssueReporter.ready ? IssueReporter.instance.screen : null))));
 }
 
 // The top bar button: an icon with a label for TalkBack.
@@ -198,11 +231,20 @@ class ReportIssueButton extends StatelessWidget {
       onPressed: () => openIssueReport(context, screenName: screenName));
 }
 
+// The form. With micFirst (#317): the app asks "What is the problem?", the speech dialog opens, and what was said is
+// sent 5 s after the speech ends; in these 5 s, Edit stops the sending (the text can be changed, then Send report),
+// and Cancel closes the form without sending. "Speak" adds more spoken text at any time.
 class IssueReportScreen extends StatefulWidget {
-  const IssueReportScreen({super.key, this.screenshot, this.screenName, this.reporter});
+  const IssueReportScreen(
+      {super.key, this.screenshot, this.screenName, this.reporter, this.micFirst = false, this.listen, this.outbox});
   final Uint8List? screenshot;
   final String? screenName;
   final IssueReporter? reporter; // tests; default IssueReporter.instance
+  final bool micFirst;
+  final Future<List<String>> Function(String question)? listen; // tests; default IssueReporter.listen
+  final ReportOutbox? outbox; // tests; default ReportOutbox.instance
+
+  static const autoSendDelay = Duration(seconds: 5);
 
   @override
   State<IssueReportScreen> createState() => _IssueReportScreenState();
@@ -210,48 +252,133 @@ class IssueReportScreen extends StatefulWidget {
 
 class _IssueReportScreenState extends State<IssueReportScreen> {
   final _text = TextEditingController();
-  bool _withShot = true, _busy = false;
+  final _focus = FocusNode();
+  bool _withShot = true, _busy = false, _listening = false;
   String? _status, _sentId;
   bool _bad = false;
+  Timer? _autoSend;
 
   IssueReporter? get _reporter => widget.reporter ?? (IssueReporter.ready ? IssueReporter.instance : null);
+  Future<List<String>> Function(String question)? get _listen => widget.listen ?? IssueReporter.listen;
+  ReportOutbox get _outbox => widget.outbox ?? ReportOutbox.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.micFirst && _listen != null) WidgetsBinding.instance.addPostFrameCallback((_) => _dictate());
+  }
 
   // The status line is a live region: TalkBack reads each new status.
   void _say(String msg, {bool bad = false}) {
+    if (!mounted) return;
     setState(() {
       _status = msg;
       _bad = bad;
     });
   }
 
+  // Asks, listens, and puts what was said in the text field (after the text already there). With micFirst it is
+  // then sent by itself after autoSendDelay.
+  Future<void> _dictate() async {
+    final listen = _listen;
+    if (listen == null || _listening || _sentId != null) return;
+    _stopAutoSend();
+    setState(() => _listening = true);
+    _say('Listening. Say what went wrong.');
+    List<String> said;
+    try {
+      said = await listen(IssueReporter.question);
+    } catch (_) {
+      said = const [];
+      if (mounted) setState(() => _listening = false);
+      return _say('Speech recognition is not available on this phone. Type the problem.', bad: true);
+    }
+    if (!mounted) return;
+    setState(() => _listening = false);
+    // 'feedback' alone is no report: the keyword is taken away (VoiceFeedback.extract).
+    final heard = said.isEmpty ? '' : (VoiceFeedback.fromAlternatives(said) ?? said.first).trim();
+    Sim.event({'ev': 'issue_form_heard', 'text': heard});
+    if (heard.isEmpty) return _say('Nothing was heard, and nothing was sent. Type the problem, or tap Speak.');
+    final before = _text.text.trim();
+    _text.text = before.isEmpty ? heard : '$before $heard';
+    if (!widget.micFirst) return _say('Heard: $heard');
+    _say('Sending in ${IssueReportScreen.autoSendDelay.inSeconds} seconds: $heard. Tap Edit to change it, or Cancel.');
+    _autoSend = Timer(IssueReportScreen.autoSendDelay, () {
+      _autoSend = null;
+      if (mounted) _send();
+    });
+    setState(() {});
+  }
+
+  void _stopAutoSend() {
+    _autoSend?.cancel();
+    _autoSend = null;
+  }
+
+  void _edit() {
+    _stopAutoSend();
+    _say('Not sent yet. Change the text, then tap Send report.');
+    _focus.requestFocus();
+  }
+
+  void _cancel() {
+    _stopAutoSend();
+    Sim.event({'ev': 'issue_form_cancelled'});
+    IssueReporter.speak('No report was sent.');
+    Navigator.of(context).maybePop();
+  }
+
   Future<void> _send() async {
+    _stopAutoSend();
     final r = _reporter;
     if (r == null || !r.available) return _say('Set the map-updater URL in Settings first. The report was not sent.', bad: true);
     if (_text.text.trim().isEmpty) return _say('Write what went wrong first.', bad: true);
     setState(() => _busy = true);
+    final screen = widget.screenName ?? r.screen;
+    final shot = _withShot ? widget.screenshot : null;
     try {
-      final id = await r.send(_text.text,
-          screenshot: _withShot ? widget.screenshot : null, screenName: widget.screenName ?? r.screen);
+      final id = await r.send(_text.text, screenshot: shot, screenName: screen);
       _sentId = id;
       _say('Thank you. Your report was sent.');
-      // The form closes by itself and the app says thank you (user feedback 11-29).
-      IssueReporter.speak(IssueReporter.thanks);
-      if (mounted) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text(IssueReporter.thanks)));
-        Navigator.of(context).maybePop();
-      }
+      _closeWith(IssueReporter.thanks);
     } on IssueReportException catch (e) {
-      _say('$e', bad: true);
+      if (!e.keep) return _say('$e', bad: true);
+      final wait = e.retryAfter;
+      await _keep(screen, shot, wait == null ? '$e.' : 'Too many reports now.', wait);
     } catch (e) {
-      _say('Not sent: $e', bad: true);
+      await _keep(screen, shot, 'Not sent: $e.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
+  // Not sent now (no network, the server's limit of one report per 30 s, ...): kept on the phone and sent later.
+  Future<void> _keep(String screen, Uint8List? shot, String why, [Duration? wait]) async {
+    await _outbox.pending.add(_text.text.trim(), screen, source: 'app', screenshot: shot);
+    _outbox.later();
+    _sentId = 'kept';
+    Sim.event({'ev': 'issue_kept', 'error': why});
+    _say('$why The report is saved on the phone and will be sent by itself '
+        '${wait == null ? 'later' : 'in ${wait.inSeconds} s'}.', bad: true);
+    _closeWith(kept);
+  }
+
+  static const kept = 'Your report is saved on the phone and will be sent later.';
+
+  // The form closes by itself and the app says why (user feedback 11-29).
+  void _closeWith(String text) {
+    IssueReporter.speak(text);
+    if (mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(text)));
+      Navigator.of(context).maybePop();
+    }
+  }
+
   @override
   void dispose() {
+    _stopAutoSend();
     _text.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -259,19 +386,33 @@ class _IssueReportScreenState extends State<IssueReportScreen> {
   Widget build(BuildContext context) {
     final shot = widget.screenshot;
     final small = Theme.of(context).textTheme.bodySmall;
+    final waiting = _autoSend != null;
+    final canSpeak = _listen != null && _sentId == null;
     return Scaffold(
       appBar: AppBar(title: const Text('Report an issue')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
         TextField(
           controller: _text,
-          autofocus: true,
+          focusNode: _focus,
+          autofocus: !widget.micFirst, // with the microphone first, no keyboard under the speech dialog
           minLines: 4,
           maxLines: 10,
           maxLength: 5000,
           enabled: _sentId == null,
+          onChanged: (_) {
+            if (waiting) _edit(); // typing stops the sending by itself
+          },
           decoration: const InputDecoration(
               labelText: 'What went wrong? What did you expect?', border: OutlineInputBorder(), alignLabelWithHint: true),
         ),
+        if (canSpeak)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+                icon: const Icon(Icons.mic),
+                onPressed: _listening || _busy ? null : _dictate,
+                label: Text(_listening ? 'Listening…' : 'Speak')),
+          ),
         if (shot != null) ...[
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
@@ -299,14 +440,158 @@ class _IssueReportScreenState extends State<IssueReportScreen> {
               style: TextStyle(color: _bad ? Theme.of(context).colorScheme.error : Theme.of(context).colorScheme.primary)),
         ),
         const SizedBox(height: 12),
-        if (_sentId == null)
+        if (_sentId != null)
+          FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close'))
+        else if (waiting)
+          Row(children: [
+            Expanded(child: FilledButton(onPressed: _edit, child: const Text('Edit'))),
+            const SizedBox(width: 12),
+            Expanded(child: OutlinedButton(onPressed: _cancel, child: const Text('Cancel'))),
+          ])
+        else
           FilledButton.icon(
               icon: const Icon(Icons.send),
-              onPressed: _busy ? null : _send,
-              label: Text(_busy ? 'Sending…' : 'Send report'))
-        else
-          FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close')),
+              onPressed: _busy || _listening ? null : _send,
+              label: Text(_busy ? 'Sending…' : 'Send report')),
       ]),
     );
+  }
+}
+
+class PendingReport {
+  const PendingReport(this.text, this.screen, this.at, {this.source = 'voice', this.shot});
+  final String text;
+  final String? screen;
+  final String at;
+  final String source; // 'voice' or 'app' (the form)
+  final String? shot; // the screenshot's file (form reports), or null
+  Map<String, dynamic> toJson() =>
+      {'text': text, 'screen': screen, 'at': at, 'source': source, if (shot != null) 'shot': shot};
+
+  Future<Uint8List?> screenshot() async {
+    try {
+      return shot == null ? null : await File(shot!).readAsBytes();
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+// Reports that could not be sent (voice feedback and the form), in the app's preferences; a form report's screenshot
+// is a file in the app's support folder. Never an empty report.
+class PendingReports {
+  static const key = 'pf_pending_voice_reports';
+
+  Future<List<PendingReport>> all() async {
+    final raw = (await SharedPreferences.getInstance()).getStringList(key) ?? const [];
+    return [
+      for (final s in raw)
+        if (jsonDecode(s) case {'text': final String t, 'at': final String at} && final Map m)
+          PendingReport(t, m['screen'] as String?, at,
+              source: m['source'] as String? ?? 'voice', shot: m['shot'] as String?),
+    ];
+  }
+
+  Future<void> add(String text, String? screen, {String source = 'voice', Uint8List? screenshot}) async {
+    if (text.trim().isEmpty) return;
+    final at = DateTime.now().toUtc().toIso8601String();
+    String? shot;
+    if (screenshot != null) {
+      try {
+        final dir = Directory('${(await getApplicationSupportDirectory()).path}/pending_reports');
+        await dir.create(recursive: true);
+        final f = File('${dir.path}/${at.replaceAll(RegExp(r'[^0-9]'), '')}.png');
+        await f.writeAsBytes(screenshot);
+        shot = f.path;
+      } catch (_) {} // no folder (tests): kept without the screenshot
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final item = jsonEncode(PendingReport(text, screen, at, source: source, shot: shot).toJson());
+    await prefs.setStringList(key, [...prefs.getStringList(key) ?? const [], item]);
+  }
+
+  Future<void> remove(PendingReport p) async {
+    final prefs = await SharedPreferences.getInstance();
+    final keep = (prefs.getStringList(key) ?? const []).where((s) {
+      final m = jsonDecode(s) as Map;
+      return !(m['text'] == p.text && m['at'] == p.at);
+    }).toList();
+    await prefs.setStringList(key, keep);
+    if (p.shot != null) {
+      try {
+        await File(p.shot!).delete();
+      } catch (_) {}
+    }
+  }
+}
+
+// Sends the kept reports again (#317): oldest first and one at a time, never before the server allows the next report
+// (IssueReporter.notBefore: one per 30 s, and its Retry-After). It starts 15 s after the app starts and again after
+// each report; after other failures (no network) it tries every 2 minutes while reports are kept.
+class ReportOutbox {
+  ReportOutbox({PendingReports? pending, IssueReporter? Function()? reporter})
+      : pending = pending ?? PendingReports(),
+        _reporter = reporter ?? (() => IssueReporter.maybe);
+
+  static final instance = ReportOutbox();
+  static const startDelay = Duration(seconds: 15), retryDelay = Duration(minutes: 2);
+
+  final PendingReports pending;
+  final IssueReporter? Function() _reporter;
+  Timer? _timer;
+  bool _busy = false;
+  bool get scheduled => _timer != null;
+
+  // Sends the next kept report when the server allows it, or after [delay].
+  void later([Duration? delay]) {
+    final wait = IssueReporter.notBefore.difference(DateTime.now());
+    final d = delay == null || wait > delay ? (wait.isNegative ? Duration.zero : wait) : delay;
+    _timer?.cancel();
+    _timer = Timer(d, () {
+      _timer = null;
+      unawaited(flush());
+    });
+  }
+
+  void cancel() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  // Sends one kept report (if the server allows it now); true when one was sent. Plans the next try.
+  Future<bool> flush() async {
+    if (_busy) return false;
+    final r = _reporter();
+    if (r == null || !r.available) return false;
+    if (IssueReporter.notBefore.isAfter(DateTime.now())) {
+      later();
+      return false;
+    }
+    _busy = true;
+    try {
+      final all = await pending.all();
+      for (final p in all) {
+        try {
+          final id = await r.send(p.text, source: p.source, screenName: p.screen, screenshot: await p.screenshot());
+          Sim.event({'ev': 'pending_report_sent', 'id': id, 'source': p.source});
+          await pending.remove(p);
+          if (all.length > 1) later(); // the next one when the server allows it
+          return true;
+        } on IssueReportException catch (e) {
+          if (!e.keep) {
+            await pending.remove(p);
+            continue;
+          }
+          later(e.retryAfter ?? retryDelay);
+          return false;
+        } catch (_) {
+          later(retryDelay);
+          return false;
+        }
+      }
+      return false;
+    } finally {
+      _busy = false;
+    }
   }
 }

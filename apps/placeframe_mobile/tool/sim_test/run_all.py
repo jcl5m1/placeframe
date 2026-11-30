@@ -479,15 +479,20 @@ class Runner:
     def wait_certain(self, i: int, timeout: float = 60) -> dict | None:
         return self.log.wait(i, lambda e: e["ev"] == "certain" and e["certain"], timeout)
 
-    def speak_destination(self, phrase: str, label: str = "Get directions") -> None:
+    def speak_destination(self, phrase: str, delay: float = 0.3, label: str = "Get directions") -> None:
         # Voice first (tasks #285, #318): "Get directions" on the Localize tab asks where to go and listens.
+        self.speak_after(phrase, label, delay)
+
+    def speak_after(self, phrase: str, label: str | None, delay: float = 0.3) -> None:
+        """Taps [label] (None: no tap, the app opens the microphone by itself), waits until the microphone is open,
+        then says [phrase] [delay] seconds later."""
         mic = say_into_mic(phrase, self.out, write=False)
         mic_empty()  # see mic_empty: the phrase is written once the microphone is open
         self.mic_open.arm()
-        if not self.tap_retry(label):
+        if label and not self.tap_retry(label):
             raise RuntimeError(f"no {label} button")
-        if self.mic_open.opened.wait(15):
-            time.sleep(0.3)
+        if self.mic_open.opened.wait(25):
+            time.sleep(delay)
         else:
             print("no 'open audio source' in the log: the phrase is written anyway", flush=True)
         _mic(mic)
@@ -693,13 +698,13 @@ def t_poi_list(rn: Runner):
 
 
 def t_stt(rn: Runner, name: str, map_id: str, start: dict, phrase: str, expect_label: str, expect_kind: str,
-          stairs: bool = False):
+          stairs: bool = False, delay: float = 0.3):
     pois = {map_id: test_pois(map_id)}
     i = rn.launch({"mode": "follow", "map_id": map_id, "start": start}, pois)
     a = rn.speaker.offset()
     rn.wait_certain(i)
     rn.log.wait(i, lambda e: e["ev"] == "pois" and e["names"], 20)
-    rn.speak_destination(phrase)
+    rn.speak_destination(phrase, delay)
     heard = rn.log.wait(i, lambda e: e["ev"] == "listen_result", 30)
     mic_silence()
     match = rn.log.wait(i, lambda e: e["ev"] == "match", 5)
@@ -883,7 +888,73 @@ def t_startup(rn: Runner, log: Log):
     ], log.since(i), None)
 
 
+def t_feedback_only(rn: Runner):
+    """#317: 'Feedback.' alone at the destination prompt: the app asks 'What is the problem?', listens again and
+    sends the answer; never an empty report."""
+    i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}},
+                  {LAKEHOUSE: test_pois(LAKEHOUSE)})
+    a = rn.speaker.offset()
+    rn.wait_certain(i)
+    mark = len(server_log())
+    rn.speak_destination("Feedback.")
+    heard = rn.log.wait(i, lambda e: e["ev"] == "listen_result", 30)
+    mic_silence()
+    asked = rn.log.wait(i, lambda e: e["ev"] == "voice_feedback_ask", 5)
+    q = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"] == "What is the problem?", 10)
+    phrase = "The arrival message came too late."
+    j = rn.log.mark()
+    rn.speak_after(phrase, None)
+    heard2 = rn.log.wait(j, lambda e: e["ev"] == "listen_result", 30)
+    mic_silence()
+    sent = rn.log.wait(i, lambda e: e["ev"] == "voice_feedback_sent", 30)
+    thanks = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"].startswith("Thank you for giving feedback"), 10)
+    time.sleep(5)
+    ev = rn.log.since(i)
+    issues = [r["issue"] for r in server_log()[mark:] if r.get("issue")]
+    rn.record("voice_feedback_keyword_only", [
+        ("recognizer heard 'Feedback.'", bool(heard and heard["phrases"]), " | ".join(heard["phrases"]) if heard else "no result"),
+        ("app asks 'What is the problem?'", bool(asked and q), ""),
+        (f"recognizer heard the answer ('{phrase}')", bool(heard2 and heard2["phrases"]),
+         " | ".join(heard2["phrases"]) if heard2 else "no result"),
+        ("one report, with the answer (not empty, not 'feedback')",
+         len(issues) == 1 and any(w in issues[0]["text"].lower() for w in ("arrival", "message", "late")),
+         json.dumps(issues)),
+        ("thanks spoken", bool(sent and thanks), thanks["text"] if thanks else "no cue"),
+    ], ev, (a, rn.speaker.offset()))
+
+
+def t_feedback_form(rn: Runner):
+    """#317: Report an issue with 'Microphone first' (the default): the form asks, the microphone opens by itself, and
+    the report is sent 5 s after the speech ends."""
+    i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}},
+                  {LAKEHOUSE: test_pois(LAKEHOUSE)})
+    a = rn.speaker.offset()
+    rn.wait_certain(i)
+    mark = len(server_log())
+    phrase = "The stairs warning came too late."
+    rn.tap_retry("Settings", 5)  # the Report an issue button in Settings (TalkBack tap)
+    rn.speak_after(phrase, "Report an issue")
+    q = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"] == "What is the problem?", 5)
+    heard = rn.log.wait(i, lambda e: e["ev"] == "issue_form_heard", 30)
+    mic_silence()
+    early = [r["issue"] for r in server_log()[mark:] if r.get("issue")]
+    sent = rn.log.wait(i, lambda e: e["ev"] == "issue_sent" and e.get("source") == "app", 20)
+    thanks = rn.log.wait(i, lambda e: e["ev"] == "cue" and e["text"] == "Thank you for submitting feedback.", 10)
+    time.sleep(4)
+    ev = rn.log.since(i)
+    issues = [r["issue"] for r in server_log()[mark:] if r.get("issue")]
+    rn.record("feedback_form_voice_first", [
+        ("form asks 'What is the problem?' and opens the microphone", q is not None, ""),
+        (f"recognizer heard the synthetic voice ('{phrase}')", bool(heard and heard["text"]), heard["text"] if heard else "no result"),
+        ("not sent at once (5 s to edit or cancel)", not early, json.dumps(early)),
+        ("sent by itself, source app", bool(sent) and len(issues) == 1 and issues[0]["source"] == "app"
+         and any(w in issues[0]["text"].lower() for w in ("stairs", "warning", "late")), json.dumps(issues)),
+        ("thanks spoken", thanks is not None, ""),
+    ], ev, (a, rn.speaker.offset()))
+
+
 TESTS = ["startup", "session", "where_am_i", "menus_keep_tracking", "voice_help", "poi_list", "stt_room", "stt_poi", "stt_stairs",
+         "stt_late", "feedback", "feedback_only", "feedback_form",
          "walked_lakehouse",
          "walked_fairhills_stairs"]
 
@@ -906,6 +977,11 @@ def run_tests(rn: Runner, log: Log, only: set[str] | None):
         ("stt_stairs", lambda: t_stt(rn, "stt_poi_fridge_stairs_fairhills", FAIRHILLS, fh_start, "The fridge.",
                                      "fridge", "poi", stairs=True)),
         ("feedback", lambda: t_feedback(rn)),
+        ("feedback_only", lambda: t_feedback_only(rn)),
+        ("feedback_form", lambda: t_feedback_form(rn)),
+        # #317: Google's "Didn't catch that" (user 11-29): the user starts to speak 2 s after the microphone opens.
+        ("stt_late", lambda: t_stt(rn, "stt_room_bathroom_late_2s", LAKEHOUSE, lh_start, "bathroom", "bathroom", "room",
+                                   delay=2.0)),
         ("tests_card", lambda: t_tests_card(rn)),
         ("walked_lakehouse", lambda: t_walked(rn, "walked_lakehouse_be1ef2_trip2", "lakehouse_2026-11-18_be1ef2",
                                               LAKEHOUSE, 14.4, 26.8, _goal("lakehouse_2026-11-18_be1ef2", 2),
