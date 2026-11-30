@@ -203,7 +203,7 @@ class IssueReporter {
   }
 }
 
-// Opens the form: takes the screenshot of the screen under it first. With "Report an issue by voice first"
+// Opens the form: takes the screenshot of the screen under it first. With "Microphone first in Report an issue"
 // (Config.feedbackMicFirst, #317) the form opens the microphone at once.
 Future<void> openIssueReport(BuildContext context, {String? screenName}) async {
   final shot = await IssueReporter.screenshot();

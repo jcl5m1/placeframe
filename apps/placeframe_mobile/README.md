@@ -64,7 +64,7 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   Retry-After): kept on the phone (a form report with its screenshot) and sent again by themselves, oldest first and
   one at a time: 15 s after the app starts, then when the server allows the next report, else every 2 minutes
   (`ReportOutbox` in `lib/issue_report.dart`).
-- **Report an issue by voice first** (Settings switch, on by default, #317): the form says "What is the problem?"
+- **Microphone first in Report an issue** (Settings switch, on by default, #317): the form says "What is the problem?"
   and opens the speech dialog at once; 5 s after the speech ends the report is sent by itself. In these 5 s, **Edit**
   stops the sending (change the text, then Send report; typing also stops it) and **Cancel** closes the form without
   sending. **Speak** adds spoken text at any time; with the switch off it only fills the text.

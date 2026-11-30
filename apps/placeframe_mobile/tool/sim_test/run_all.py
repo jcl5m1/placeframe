@@ -878,7 +878,7 @@ def t_feedback_only(rn: Runner):
 
 
 def t_feedback_form(rn: Runner):
-    """#317: Report an issue with 'by voice first' (the default): the form asks, the microphone opens by itself, and
+    """#317: Report an issue with 'Microphone first' (the default): the form asks, the microphone opens by itself, and
     the report is sent 5 s after the speech ends."""
     i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}},
                   {LAKEHOUSE: test_pois(LAKEHOUSE)})
