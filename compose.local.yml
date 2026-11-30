@@ -68,6 +68,9 @@ services:
     volumes:
       - ./docker/api/src/routers/localization.py:/app/docker/api/src/routers/localization.py:ro
       - ./docker/api/src/routers/leases.py:/app/docker/api/src/routers/leases.py:ro
+      # reconstructions.py — GET /reconstructions/<id>/map_bundle: the download form of a map, binary COLMAP model +
+      #   zstd (task #297; made by placeframe-insta360 ops/map_binary.py). Same file as the image's otherwise.
+      - ./docker/api/src/routers/reconstructions.py:/app/docker/api/src/routers/reconstructions.py:ro
       # On the SSD: the API must not depend on the HDD (backups/archives only; ops/backup.py archives older days).
       - /home/jcl5m1/pf_data/localization_recordings:/recordings
   reconstructor-cuda:
@@ -145,6 +148,8 @@ services:
       - ./docker/localizer/src/tracker.py:/app/docker/localizer/src/tracker.py:ro
       #  map.py — a map is loaded only when its files match the sha256 manifest of its build (task #163); the
       #           manifests are written outside MinIO by placeframe-insta360/ops/map_manifest.py.
+      #           Task #297: when the map has a download bundle listed in its derived manifest
+      #           (download/map.tar.zst, binary COLMAP model + zstd), that one file is loaded instead of the text model.
       - ./docker/localizer/src/map.py:/app/docker/localizer/src/map.py:ro
       #  localize.py, pose_gate.py — the plausibility gate (LOCALIZER_POSE_GATE above; task #160).
       - ./docker/localizer/src/localize.py:/app/docker/localizer/src/localize.py:ro

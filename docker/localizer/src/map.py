@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+import ctypes
+import ctypes.util
 import hashlib
+import io
 import json
 import os
+import shutil
+import tarfile
+import time
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,17 +55,41 @@ class Map:
 MAP_MANIFESTS = Path(os.environ.get("MAP_MANIFESTS_DIR", "/etc/placeframe/map_manifests"))
 
 
+# The download form of a map (task #297; placeframe-insta360 ops/map_binary.py): the binary COLMAP model and the
+# localizer files in one zstd tar, made once per map from the checked text files. Its sha256 is in the derived
+# manifest (<manifests>/derived/<id>.json). Without a listed bundle the text model loads as before.
+# LOCALIZER_MAP_BUNDLE=0: always the text model.
+BUNDLE_KEY = "download/map.tar.zst"
+BUNDLE_SCHEMA = "placeframe.map_bundle/1"
+BUNDLE_MEMBERS = frozenset(
+    ["bundle.json", GLOBAL_DESCRIPTORS_FILE, FEATURES_FILE, OPQ_MATRIX_FILE, PQ_QUANTIZER_FILE]
+    + [f"sfm_model/{m}.bin" for m in ("cameras", "images", "points3D", "rigs", "frames")]
+)
+USE_BUNDLE = os.environ.get("LOCALIZER_MAP_BUNDLE", "1") != "0"
+
+
 class MapChanged(Exception):
     pass
 
 
-def verify_map_files(id: UUID, files: dict[str, Path]) -> bool:
-    """files: object name under <id>/ -> local copy. True when checked, False when there is no manifest."""
+def _manifest_objects(id: UUID) -> dict[str, Any] | None:
+    """The build manifest's objects and the derived manifest's (download/), or None without a build manifest."""
     manifest_path = MAP_MANIFESTS / f"{id}.json"
     if not manifest_path.is_file():
+        return None
+    objects = dict(json.loads(manifest_path.read_text())["objects"])
+    derived = MAP_MANIFESTS / "derived" / f"{id}.json"
+    if derived.is_file():
+        objects |= {k: v for k, v in json.loads(derived.read_text())["objects"].items() if k.startswith("download/")}
+    return objects
+
+
+def verify_map_files(id: UUID, files: dict[str, Path]) -> bool:
+    """files: object name under <id>/ -> local copy. True when checked, False when there is no manifest."""
+    objects = _manifest_objects(id)
+    if objects is None:
         print(f"map {id}: no sha256 manifest yet; loaded unchecked")
         return False
-    objects = json.loads(manifest_path.read_text())["objects"]
     for rel, local in files.items():
         entry = objects.get(rel)
         h = hashlib.sha256()
@@ -72,6 +102,86 @@ def verify_map_files(id: UUID, files: dict[str, Path]) -> bool:
     return True
 
 
+class ZstdReader(io.RawIOBase):
+    """Streaming zstd decompression through the system libzstd (the image has no Python zstd module)."""
+
+    class _Buf(ctypes.Structure):
+        _fields_ = [("ptr", ctypes.c_void_p), ("size", ctypes.c_size_t), ("pos", ctypes.c_size_t)]
+
+    def __init__(self, raw: io.BufferedIOBase, chunk: int = 1 << 20) -> None:
+        super().__init__()
+        lib = ctypes.CDLL(ctypes.util.find_library("zstd") or "libzstd.so.1")
+        lib.ZSTD_createDStream.restype = ctypes.c_void_p
+        lib.ZSTD_initDStream.argtypes = [ctypes.c_void_p]
+        lib.ZSTD_initDStream.restype = ctypes.c_size_t
+        lib.ZSTD_freeDStream.argtypes = [ctypes.c_void_p]
+        lib.ZSTD_decompressStream.argtypes = [ctypes.c_void_p, ctypes.POINTER(self._Buf), ctypes.POINTER(self._Buf)]
+        lib.ZSTD_decompressStream.restype = ctypes.c_size_t
+        lib.ZSTD_isError.argtypes = [ctypes.c_size_t]
+        lib.ZSTD_isError.restype = ctypes.c_uint
+        self._lib, self._raw, self._chunk = lib, raw, chunk
+        self._ds = lib.ZSTD_createDStream()
+        if not self._ds or lib.ZSTD_isError(lib.ZSTD_initDStream(self._ds)):
+            raise OSError("zstd: cannot make a decompression stream")
+        self._src = ctypes.create_string_buffer(0)
+        self._in = self._Buf(None, 0, 0)
+        self._last = 0  # 0 after the end of a frame
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, b) -> int:  # type: ignore[override]
+        if not len(b):
+            return 0
+        dst = (ctypes.c_char * len(b)).from_buffer(b)
+        while True:
+            if self._in.pos == self._in.size:
+                data = self._raw.read(self._chunk)
+                if not data:
+                    if self._last:
+                        raise OSError("zstd: the file ends in a frame (truncated)")
+                    return 0
+                self._src = ctypes.create_string_buffer(data, len(data))
+                self._in = self._Buf(ctypes.cast(self._src, ctypes.c_void_p), len(data), 0)
+            out = self._Buf(ctypes.addressof(dst), len(b), 0)
+            ret = self._lib.ZSTD_decompressStream(self._ds, ctypes.byref(out), ctypes.byref(self._in))
+            if self._lib.ZSTD_isError(ret):
+                raise OSError(f"zstd: decompression error {ret}")
+            self._last = ret
+            if out.pos:
+                return out.pos
+
+    def close(self) -> None:
+        if getattr(self, "_ds", None):
+            self._lib.ZSTD_freeDStream(self._ds)
+            self._ds = None
+        super().close()
+
+
+def extract_bundle(id: UUID, bundle: Path, dest: Path) -> None:
+    """The bundle's files into dest. Only the known names, regular files; bundle.json must name this map."""
+    dest.mkdir(parents=True)
+    (dest / "sfm_model").mkdir()
+    seen: set[str] = set()
+    with open(bundle, "rb") as f, ZstdReader(f) as z, tarfile.open(fileobj=io.BufferedReader(z, 1 << 20), mode="r|") as tar:
+        for m in tar:
+            if m.name not in BUNDLE_MEMBERS or not m.isfile() or m.name in seen:
+                raise MapChanged(f"map {id}: unexpected bundle member {m.name!r}")
+            seen.add(m.name)
+            src = tar.extractfile(m)
+            assert src is not None
+            with open(dest / m.name, "wb") as out:
+                shutil.copyfileobj(src, out, 8 << 20)
+    meta = json.loads((dest / "bundle.json").read_text())
+    if seen != BUNDLE_MEMBERS or meta.get("schema") != BUNDLE_SCHEMA or meta.get("reconstruction_id") != str(id):
+        raise MapChanged(f"map {id}: the bundle is not a complete {BUNDLE_SCHEMA} of this map")
+
+
+def _listed_bundle(id: UUID) -> bool:
+    objects = _manifest_objects(id)
+    return bool(objects and BUNDLE_KEY in objects)
+
+
 def load_map(
     id: UUID,
     s3_client: S3Client,
@@ -79,30 +189,60 @@ def load_map(
     reconstructions_dir: Path,
     raw_metrics: ReconstructionMetrics,
 ) -> Map:
-    downloaded: dict[str, Path] = {}
-    for page in s3_client.get_paginator("list_objects_v2").paginate(Bucket=reconstruction_bucket, Prefix=f"{id}/"):
-        for obj in page.get("Contents", []):
-            key = obj["Key"]  # type: ignore
-            if not (
-                key.startswith(f"{id}/sfm_model/")
-                or key
-                in {
-                    f"{id}/{GLOBAL_DESCRIPTORS_FILE}",
-                    f"{id}/{FEATURES_FILE}",
-                    f"{id}/{OPQ_MATRIX_FILE}",
-                    f"{id}/{PQ_QUANTIZER_FILE}",
-                }
-            ):
-                continue
+    t0 = time.monotonic()
+    keys = [
+        obj["Key"]  # type: ignore
+        for page in s3_client.get_paginator("list_objects_v2").paginate(Bucket=reconstruction_bucket, Prefix=f"{id}/")
+        for obj in page.get("Contents", [])
+    ]
+    if USE_BUNDLE and f"{id}/{BUNDLE_KEY}" in keys and _listed_bundle(id):
+        # One file per process: the three localizer processes on ports 8000-8002 load maps on their own.
+        work = reconstructions_dir / f"{id}.bundle.{os.getpid()}"
+        shutil.rmtree(work, ignore_errors=True)
+        bundle = work / "map.tar.zst"
+        bundle.parent.mkdir(parents=True)
+        print(f"Downloading s3://{reconstruction_bucket}/{id}/{BUNDLE_KEY} to {bundle}")
+        s3_client.download_file(reconstruction_bucket, f"{id}/{BUNDLE_KEY}", str(bundle))
+        verify_map_files(id, {BUNDLE_KEY: bundle})
+        t1 = time.monotonic()
+        try:
+            extract_bundle(id, bundle, work / "map")
+            bundle.unlink()
+            m = _read_map(work / "map", raw_metrics)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)  # everything is in memory now
+        print(f"map {id}: loaded from the binary bundle ({bundle.name}): download {t1 - t0:.1f} s, "
+              f"extract and read {time.monotonic() - t1:.1f} s")
+        return m
 
-            local_path = reconstructions_dir / str(id) / key[len(str(id)) :].lstrip("/")
-            local_path.parent.mkdir(parents=True, exist_ok=True)
-            print(f"Downloading s3://{reconstruction_bucket}/{key} to {local_path}")
-            s3_client.download_file(reconstruction_bucket, key, str(local_path))
-            downloaded[key[len(str(id)) :].lstrip("/")] = local_path
+    downloaded: dict[str, Path] = {}
+    for key in keys:
+        if not (
+            key.startswith(f"{id}/sfm_model/")
+            or key
+            in {
+                f"{id}/{GLOBAL_DESCRIPTORS_FILE}",
+                f"{id}/{FEATURES_FILE}",
+                f"{id}/{OPQ_MATRIX_FILE}",
+                f"{id}/{PQ_QUANTIZER_FILE}",
+            }
+        ):
+            continue
+
+        local_path = reconstructions_dir / str(id) / key[len(str(id)) :].lstrip("/")
+        local_path.parent.mkdir(parents=True, exist_ok=True)
+        print(f"Downloading s3://{reconstruction_bucket}/{key} to {local_path}")
+        s3_client.download_file(reconstruction_bucket, key, str(local_path))
+        downloaded[key[len(str(id)) :].lstrip("/")] = local_path
 
     verify_map_files(id, downloaded)
-    reconstruction_path = reconstructions_dir / str(id)
+    t1 = time.monotonic()
+    m = _read_map(reconstructions_dir / str(id), raw_metrics)
+    print(f"map {id}: loaded from the text model: download {t1 - t0:.1f} s, read {time.monotonic() - t1:.1f} s")
+    return m
+
+
+def _read_map(reconstruction_path: Path, raw_metrics: ReconstructionMetrics) -> Map:
     reconstruction = Reconstruction(str(reconstruction_path / "sfm_model"))
     ordered_image_ids: list[int] = sorted(cast(Mapping[int, Any], reconstruction.images).keys())
     ordered_image_names = [reconstruction.images[image_id].name for image_id in ordered_image_ids]

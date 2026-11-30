@@ -292,6 +292,39 @@ async def get_reconstruction_frame_poses(
     )
 
 
+# The download form of a map (task #297): the binary COLMAP model and the localizer files (features, global
+# descriptors, OPQ matrix, PQ quantizer) in one zstd tar, made once per map from its text files by
+# placeframe-insta360 ops/map_binary.py (schema placeframe.map_bundle/1). Lossless, about half the size of the text
+# map. The text files stay in the bucket for the tools that read them; the other endpoints do not change.
+MAP_BUNDLE_KEY = "download/map.tar.zst"
+MAP_BUNDLE_FORMAT = "placeframe.map_bundle/1"
+
+
+@get(
+    "/{id:uuid}/map_bundle",
+    media_type="application/zstd",
+    content_encoding="binary",
+    content_media_type="application/zstd",
+)
+async def get_reconstruction_map_bundle(session: AsyncSession, id: UUID) -> Stream:
+    row = await session.get(Reconstruction, id)
+    if not row:
+        raise NotFoundException(f"Reconstruction with id {id} not found")
+    try:
+        obj = s3_client.get_object(Bucket=settings.reconstructions_bucket, Key=f"{row.id}/{MAP_BUNDLE_KEY}")
+    except s3_client.exceptions.NoSuchKey as e:
+        raise NotFoundException(f"Reconstruction {id} has no download bundle yet") from e
+    return Stream(
+        obj["Body"].iter_chunks(chunk_size=1024 * 1024),
+        media_type="application/zstd",
+        headers={
+            "Content-Length": str(obj["ContentLength"]),
+            "Content-Disposition": f'attachment; filename="{id}.map.tar.zst"',
+            "X-Map-Format": MAP_BUNDLE_FORMAT,
+        },
+    )
+
+
 router = Router(
     "/reconstructions",
     tags=["Reconstructions"],
@@ -305,5 +338,6 @@ router = Router(
         retry_reconstruction,
         get_reconstruction_points,
         get_reconstruction_frame_poses,
+        get_reconstruction_map_bundle,
     ],
 )
