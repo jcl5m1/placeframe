@@ -22,7 +22,9 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   and it goes on afterwards. A different map choice restarts it with the new maps. **Stop localizing** is at the
   very bottom of the Localize tab (an unusual request); **Start localizing** shows there only when it is stopped.
   The top bar has only Report an issue. With a server that offers tracked localization
-  (`POST /localize/track`, frames sent with their AR odometry pose and a session id), the server keeps the
+  (`POST /localize/track`, frames sent with their AR odometry pose, a session id and, when the last GPS fix is
+  younger than 60 s and better than 50 m, that fix as `position_hint`, which picks the tiles near the phone on a
+  tiled place), the server keeps the
   candidate places and returns the most probable pose; otherwise the app uses single-frame `POST /localize` and
   aligns each match to the AR odometry itself. Shows a top-down view: the map's points near the phone's height
   (`GET /reconstructions/{id}/points`), the phone's path registered to the map, and the localizations; the pose
