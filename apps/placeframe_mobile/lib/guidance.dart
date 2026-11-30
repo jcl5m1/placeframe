@@ -913,6 +913,48 @@ class LocalizationRule {
       !odometryOnly(fixAge: fixAge, walkedSinceFix: walkedSinceFix, lastFrameMissed: lastFrameMissed);
 }
 
+// Task #343: when the status turns "Odometry only", the next frame goes to the localizer at once instead of waiting
+// for the tracking rate (a query every 30 s). One extra query per transition into odometry only; two extra queries
+// are at least minGapSeconds apart (a status that flips back and forth sends no storm of queries). Any frame sent
+// while one is due serves as it. Times on the AR clock (seconds).
+class OdometryOnlyRequery {
+  static const minGapSeconds = 5.0;
+
+  bool _odometryOnly = false, _due = false;
+  double _lastExtraAt = -1e9;
+  int transitions = 0, extraQueries = 0;
+
+  // Called with each pose; true on a transition into odometry only.
+  bool observe(bool odometryOnly) {
+    final turned = odometryOnly && !_odometryOnly;
+    _odometryOnly = odometryOnly;
+    if (turned) {
+      _due = true;
+      transitions++;
+    }
+    if (!odometryOnly) _due = false;
+    return turned;
+  }
+
+  // Whether a frame at [now] must be sent although the tracking rate would skip it.
+  bool due(double now) => _due && now - _lastExtraAt >= minGapSeconds;
+
+  // A frame was sent at [now]; [extra]: it was sent only because of due().
+  void sent(double now, {required bool extra}) {
+    if (!_due) return;
+    _due = false;
+    if (extra) {
+      _lastExtraAt = now;
+      extraQueries++;
+    }
+  }
+
+  void reset() {
+    _odometryOnly = _due = false;
+    _lastExtraAt = -1e9;
+  }
+}
+
 class LocState {
   const LocState(
       {required this.known, required this.tracking, this.errorM = 0, this.probability = 0, this.fixAge, this.localized});

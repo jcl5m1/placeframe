@@ -819,7 +819,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       Text(
           'Localization rate is adaptive: every frame (at most 2 per second) until the phone is localized, then every '
           '${LocalizationSession.trackingIntervalSeconds.round()} s while the localizations agree, and every frame again after a '
-          'disagreement or an odometry jump.',
+          'disagreement, an odometry jump or a change to "Odometry only" (then one frame at once).',
           style: Theme.of(context).textTheme.bodySmall),
       const SizedBox(height: 16),
       // Help: report an issue (#126); the same as the top bar button.

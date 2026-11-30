@@ -122,6 +122,8 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
   // On a recorded 5-minute walk this sent 4x fewer queries than one per second with the same accuracy.
   bool _lastQueryAgreed = false;
   double _lastSentAt = -1e9; // AR clock seconds
+  // Turning "Odometry only" sends the next frame at once, without waiting for the tracking rate (#343).
+  final _requery = OdometryOnlyRequery();
   static const _trackingInterval = trackingIntervalSeconds, _trackingProbability = 0.95;
   // Frames come from the AR session at most this often; which of them are sent is decided above (adaptive rate).
   static const _frameIntervalSeconds = 0.5;
@@ -355,6 +357,7 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
     _missesInRow = 0;
     _lastQueryAgreed = false;
     _lastSentAt = -1e9;
+    _requery.reset();
     _sessionId = _newSessionId();
     _serverTracks = true;
     _sliceHeight = null;
@@ -500,6 +503,7 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
       _recent.clear();
       _missesInRow = 0;
       _lastQueryAgreed = false;
+      _requery.reset();
       view.reset();
       nav.arRestarted();
       previous = null;
@@ -515,6 +519,10 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
     }
     lastPose = p;
     poses++;
+    if (_requery.observe(odometryOnly)) {
+      debugPrint('PF: odometry only: the next frame is sent at once');
+      Sim.event({'ev': 'odometry_only', 't': p.timestamp, 'walked': walkedSinceFix, 'n': _requery.transitions});
+    }
     nav.session?.localized = localized;
     nav.onPose(p.timestamp, p.worldFromCamera, p.trackingOk);
     if (p.tracking != 'normal') return _changed();
@@ -540,7 +548,10 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
       return _changed();
     }
     if (_inFlight) return; // one request at a time; later frames are newer anyway
-    if (trackingMode && f.timestamp - _lastSentAt < _trackingInterval) return;
+    final extra = trackingMode && f.timestamp - _lastSentAt < _trackingInterval;
+    if (extra && !_requery.due(f.timestamp)) return;
+    _requery.sent(f.timestamp, extra: extra);
+    if (extra) Sim.event({'ev': 'odometry_only_query', 't': f.timestamp, 'n': _requery.extraQueries});
     _lastSentAt = f.timestamp;
     _inFlight = true;
     attempts++;
