@@ -76,13 +76,33 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
   double walkedSinceFix = 0;
   double fixConfidence = 0;
 
-  // 'Fix 12 s ago · 3.2 m walked · 99% sure', while the phone is localized; else the status.
+  // Task #319 (user issue 20261129-194809-739075): the tracker can stay sure of the place (99%) while no frame agrees
+  // with the map, for example in an area that the map does not cover. Then the position comes from odometry only, and
+  // the status says so. [mapConfidence]: the map-based confidence, the mean localizer confidence of the last
+  // _recentQueries frames sent (0 for a frame that did not agree).
+  static const _recentQueries = 8, _odometryOnlyMisses = 3, _odometryOnlySeconds = 10.0;
+  final List<double> _recent = [];
+  int _missesInRow = 0;
+  double get mapConfidence => _recent.isEmpty ? 0 : _recent.reduce((a, b) => a + b) / _recent.length;
+  bool get odometryOnly {
+    final now = lastPose?.timestamp, t = lastFixT;
+    return confidentAlignment != null && _missesInRow >= _odometryOnlyMisses &&
+        (t == null || now == null || now - t >= _odometryOnlySeconds);
+  }
+
+  // 'Localized · map 87% · fix 12 s ago · 3.2 m walked', or 'Odometry only · map 0% · ...' while no frame agrees
+  // (#319); else the status.
   String? get statusLine {
     final t = lastFixT, now = lastPose?.timestamp;
-    if (!(status ?? '').startsWith('Localized') || t == null || now == null) return status;
+    if (!(status ?? '').startsWith('Localized') || now == null) return status;
+    final map = 'map ${(100 * mapConfidence).round()}%';
+    final walked = '${walkedSinceFix.toStringAsFixed(1)} m walked';
+    if (t == null) return '${odometryOnly ? 'Odometry only' : 'Localized'} · $map · no map fix yet';
     final age = math.max(0, now - t).round();
-    return 'Fix ${age < 120 ? '$age s' : '${(age / 60).round()} min'} ago · '
-        '${walkedSinceFix.toStringAsFixed(1)} m walked · ${(100 * fixConfidence).round()}% sure';
+    final ago = age < 120 ? '$age s' : '${(age / 60).round()} min';
+    return odometryOnly
+        ? 'Odometry only · $map · last fix $ago ago · $walked'
+        : 'Localized · $map · fix $ago ago · $walked';
   }
   // The user wants localization on: true from the start; false after "Stop localizing". [suspended]: a capture
   // recording has the AR session; localization goes on after it.
@@ -325,6 +345,8 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
     tracked = null;
     lastFixT = null;
     walkedSinceFix = 0;
+    _recent.clear();
+    _missesInRow = 0;
     _lastQueryAgreed = false;
     _lastSentAt = -1e9;
     _sessionId = _newSessionId();
@@ -466,8 +488,8 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
       tracked = null;
       lastFixT = null;
       walkedSinceFix = 0;
-    lastFixT = null;
-    walkedSinceFix = 0;
+      _recent.clear();
+      _missesInRow = 0;
       _lastQueryAgreed = false;
       view.reset();
       nav.arRestarted();
@@ -575,6 +597,9 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
       walkedSinceFix = 0;
     }
     fixConfidence = tr.probability;
+    _recent.add(tr.frameAgreed ? (tr.frameConfidence ?? 1.0) : 0.0);
+    if (_recent.length > _recentQueries) _recent.removeAt(0);
+    _missesInRow = tr.frameAgreed ? 0 : _missesInRow + 1;
     final pct = '${(100 * tr.probability).round()}%';
     status = tr.probability >= _showProbability
         ? 'Localized · $pct'
