@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import tarfile
+import threading
 import time
 
 from dataclasses import dataclass
@@ -47,6 +48,10 @@ class Map:
     opq_matrix: OPQMatrix
     product_quantizer: ProductQuantizer
     map_metrics: RawMapMetrics
+    # The approved landmark removals of the map's ledger that this copy left out (task #330): its ledger's
+    # stamp at load time, and the number of points removed.
+    ledger_stamp: tuple | None = None
+    removed_points: int = 0
 
 
 # sha256 manifests of the maps, written outside MinIO right after each build (placeframe-insta360
@@ -70,6 +75,91 @@ USE_BUNDLE = os.environ.get("LOCALIZER_MAP_BUNDLE", "1") != "0"
 
 class MapChanged(Exception):
     pass
+
+
+# Approved landmark removals (task #330): placeframe-insta360 landmark_ledger.py (#315) keeps one ledger per map
+# version, LANDMARK_LEDGER_DIR/<map id>.json, with the reconstruction it describes ("reconstruction_id") and, after an
+# admin approves, "approved": {"points": [POINT3D_ID, ...], "by", "at"}. The ids are those of that reconstruction's
+# model (same ids in the text model and the binary bundle). A map loads without those points: the points and their
+# 2D-3D links are deleted from the model in memory (Reconstruction.delete_point3D), so retrieval and PnP do not use
+# them. An approved point whose position is not the ledger's (more than LEDGER_XYZ_M away) is kept, with a warning.
+# The ledger directory is read again at most every LEDGER_CHECK_S; a loaded map whose approved list changed is
+# loaded again (main.get_map). No ledger, or no approved list: the map loads in full, as before.
+LEDGER_DIR = Path(os.environ.get("LANDMARK_LEDGER_DIR", "/etc/placeframe/landmark_ledger"))
+LEDGER_CHECK_S = float(os.environ.get("LANDMARK_LEDGER_CHECK_S", "60"))
+LEDGER_XYZ_M = 0.01  # the ledger keeps positions in mm
+
+
+class LedgerIndex:
+    """reconstruction id -> its approved points ({POINT3D_ID: xyz}) and a stamp of the ledger file they came from."""
+
+    def __init__(self, root: Path = LEDGER_DIR, check_s: float = LEDGER_CHECK_S, clock=time.monotonic) -> None:
+        self.root, self.check_s, self._clock = root, check_s, clock
+        self._files: dict[Path, tuple[tuple[int, int], str | None, dict[int, tuple[float, float, float]]]] = {}
+        self._checked = -float("inf")
+        self._lock = threading.Lock()
+
+    def _refresh(self) -> None:
+        if self._clock() - self._checked < self.check_s:
+            return
+        self._checked = self._clock()
+        try:
+            paths = sorted(self.root.glob("*.json"))
+        except OSError:
+            paths = []
+        seen = set()
+        for path in paths:
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            seen.add(path)
+            key = (st.st_mtime_ns, st.st_size)
+            old = self._files.get(path)
+            if old is not None and old[0] == key:
+                continue
+            try:
+                led = json.loads(path.read_text())
+                rid = led.get("reconstruction_id")
+                ids = (led.get("approved") or {}).get("points") or []
+                recs = led.get("points") or {}
+                pts = {int(p): tuple(recs.get(str(int(p)), {}).get("xyz") or (float("nan"),) * 3) for p in ids}
+            except (OSError, ValueError, TypeError, AttributeError) as e:
+                print(f"landmark ledger {path.name}: not read ({e}); its approvals are not applied")
+                rid, pts = None, {}
+            self._files[path] = (key, rid, pts)  # type: ignore[assignment]
+        for path in set(self._files) - seen:
+            del self._files[path]
+
+    def approved(self, id: UUID) -> tuple[tuple | None, dict[int, tuple[float, float, float]]]:
+        """(stamp, {POINT3D_ID: xyz}) of the map's approved removals; (None, {}) when there are none."""
+        with self._lock:
+            self._refresh()
+            for path, (key, rid, pts) in self._files.items():
+                if rid == str(id) and pts:
+                    return (path.name, frozenset(pts)), pts
+        return None, {}
+
+
+ledgers = LedgerIndex()
+
+
+def remove_approved_points(reconstruction: Reconstruction, approved: Mapping[int, Any], id: object = "") -> int:
+    """Delete the approved points (and their 2D-3D links) from the model; the number of points removed."""
+    removed, moved = 0, 0
+    for pid, xyz in approved.items():
+        if not reconstruction.exists_point3D(pid):
+            continue
+        p = reconstruction.points3D[pid].xyz
+        if not all(abs(float(a) - float(b)) <= LEDGER_XYZ_M for a, b in zip(p, xyz)):
+            moved += 1
+            continue
+        reconstruction.delete_point3D(pid)
+        removed += 1
+    if approved:
+        print(f"map {id}: {removed} approved landmark removals applied (ledger lists {len(approved)}"
+              + (f"; {moved} kept: not at the ledger's position" if moved else "") + ")")
+    return removed
 
 
 def _manifest_objects(id: UUID) -> dict[str, Any] | None:
@@ -190,6 +280,7 @@ def load_map(
     raw_metrics: ReconstructionMetrics,
 ) -> Map:
     t0 = time.monotonic()
+    stamp, approved = ledgers.approved(id)
     keys = [
         obj["Key"]  # type: ignore
         for page in s3_client.get_paginator("list_objects_v2").paginate(Bucket=reconstruction_bucket, Prefix=f"{id}/")
@@ -208,7 +299,7 @@ def load_map(
         try:
             extract_bundle(id, bundle, work / "map")
             bundle.unlink()
-            m = _read_map(work / "map", raw_metrics)
+            m = _read_map(work / "map", raw_metrics, approved, stamp, id)
         finally:
             shutil.rmtree(work, ignore_errors=True)  # everything is in memory now
         print(f"map {id}: loaded from the binary bundle ({bundle.name}): download {t1 - t0:.1f} s, "
@@ -237,13 +328,20 @@ def load_map(
 
     verify_map_files(id, downloaded)
     t1 = time.monotonic()
-    m = _read_map(reconstructions_dir / str(id), raw_metrics)
+    m = _read_map(reconstructions_dir / str(id), raw_metrics, approved, stamp, id)
     print(f"map {id}: loaded from the text model: download {t1 - t0:.1f} s, read {time.monotonic() - t1:.1f} s")
     return m
 
 
-def _read_map(reconstruction_path: Path, raw_metrics: ReconstructionMetrics) -> Map:
+def _read_map(
+    reconstruction_path: Path,
+    raw_metrics: ReconstructionMetrics,
+    approved: Mapping[int, Any] | None = None,
+    ledger_stamp: tuple | None = None,
+    id: object = "",
+) -> Map:
     reconstruction = Reconstruction(str(reconstruction_path / "sfm_model"))
+    removed = remove_approved_points(reconstruction, approved or {}, id)
     ordered_image_ids: list[int] = sorted(cast(Mapping[int, Any], reconstruction.images).keys())
     ordered_image_names = [reconstruction.images[image_id].name for image_id in ordered_image_ids]
     global_descriptors_by_name = read_global_descriptors(reconstruction_path, ordered_image_names)
@@ -285,4 +383,6 @@ def _read_map(reconstruction_path: Path, raw_metrics: ReconstructionMetrics) -> 
         read_opq_matrix(reconstruction_path),
         read_pq_quantizer(reconstruction_path),
         map_metrics=RawMapMetrics.model_validate(raw_metrics.model_dump()),
+        ledger_stamp=ledger_stamp,
+        removed_points=removed,
     )

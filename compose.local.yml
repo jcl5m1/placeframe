@@ -171,7 +171,8 @@ services:
       - ./docker/localizer/src/tiles.py:/app/docker/localizer/src/tiles.py:ro
       - ./docker/localizer/src/map_cache.py:/app/docker/localizer/src/map_cache.py:ro
       - /home/jcl5m1/pf_data/map_manifests:/etc/placeframe/map_manifests:ro
-      # Landmark ledger of the map updates (task #330), read-only.
+      #  Task #330: the landmark ledgers (placeframe-insta360 landmark_ledger.py, #315). map.py loads a map without the
+      #  points of its approved removal list (read again every LANDMARK_LEDGER_CHECK_S, default 60 s).
       - /home/jcl5m1/pf_data/map_updates/ledger:/etc/placeframe/landmark_ledger:ro
       #  image_preprocess.py — query resize size as a parameter (default unchanged), so tracked queries use 640.
       - ./packages/python/core/src/core/image_preprocess.py:/opt/uv/venv/lib/python3.13/site-packages/core/image_preprocess.py:ro

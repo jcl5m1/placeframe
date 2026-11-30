@@ -37,7 +37,7 @@ from pydantic import BeforeValidator, Json
 from scipy.spatial.transform import Rotation
 
 from core.calibration import CalibrationArtifact
-from .map import MAP_MANIFESTS, Map, load_map
+from .map import MAP_MANIFESTS, Map, ledgers, load_map
 from .map_cache import MapCache
 from .schemas import LoadState, Localization, TrackedLocalization
 from .settings import get_settings
@@ -110,7 +110,14 @@ def checked_load_map(id: UUID, metrics):
 
 
 def get_map(id: UUID, metrics) -> Map:
-    return _maps.get(id, partial(checked_load_map, id, metrics))
+    m = _maps.get(id, partial(checked_load_map, id, metrics))
+    # Approved landmark removals (task #330, map.py): a map whose ledger's approved list changed since it was
+    # loaded is loaded again. A request that already holds the old copy finishes with it.
+    if ledgers.approved(id)[0] != m.ledger_stamp:
+        print(f"map {id}: its approved landmark removals changed; loading the map again")
+        _maps.discard(id, m)
+        m = _maps.get(id, partial(checked_load_map, id, metrics))
+    return m
 
 
 # Query images come from any signed-in user. Phones send JPEG, at most 1920 x 1080 so far (2,484 recorded queries,
