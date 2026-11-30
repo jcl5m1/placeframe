@@ -21,6 +21,21 @@ from scipy.spatial.transform import Rotation
 # seeds a new hypothesis from each candidate, so consistent localizations elsewhere take over after two or three
 # frames while a single stray match never does, and weak candidates that agree with the predicted trajectory still
 # count.
+#
+# The shown hypothesis (task #325): false matches are not independent from frame to frame. A view that looks like
+# another place gives the same wrong pose in two or three frames in a row. One agreeing frame changes the odds by a
+# factor of about 1,000 (term / clutter), so two or three such frames took the track from an alignment held for
+# minutes (short wrong jumps on 11-29: 2.3-3.5 m, 10-110 inliers; later strong fixes returned to the old alignment).
+# Thus the tracker shows (returns, and predicts with) one hypothesis and keeps it while another one is more probable,
+# until one of these:
+#   - the other one agreed with SWITCH_FRAMES frames in which the shown one agreed with none;
+#   - the shown one has no fix in the last HOLD_S seconds and the other one has a strong fix (STRONG_CONFIDENCE). The
+#     app sends frames in bursts about 30 s apart, and the phone's odometry can re-anchor in a gap without a step that
+#     _predict sees; then the first strong fix after the gap is a correct relocalization;
+#   - the shown one is not established: fewer than ESTABLISHED_FIXES fixes, or 2 fixes and none of
+#     ESTABLISHED_CONFIDENCE (the first lock follows the most probable hypothesis at once).
+# The shown hypothesis is not dropped while it is shown, and its own probability is returned (it falls while the
+# other one gets support, so the client sees the doubt).
 
 Vector3 = np.ndarray[tuple[int], np.dtype[np.float64]]
 Matrix4 = np.ndarray[tuple[int, int], np.dtype[np.float64]]
@@ -42,6 +57,14 @@ CONFIDENT_PROBABILITY = 0.95
 # relocalizing; seen as a 5 m step in one second), so every alignment is off by about the jump.
 JUMP_SPEED_M_S = 3.0
 JUMP_MIN_M = 1.0
+# The switch rule of the shown hypothesis (above). On the 39 tracked sessions of 11-29 (1,612 frames, offline replay,
+# research/tracker_jumps in placeframe-insta360): SWITCH_FRAMES 3 kept 2 wrong jumps, 4 and 5 none (5 showed fewer
+# frames as localized); HOLD_S 5 kept 1 wrong jump, 10-15 none, 20 delayed a relocalization by one burst (30 s).
+SWITCH_FRAMES = 4  # 0 or 1: off (the most probable hypothesis is shown)
+HOLD_S = 10.0
+STRONG_CONFIDENCE = 0.5  # about 100 inliers
+ESTABLISHED_FIXES = 3
+ESTABLISHED_CONFIDENCE = 0.9  # about 600 inliers
 
 
 @dataclass
@@ -59,11 +82,14 @@ class Hypothesis:
     probability: float
     fixes: int = 1
     reanchoring: bool = False  # after an odometry jump: no heading gate until the next agreeing localization
+    streak: int = 1  # frames that agreed with this hypothesis since the shown one last agreed
+    last_fix: float | None = None  # time of the last frame that agreed with it
+    strongest: float = 0.0  # highest confidence of the candidates that agreed with it
 
 
 @dataclass
 class FrameResult:
-    agreed: bool  # a candidate of this frame agreed with the most probable hypothesis
+    agreed: bool  # a candidate of this frame agreed with the shown hypothesis
     selected: Candidate | None  # that candidate
 
 
@@ -78,9 +104,19 @@ class Tracker:
     agreed: int = 0
     disagreed: int = 0
     tile: str | None = None  # a tiled place: the tile that the last frame was matched against (main.py, tiles.py)
+    shown: Hypothesis | None = None
+    switches: int = 0  # changes of the shown hypothesis after the first lock
+    held: int = 0  # frames in which a more probable hypothesis was not shown
 
     @property
     def best(self) -> Hypothesis | None:
+        """The shown hypothesis: the one the client gets and the prediction uses."""
+        if self.shown is not None and any(h is self.shown for h in self.hypotheses):
+            return self.shown
+        return self.most_probable
+
+    @property
+    def most_probable(self) -> Hypothesis | None:
         return max(self.hypotheses, key=lambda h: h.probability, default=None)
 
     @property
@@ -99,6 +135,7 @@ class Tracker:
         self._predict(odom_from_camera[:3, 3], self.last_seen if now is None else now)
         clutter = 1 / MAP_VOLUME_M3
         selected: dict[int, Candidate] = {}
+        likelihoods: list[float] = []
         for h in self.hypotheses:
             best_term, best_candidate, best_gain_input = 0.0, None, None
             for c in candidates:
@@ -114,17 +151,24 @@ class Tracker:
                 if term > best_term:
                     best_term, best_candidate, best_gain_input = term, c, (predicted, s)
             if best_candidate is None or best_gain_input is None:
-                h.probability *= clutter  # under h every candidate of this frame is a false match
+                likelihoods.append(clutter)  # under h every candidate of this frame is a false match
                 continue
             p = _correct_probability(best_candidate.confidence)
-            h.probability *= (1 - p) * clutter + best_term
+            likelihoods.append((1 - p) * clutter + best_term)
             predicted, s = best_gain_input
             gain = 1.0 if h.reanchoring else h.variance / s  # Kalman gain; a re-anchoring takes the new alignment
             h.odom_from_map = _nudge(predicted, odom_from_camera, gain) @ h.odom_from_map
             h.variance = _measurement_variance(best_candidate.confidence) if h.reanchoring else h.variance * (1 - gain)
             h.reanchoring = False
             h.fixes += 1
+            h.last_fix = self.last_time
+            h.strongest = max(h.strongest, best_candidate.confidence)
             selected[id(h)] = best_candidate
+        shown = self.best
+        shown_agreed = shown is not None and id(shown) in selected
+        for h, likelihood in zip(self.hypotheses, likelihoods):
+            h.probability *= likelihood
+            h.streak = 0 if shown_agreed and h is not shown else h.streak + (id(h) in selected)
         # Under "unknown", each candidate is correct (a new place, density 1/volume) or false (also 1/volume).
         probabilities = [_correct_probability(c.confidence) for c in candidates]
         scale = 1 / max(1.0, sum(probabilities))
@@ -134,6 +178,8 @@ class Tracker:
                     odom_from_camera @ np.linalg.inv(c.map_from_camera),
                     _measurement_variance(c.confidence),
                     self.unknown * clutter * p * scale,
+                    last_fix=self.last_time,
+                    strongest=c.confidence,
                 ),
                 c,
             )
@@ -143,7 +189,7 @@ class Tracker:
         self.unknown *= clutter * (1 - sum(probabilities) * scale)
         self._normalize()
         merged_into = self._merge(odom_from_camera[:3, 3])
-        best = self.best
+        best = self._choose_shown(merged_into.get(id(shown), shown) if shown is not None else None)
         chosen = selected.get(id(best)) if best is not None else None
         if best is not None and chosen is None:
             chosen = next((c for h, c in seeds if merged_into.get(id(h), h) is best), None)
@@ -152,6 +198,30 @@ class Tracker:
             self.agreed += agreed
             self.disagreed += not agreed
         return FrameResult(agreed, chosen)
+
+    # The shown hypothesis after a frame (the rule at the top of this file): `previous`, after the merge, or the most
+    # probable one.
+    def _choose_shown(self, previous: Hypothesis | None) -> Hypothesis | None:
+        top = self.most_probable
+        kept = previous if previous is not None and any(h is previous for h in self.hypotheses) else None
+        recent = (
+            kept is not None
+            and kept.last_fix is not None
+            and self.last_time is not None
+            and self.last_time - kept.last_fix <= HOLD_S
+        )
+        established = kept is not None and (
+            kept.fixes >= ESTABLISHED_FIXES or (kept.fixes >= 2 and kept.strongest >= ESTABLISHED_CONFIDENCE)
+        )
+        if kept is None or top is None or top is kept or not established:
+            self.shown = top
+        elif top.streak >= SWITCH_FRAMES or (not recent and top.strongest >= STRONG_CONFIDENCE):
+            self.shown = top
+            self.switches += 1
+        else:
+            self.shown = kept
+            self.held += 1
+        return self.shown
 
     def _predict(self, position: Vector3, now: float) -> None:
         if self.last_odom_position is not None and self.last_time is not None:
@@ -193,8 +263,14 @@ class Tracker:
                 continue
             same.probability += h.probability
             same.fixes = max(same.fixes, h.fixes)
+            same.streak = max(same.streak, h.streak)
+            same.strongest = max(same.strongest, h.strongest)
+            same.last_fix = max((t for t in (same.last_fix, h.last_fix) if t is not None), default=None)
             merged_into[id(h)] = same
-        self.hypotheses = [h for h in kept if h.probability >= MIN_HYPOTHESIS_PROBABILITY][:MAX_HYPOTHESES]
+        kept = [h for h in kept if h.probability >= MIN_HYPOTHESIS_PROBABILITY or h is self.shown]
+        if any(h is self.shown for h in kept[MAX_HYPOTHESES:]):
+            kept = [h for h in kept if h is not self.shown][: MAX_HYPOTHESES - 1] + [self.shown]
+        self.hypotheses = kept[:MAX_HYPOTHESES]
         return merged_into
 
 
