@@ -45,6 +45,7 @@ from scipy.spatial.transform import Rotation
 
 from .metrics_builder import MetricsBuilder
 from .options_builder import OptionsBuilder
+from .merge_new import MERGE_NEW, MergeRequest, merge_new_mapping
 from .prior_mapper import prior_pose_mapping
 from .progress_publisher import ReconstructionPublisher
 from .rig import Rig, Transform
@@ -73,6 +74,7 @@ GRAVITY_ALIGN_MAX_MEDIAN_TILT_DEG = 15.0
 # mapper config key "placement" sets it for every build of a host (tests).
 PLACEMENT_FIRST_FRAME = "first_frame"
 PLACEMENT_ALL_FRAMES = "all_frames"
+PLACEMENT_FIXED = "fixed"  # merge only the new recording (task #269): the base map's frame, no transform
 TILE_FILE = "tile.json"
 # The fit: frames with a residual above max(PRIOR_FIT_MIN_THRESHOLD_M, PRIOR_FIT_MEDIAN_FACTOR x median) are left out
 # and the fit is made again (3 rounds). Each frame's orientation adds 3 points at PRIOR_FIT_LEVER_M along its axes with
@@ -107,9 +109,12 @@ def run_colmap_reconstruction(
     match_indices: dict[tuple[str, str], tuple[NDArray[intp], NDArray[intp]]],
     publisher: ReconstructionPublisher,
     stage: Callable[[str], None] = lambda _: None,
+    merge: tuple[MergeRequest, Path] | None = None,
 ):
     # match_indices and keypoints are emptied after the geometric verification: the database holds them for the mapper,
     # and the caller does not use them after this call (task #291).
+    # merge (task #269): (the request, the folder of the base map's model). rigs hold only the working set (the new
+    # rigs and the ring frames); the result is the base map with the new frames added, in the map frame.
     stage("database")
     colmap_db_path = root_path / COLMAP_DB_FILE
     if colmap_db_path.exists():
@@ -209,7 +214,7 @@ def run_colmap_reconstruction(
     for key in MAPPER_BUNDLE_ADJUSTMENT_KEYS:
         if key in mapper_config:
             setattr(pipeline_options, key, mapper_config[key])
-    mode = mapper_config.get("mode", "incremental")
+    mode = MERGE_NEW if merge is not None else mapper_config.get("mode", "incremental")
     if mode == "auto":
         # Prior-pose mapping when the poses are trustworthy: several rigs (a merge into an existing map, whose capture
         # carries the map's solved poses) or an explicitly tight position prior (globally consistent poses, such as a
@@ -218,7 +223,31 @@ def run_colmap_reconstruction(
         trusted = bool(options.options.use_prior_position) and sigma is not None and sigma <= TRUSTED_PRIOR_SIGMA_M
         mode = "prior_poses" if len(rigs) > 1 or trusted else "incremental"
     print(f"[mapper] mode={mode} config={mapper_config}")
-    if mode == "prior_poses":
+    if merge is not None:
+        request, base_model_path = merge
+        base = Reconstruction(str(base_model_path))
+        print(f"[mapper] base map {request.base_id}: {base.num_reg_frames()} frames, {base.num_reg_images()} images, "
+              f"{base.num_points3D()} points")
+        reconstructions = merge_new_mapping(
+            colmap_db_path,
+            images_path,
+            colmap_sfm_directory,
+            base,
+            request.new_rigs,
+            {
+                f"{rig_id}/{frame_id}": (transform.rotation, transform.translation)
+                for rig_id, rig in rigs.items()
+                if rig_id in request.new_rigs
+                for frame_id, transform in rig.frame_poses.items()
+            },
+            pipeline_options,
+            options.pose_prior_position_sigma_m(),
+            progress=lambda share: publisher.on_progress(int(share * len(colmap_image_ids))),
+            stage=stage,
+        )
+        # The result's ids are the map's, not the database's.
+        colmap_image_ids = {image.name: image_id for image_id, image in reconstructions[0].images.items()}
+    elif mode == "prior_poses":
         reconstructions = prior_pose_mapping(
             colmap_db_path,
             images_path,
@@ -258,8 +287,11 @@ def run_colmap_reconstruction(
 
     metrics.build_reconstruction_metrics(best_reconstruction)
 
-    placement = _placement(images_path, mapper_config)
-    if placement == PLACEMENT_ALL_FRAMES:
+    placement = PLACEMENT_FIXED if merge is not None else _placement(images_path, mapper_config)
+    if placement == PLACEMENT_FIXED:
+        # Task #269: the map's frame; the new frames were solved in it.
+        print("[mapper] placement=fixed: the base map's frame")
+    elif placement == PLACEMENT_ALL_FRAMES:
         # A tile of a map group (task #293, SPEC decision D3): a similarity fit to the priors of all registered frames.
         # Neighbour tiles then agree at their shared frames; the single anchor put them 0.1-0.6 m apart (#110).
         fit = prior_similarity(*_prior_correspondences(rigs, colmap_image_ids, best_reconstruction))
@@ -289,7 +321,7 @@ def run_colmap_reconstruction(
 
     # The all-frames fit already uses the priors' vertical; a rotation about the map origin would move the tile's far
     # side away from its neighbours.
-    if mapper_config.get("gravity_align", False) and placement != PLACEMENT_ALL_FRAMES:
+    if mapper_config.get("gravity_align", False) and placement == PLACEMENT_FIRST_FRAME:
         _gravity_align(best_reconstruction)
 
     # Rigid Umeyama best-fit of map centers to truth — fit not applied; only the residual is
@@ -508,8 +540,9 @@ def _registered_frames(
     for rig_id, rig in rigs.items():
         for frame_id, transform in rig.frame_poses.items():
             for camera_id in rig.cameras.keys():
-                image_id = colmap_image_ids[f"{rig_id}/{camera_id}/{frame_id}.jpg"]
-                if image_id in reconstruction.images:
+                # .get: after a merge of only the new recording, a ring frame that the map never placed has no image
+                image_id = colmap_image_ids.get(f"{rig_id}/{camera_id}/{frame_id}.jpg")
+                if image_id is not None and image_id in reconstruction.images:
                     rig_from_world = cast(Rigid3d, cast(Frame, reconstruction.images[image_id].frame).rig_from_world)  # type: ignore
                     yield transform, rig_from_world
                     break
