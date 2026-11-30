@@ -237,6 +237,7 @@ async def localize_tracked(
             f"track session={data.session_id[:8]} {label} candidates="
             + ",".join(f"{c.source}:{c.confidence:.2f}/{c.num_inliers}" for c in candidates)
             + f" best={tracker.best.probability if tracker.best else 0:.3f} hyps={len(tracker.hypotheses)}"
+            + (f" held top={top.probability:.3f}" if (top := tracker.most_probable) is not tracker.best and top else "")
         )
 
     results: list[tuple[UUID, Tracker, FrameResult, int]] = []

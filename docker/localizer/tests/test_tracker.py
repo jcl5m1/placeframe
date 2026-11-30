@@ -76,6 +76,60 @@ def test_one_localization_alone_is_not_confident() -> None:
     assert best is not None and best.probability <= 0.75
 
 
+# Task #325: a view that looks like another place gives the same wrong pose in consecutive frames (on 11-29: 2.9-3.5 m
+# off, 10-110 inliers). The shown alignment must not follow such a short burst.
+OTHER = np.array([[cos(0.75), 0, sin(0.75), 5.5], [0, 1, 0, 0.2], [-sin(0.75), 0, cos(0.75), -4], [0, 0, 0, 1]])
+
+
+def _established(rng: np.random.Generator, frames: int = 20) -> Tracker:
+    tracker = Tracker()
+    for i in range(frames):
+        tracker.update(_odom(i), [_correct(_odom(i), rng, 0.6)], now=float(i))
+    assert tracker.best is not None and tracker.best.probability > 0.95
+    return tracker
+
+
+def test_a_short_burst_of_consistent_wrong_matches_keeps_the_shown_alignment() -> None:
+    rng = np.random.default_rng(6)
+    tracker = _established(rng)
+    for i in range(20, 22):  # two strong matches in a row at the same wrong alignment, none at the right one
+        result = tracker.update(_odom(i), [_at(OTHER, _odom(i), 0.55)], now=float(i))
+        assert not result.agreed
+        best = tracker.best
+        assert best is not None and _error(best.odom_from_map, _odom(i)) < 0.15
+    for i in range(22, 26):  # the right alignment is seen again
+        assert tracker.update(_odom(i), [_correct(_odom(i), rng, 0.6)], now=float(i)).agreed
+    best = tracker.best
+    assert best is not None and best.probability > 0.9 and _error(best.odom_from_map, _odom(25)) < 0.15
+    assert tracker.switches == 0
+
+
+def test_the_shown_alignment_changes_after_switch_frames_without_support() -> None:
+    rng = np.random.default_rng(7)
+    tracker = _established(rng)
+    for i in range(20, 26):  # the old alignment was wrong: from now on only the other one is seen
+        tracker.update(_odom(i), [_at(OTHER, _odom(i), 0.55)], now=float(i))
+    best = tracker.best
+    assert best is not None and best.probability > 0.9
+    assert _error(best.odom_from_map, _odom(25), OTHER) < 0.15
+    assert tracker.switches == 1
+
+
+def test_a_fix_of_the_shown_alignment_restarts_the_count_of_the_other_one() -> None:
+    rng = np.random.default_rng(8)
+    tracker = _established(rng)
+    for i in range(20, 32):  # two frames at the other alignment, then one weak fix of the shown one, and again
+        candidates = [_correct(_odom(i), rng, 0.1)] if i % 3 == 2 else [_at(OTHER, _odom(i), 0.55)]
+        tracker.update(_odom(i), candidates, now=float(i))
+        best = tracker.best
+        assert best is not None and _error(best.odom_from_map, _odom(i)) < 0.2
+    assert tracker.switches == 0
+
+
+def _at(odom_from_map: Matrix4, odom: Matrix4, confidence: float) -> Candidate:
+    return Candidate(np.linalg.inv(odom_from_map) @ odom, confidence, 110, "prior")
+
+
 def _odom(i: int) -> Matrix4:
     a = i * 0.1
     return np.array([[cos(a), 0, sin(a), i * 0.3], [0, 1, 0, 1.4], [-sin(a), 0, cos(a), i * 0.1], [0, 0, 0, 1]])
@@ -94,7 +148,7 @@ def _wrong(rng: np.random.Generator, confidence: float) -> Candidate:
     return Candidate(m, confidence, 100, "retrieval")
 
 
-def _error(odom_from_map: Matrix4, odom: Matrix4) -> float:
+def _error(odom_from_map: Matrix4, odom: Matrix4, truth_from_map: Matrix4 = TRUTH) -> float:
     estimated = np.linalg.inv(odom_from_map) @ odom
-    truth = np.linalg.inv(TRUTH) @ odom
+    truth = np.linalg.inv(truth_from_map) @ odom
     return float(np.linalg.norm(estimated[:3, 3] - truth[:3, 3]))
