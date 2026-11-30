@@ -146,7 +146,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
 
   Future<void> _pair() async {
     await Navigator.of(context).push(MaterialPageRoute<void>(
-        builder: (_) => PairDeviceScreen(env: env, mapName: (id) => _mapNames[id])));
+        builder: (_) => PairDeviceScreen(env: env, mapName: (id) => _mapNames[id], now: widget.now)));
     if (mounted) _load();
   }
 
