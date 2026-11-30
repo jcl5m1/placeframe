@@ -262,3 +262,15 @@ def map_ids(plan: dict[str, Any]) -> set[str]:
     if source_field(plan, "map_id"):
         ids.add(source_field(plan, "map_id"))
     return {str(i) for i in ids}
+
+
+def tiled_source_map_id(plans: list[dict[str, Any]], requested: set[str]) -> str | None:
+    # The localizer routes a tiled place by one position in the group frame (the source map's frame) per request, so a
+    # position is only meaningful when the requested tiles belong to exactly one group.
+    sources = {
+        str(source_field(plan, "map_id"))
+        for plan in plans
+        if source_field(plan, "map_id")
+        and {str(t["map_id"]) for t in plan.get("tiles", []) if t.get("map_id")} & requested
+    }
+    return next(iter(sources)) if len(sources) == 1 else None

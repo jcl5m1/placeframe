@@ -17,7 +17,7 @@ from core.axis_convention import AxisConvention
 from core.camera_config import PinholeCameraConfig
 from core.localization_metrics import LocalizationMetrics
 from core.transform import Float3, Float4, Transform
-from datamodels.public_tables import Reconstruction
+from datamodels.public_tables import LocalizationMap, Reconstruction
 import httpx
 from litestar import Request, Router, get, post
 from litestar.datastructures import UploadFile
@@ -37,7 +37,9 @@ from pydantic import BaseModel, BeforeValidator, Json
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .. import map_group_plan as mg
 from ..database import get_session
+from ..position_hint import PositionHint, PositionHintField, position_in_map_frame
 from ..settings import get_settings
 from .localization_maps import fetch_localization_maps
 
@@ -151,6 +153,7 @@ class TrackedLocalizationRequest(MultipartRequestModel):
     session_id: str
     odometry_from_camera: Annotated[Json[Transform], BeforeValidator(multipart_json)]
     image: UploadFile
+    position_hint: PositionHintField = None
 
 
 class TrackedMapLocalization(BaseModel):
@@ -193,16 +196,19 @@ async def localize_tracked(
             select(Reconstruction.id, Reconstruction.manifest).where(Reconstruction.id.in_(maps.keys()))
         )
     ).all()
+    form = {
+        "reconstruction_ids": json.dumps([str(r) for r in maps]),
+        "metrics": json.dumps({str(row_id): manifest["metrics"] for row_id, manifest in manifest_rows}),
+        "camera_config": data.camera_config.model_dump_json(),
+        "session_id": data.session_id,
+        "odometry_from_camera": data.odometry_from_camera.model_dump_json(),
+    }
+    if (hint := await _group_frame_hint(session, data.map_ids, data.position_hint)) is not None:
+        form["position_hint"] = json.dumps(hint)
     async with httpx.AsyncClient(base_url=_tracking_localizer(data.session_id), timeout=60) as client:
         response = await client.post(
             "/localization/track",
-            data={
-                "reconstruction_ids": json.dumps([str(r) for r in maps]),
-                "metrics": json.dumps({str(row_id): manifest["metrics"] for row_id, manifest in manifest_rows}),
-                "camera_config": data.camera_config.model_dump_json(),
-                "session_id": data.session_id,
-                "odometry_from_camera": data.odometry_from_camera.model_dump_json(),
-            },
+            data=form,
             files={"image": ("frame.jpg", image, "image/jpeg")},
         )
     if response.status_code >= 400:
@@ -236,6 +242,20 @@ async def localize_tracked(
         request, data, image, received_at, started, result, 201, _with_map_id(landmarks, maps) if landmarks else None
     )
     return result
+
+
+# A fix less accurate than this does not narrow the tiles down (a tile core is some tens of metres across).
+MAX_HINT_ACCURACY_M = 100.0
+
+
+async def _group_frame_hint(
+    session: AsyncSession, map_ids: list[UUID], hint: PositionHint | None
+) -> list[float] | None:
+    if hint is None or hint.horizontal_accuracy > MAX_HINT_ACCURACY_M:
+        return None
+    source_id = mg.tiled_source_map_id(mg.list_plans(), {str(i) for i in map_ids})
+    source = await session.get(LocalizationMap, UUID(source_id)) if source_id else None
+    return position_in_map_frame(hint, mg.Placement.from_row(source)) if source is not None else None
 
 
 # Localizer processes for tracked sessions. A session's tracker state lives in one process, so each session always goes
@@ -277,6 +297,7 @@ def _record_tracked(
             "axis_convention": "OPENCV",
             "session_id": data.session_id,
             "odometry_from_camera": data.odometry_from_camera.model_dump(mode="json"),
+            "position_hint": data.position_hint.model_dump(mode="json") if data.position_hint else None,
         },
         "response": result.model_dump(mode="json") if result is not None else None,
         # The frame's reconstruction, PnP inlier point3D ids and gate results (task #352; localizer landmarks.py).

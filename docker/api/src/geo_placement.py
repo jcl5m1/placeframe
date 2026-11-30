@@ -34,7 +34,7 @@ def placement_from_location(
     enu_from_map = _enu_from_map(camera_positions, location.get("map_up_axis"))
     ecef_from_map: Matrix3 = _ecef_from_enu(float(latitude), float(longitude)) @ enu_from_map
     anchor: Vector3 = camera_positions.mean(axis=0) if len(camera_positions) else zeros(3)
-    origin = _ecef_from_geodetic(float(latitude), float(longitude), float(location.get("altitude") or 0.0))
+    origin = ecef_from_geodetic(float(latitude), float(longitude), float(location.get("altitude") or 0.0))
     translation: Vector3 = origin - ecef_from_map @ anchor
     rotation = Rotation.from_matrix(ecef_from_map).as_quat()
     return [float(v) for v in translation], [float(v) for v in rotation]
@@ -61,7 +61,7 @@ def _ecef_from_enu(latitude: float, longitude: float) -> Matrix3:
     return array([east, north, up]).T
 
 
-def _ecef_from_geodetic(latitude: float, longitude: float, altitude: float) -> Vector3:
+def ecef_from_geodetic(latitude: float, longitude: float, altitude: float) -> Vector3:
     lat, lon = radians(latitude), radians(longitude)
     n = WGS84_A / sqrt(1 - WGS84_E2 * sin(lat) ** 2)
     return array([
