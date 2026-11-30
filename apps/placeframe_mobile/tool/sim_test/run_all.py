@@ -991,7 +991,12 @@ def t_pair_device(rn: Runner):
     j = rn.log.mark()
     done = rn.tap_retry("Done")
     empty = rn.log.wait(j, lambda e: e["ev"] == "devices" and e.get("name") == "list", 15)
-    no_devices = rn.labels("No paired devices")
+    no_devices = []
+    for _ in range(5):  # the list event comes before the frame that shows the empty list
+        time.sleep(1)
+        no_devices = rn.labels("No paired devices")
+        if no_devices:
+            break
     reqs = server_log()[rn.req_mark:]
     deleted = any(r["method"] == "DELETE" and r["path"] == f"/devices/{read.get('device_id')}" and r["status"] == 204
                   for r in reqs)
