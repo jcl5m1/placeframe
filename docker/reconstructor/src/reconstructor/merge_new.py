@@ -141,11 +141,13 @@ def merge_new_mapping(
     world_from_frame: the priors ("<rig>/<frame>" -> rotation 3x3, translation 3) of the new frames, in the map
     frame."""
     t0 = perf_counter()
-    work = _WorkingSet(database_path, base, new_rigs, world_from_frame, prior_position_sigma_m)
+    work = _WorkingSet(database_path, base, new_rigs, world_from_frame, prior_position_sigma_m,
+                       int(pipeline_options.min_num_matches))
     log(
         f"[merge-new] working set: {len(work.new_frames)} new frames, {len(work.ring_frames)} ring frames "
         f"({work.ring_unplaced} ring frames not in the map, {work.keypoint_mismatch} ring images with other keypoints "
-        f"than the map's), {work.base_points_added} map points seen by the ring ({perf_counter() - t0:.0f}s)"
+        f"than the map's, {work.unmatched_frames} frames without verified matches left out), "
+        f"{work.base_points_added} map points seen by the ring ({perf_counter() - t0:.0f}s)"
     )
     sub = work.reconstruction
     out = output_path / "merge_new"
@@ -207,6 +209,7 @@ class _WorkingSet:
         new_rigs: frozenset[str],
         world_from_frame: dict[str, tuple[ndarray, ndarray]],
         prior_position_sigma_m: float,
+        min_num_matches: int = 15,
     ) -> None:
         self.base = base
         self.base_image_ids = {image.name: image_id for image_id, image in base.images.items()}
@@ -221,10 +224,17 @@ class _WorkingSet:
         # a new observation, so only they go into the working reconstruction.
         new_image_ids = {i for i, image in images.items() if image_rig(image.name) in new_rigs}
         matched: dict[int, set[int]] = {}
+        # COLMAP's database cache (triangulation) leaves out the frames whose images have no pair with at least
+        # min_num_matches verified matches; a registered frame that it does not have stops the triangulation (in
+        # IncrementalMapper::BeginReconstruction: a crash, or a hang, in the house test of task #269). Such frames
+        # are left out here too.
+        connected: set[int] = set()
         pair_ids, geometries = database.read_two_view_geometries()
         for pair_id, geometry in zip(pair_ids, geometries):
             a, b = pair_id_to_image_pair(pair_id)
             inliers = geometry.inlier_matches
+            if len(inliers) >= min_num_matches:
+                connected.update((a, b))
             if len(inliers) == 0 or (a in new_image_ids) == (b in new_image_ids):
                 continue
             ring_image, column = (b, 1) if a in new_image_ids else (a, 0)
@@ -267,6 +277,7 @@ class _WorkingSet:
         self.ring_poses: dict[int, Rigid3d] = {}
         self.ring_unplaced = 0
         self.keypoint_mismatch = 0
+        self.unmatched_frames = 0
         self.new_image_ids: set[int] = set()
         # Ring image (working id) -> map image id, and per keypoint the map point id (-1: none).
         self.ring_base_image: dict[int, int] = {}
@@ -276,6 +287,9 @@ class _WorkingSet:
             frame_images = [images[data_id.id] for data_id in frame.data_ids if data_id.id in images]
             key = _frame_key(frame_images)
             if key is None:
+                continue
+            if not any(image.image_id in connected for image in frame_images):
+                self.unmatched_frames += 1
                 continue
             new = image_rig(frame_images[0].name) in new_rigs
             if new:
@@ -336,6 +350,8 @@ class _WorkingSet:
                 point3D_id = int(owner[index])
                 if point3D_id in self.candidates:
                     tracks.setdefault(point3D_id, []).append(TrackElement(image_id, int(index)))
+        # A point with one ring observation is left out: COLMAP's bundle adjustment refuses tracks of length 1.
+        tracks = {point3D_id: elements for point3D_id, elements in tracks.items() if len(elements) > 1}
         for point3D_id, elements in tracks.items():
             point = self.base.point3D(point3D_id)
             self.reconstruction.add_point3D(point.xyz, Track(elements), point.color)
