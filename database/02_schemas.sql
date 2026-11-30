@@ -1,1 +1,2 @@
 CREATE SCHEMA auth;
+CREATE SCHEMA access;
