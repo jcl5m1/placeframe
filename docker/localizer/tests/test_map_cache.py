@@ -86,3 +86,15 @@ def test_no_limit() -> None:
     for _ in range(5):
         cache.get(uuid4(), loader(3.0))
     assert len(cache) == 5
+
+
+def test_discard_loads_the_map_again() -> None:
+    # Task #330: a map whose approved landmark removals changed is dropped and loaded again (main.get_map).
+    cache, loader, _, _ = make(5.0)
+    a = uuid4()
+    old = cache.get(a, loader(1.0))
+    assert not cache.discard(a, FakeMap(1.0))  # another copy: kept
+    assert cache.discard(a, old) and a not in cache
+    assert not cache.discard(a)
+    new = cache.get(a, loader(1.0))
+    assert new is not old and cache.loads == 2

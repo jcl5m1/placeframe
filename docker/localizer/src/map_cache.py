@@ -145,6 +145,17 @@ class MapCache(Generic[M]):
             trim_heap()  # frees the dropped maps that no running request uses
         return m
 
+    def discard(self, map_id: UUID, m: M | None = None) -> bool:
+        """Drop a loaded map (when m is given: only that copy); the next get loads it again."""
+        with self._lock:
+            entry = self._entries.get(map_id)
+            if entry is None or (m is not None and entry.map is not m):
+                return False
+            del self._entries[map_id]
+            self.evictions += 1
+        trim_heap()
+        return True
+
     def _evict(self, keep: UUID | None) -> list[UUID]:
         """Drop the least recently used maps until the rest fit the limit (the lock is held)."""
         dropped: list[UUID] = []
