@@ -17,6 +17,8 @@ docker/localizer/
   src/
     main.py                Litestar app + the /localization handler + S3 client
                            + calibration load + the per-process Map cache
+    warmup.py              warm start (#378): dummy model inference + reload of the
+                           warm list (warm_maps.json) in a background thread
     localize.py            load_models() (DIR/ALIKED/LightGlue) + the pipeline
     map.py                 Map dataclass + load_map (MinIO download + hydrate)
     build_metrics.py       PnP + features + calibration -> LocalizationMetrics
@@ -35,12 +37,13 @@ External support modules under `packages/python/core/src/core/`: `calibration` (
 
 All heavy state loads at module import. `uvicorn src.main:app` imports `src.main`, which:
 
-1. Reads settings, creates a long-lived boto3 S3 client (`src/main.py:46`).
+1. Reads settings, creates a long-lived boto3 S3 client (`src/main.py:80`).
 2. Guards on `CODEGEN`. When unset (the production path):
    - `load_models()` (`src/localize.py:58`) imports `neural_networks.models` and materializes `global_descriptor_extractor` (DIR), `local_feature_extractor` (ALIKED), `local_feature_matcher` (LightGlue) on `DEVICE = "cuda" if cuda.is_available() else "cpu"`. Models stay GPU-resident for the container's lifetime.
    - `pipeline_version = environ["LOCALIZER_SHA"]` is captured for the cache-key contract. `LOCALIZER_SHA` is the content-addressed hash of the localizer image's build context (computed by `build_scripts.placeframe.context_sha.compute_service_shas`); it changes whenever the inference pipeline changes and nothing else, so unrelated repo commits do not invalidate calibration.
    - `load_global_calibration("/etc/placeframe/calibration/global.json", pipeline_version)` reads the artifact and hard-fails if missing, if `schema_version != 2`, or if its pinned `pipeline_version` doesn't match the image's `LOCALIZER_SHA`. The literal sentinel `"placeholder"` (from `core.calibration.PLACEHOLDER_PIPELINE_VERSION`) bypasses the version check with a stderr warning — intended only for placeholder calibrations whose values don't depend on the pipeline (zeroed weights, fixed sigmas).
 3. Defines the `LocalizationRequest` model and the `localize_image` + `get_localizer_version` handlers, then constructs the Litestar app.
+4. `warmup.start(RECONSTRUCTIONS_DIR, warm_map)` (`src/main.py:393`, task #378) spawns a daemon thread that warms the models with one dummy inference (ALIKED, DIR over the tiles, one LightGlue self-match — the first real frame then pays no CUDA module-load or autotune cost) and then loads the maps of the warm list (`<reconstructions dir>/warm_maps.json`: the id and request metrics of the maps this deployment loaded, most recent first, written by `get_map` on every fresh load). The thread loads through the `MapCache`, so a request that arrives mid-warm shares the load on the cache's load lock and the LOCALIZER_MAP_CACHE_GB limit applies to warmed maps as to any other. `/tmp/reconstructions` is a bind mount (`compose.local.yml`), so the downloaded map files and the warm list survive a container restart and warming pays only the reads, not the download. `LOCALIZER_WARM=0` turns warming off.
 
 There is no shutdown hook — model memory, S3 client, downloaded artifacts on disk, and the in-memory `Map` cache all live until the container is killed.
 
@@ -48,7 +51,7 @@ The `CODEGEN` branch is the only opt-out: `src/dump_openapi.py` sets `os.environ
 
 ### Request flow
 
-`POST /localization` (`src/main.py:76`):
+`POST /localization` (`src/main.py:177`):
 
 ```
 multipart body
@@ -76,7 +79,7 @@ return results
 
 Per-reconstruction errors are tolerated; only an empty result set produces a 422. The success response omits failed entries silently — a caller seeing `len(result) < len(reconstruction_ids)` cannot recover the per-id reason.
 
-`GET /version` (`src/main.py:118`) returns the module-level `pipeline_version` as `text/plain`.
+`GET /version` (`src/main.py:381`) returns the module-level `pipeline_version` as `text/plain`.
 
 ### Camera models
 
@@ -102,7 +105,7 @@ Query image refusals: `413` for more than 20 MB or more than 8192 px a side or 4
 5. Load the faiss `OPQMatrix` and `ProductQuantizer` from `opq_matrix.tf` / `pq_quantizer.pq`.
 6. Re-validate the API-forwarded `ReconstructionMetrics` as `RawMapMetrics` — drops every field except the five the calibration features consume (`map_image_count`, `map_point_count`, `map_avg_track_length`, `map_bounding_volume_m3`, `map_viewpoint_diversity`).
 
-Returns a frozen `Map` dataclass. Cached in `_maps: dict[UUID, Map]` (`src/main.py:44`) for the container's lifetime.
+Returns a frozen `Map` dataclass. Cached in `_maps` (`src/main.py:74`), a `MapCache` that evicts the least recently used maps above LOCALIZER_MAP_CACHE_GB and maps unused for LOCALIZER_MAP_IDLE_H (task #295). A fresh load is recorded in the warm list (`warmup.record_map`, task #378) so a restart loads the map again in the background.
 
 ### Pipeline
 
@@ -193,7 +196,7 @@ The Dockerfile bakes `LOCALIZER_SHA` in the *last* `ENV` layer, so only that lay
 
 **Models, calibration, and S3 client load at module import — no async startup hook.** Litestar's lifespan hooks would let the loader run async, but the loads are CPU/GPU-blocking and run exactly once, so async buys nothing. Module import is the simplest correct shape.
 
-**Per-map artifacts are downloaded inline on first request, not pre-warmed.** A pre-warm would need a Postgres dependency (to know which reconstruction IDs exist) and a startup ordering constraint with the API. Inline-on-first-use trades a one-time slow request per never-before-seen ID for zero coupling. The three localizer processes share `/tmp/reconstructions/`: a file whose sha256 is the manifest's is kept, not downloaded again, so only the first process to load a map pays the download (task #376 — before this, a session pinned to a cold process could spend ~52 s downloading and trip the API's 60 s timeout). The cost: the `Map` cache is unbounded and `/tmp/reconstructions/` accumulates indefinitely. Acceptable on the current scale (small number of maps per deployment); becomes a real leak in production.
+**Per-map artifacts are downloaded inline on first request, then re-warmed from a warm list after a restart.** A startup pre-warm that asks "which reconstruction IDs exist" would need a Postgres dependency and a startup ordering constraint with the API; that coupling was rejected. Instead (task #378) `get_map` remembers every freshly loaded map — id plus the request's metrics, which `load_map` needs — in `warm_maps.json` in the shared reconstructions dir, and a daemon thread at startup loads those maps again through the `MapCache`. The list answers "which maps were in use", which is the useful subset, and needs no database. A map never asked for again costs one background load; a map asked for while warming is shared via the cache's load lock, never loaded twice. The three localizer processes share `/tmp/reconstructions/`: a file whose sha256 is the manifest's is kept, not downloaded again, so only the first process to load a map pays the download (task #376 — before this, a session pinned to a cold process could spend ~52 s downloading and trip the API's 60 s timeout). The dir is a bind mount (`compose.local.yml`), so a container restart keeps the files and the warm list and warming pays only the ~8 s of reads per map, not the ~11 s download (15-28 s first requests observed on 11-30 became ~1 s). The cost: `/tmp/reconstructions/` accumulates indefinitely, now across restarts. Acceptable on the current scale (small number of maps per deployment); prune by hand, and it becomes a real leak in production.
 
 **Database descriptors are OPQ + PQ compressed, query descriptors are not.** OPQ + PQ shrinks per-image descriptor storage by ~30x with a precision floor that LightGlue tolerates well in the asymmetric q->db direction. Compressing the query side too would save no storage (it's transient) and pay the encode + decode cost on the hot path.
 
@@ -213,12 +216,11 @@ The Dockerfile bakes `LOCALIZER_SHA` in the *last* `ENV` layer, so only that lay
 
 ## Known gaps
 
-- `src/main.py:81` — `if environ.get("CODEGEN"): raise` is a bare `raise` with no active exception. Reaches `RuntimeError: No active exception to re-raise` if CODEGEN=1 leaks into a running container. Should be `raise NotImplementedError(...)` or removed in favor of the existing `assert calibration is not None`.
-- `src/main.py:40-43` — `_executor`, `_load_lock`, `_load_state`, `_load_error` are declared but never read. Vestigial from an earlier async-load design.
+- `src/main.py:186` — `if environ.get("CODEGEN"): raise` is a bare `raise` with no active exception. Reaches `RuntimeError: No active exception to re-raise` if CODEGEN=1 leaks into a running container. Should be `raise NotImplementedError(...)` or removed in favor of the existing `assert calibration is not None`.
+- `src/main.py:60-63` — `_executor`, `_load_lock`, `_load_state`, `_load_error` are declared but never read. Vestigial from an earlier async-load design.
 - `src/schemas.py` — `LoadState` enum and `LoadStateResponse` are imported in `main.py` but never used. The only reference is the dead `_load_state` annotation. Companion to the dead executor scaffolding.
 - `pyproject.toml` — `[tool.hatch.build.targets.wheel] packages = ["src/localize"]` and `[project.scripts] localize = "localize.main:main"` reference a non-existent `localize/` subdirectory. The wheel installs no Python modules; the runtime works only because `entrypoint.sh` cd's into `/app/docker/localizer` and uvicorn resolves `src.main:app` from the working directory.
-- `_maps: dict[UUID, Map]` (`src/main.py:44`) has no eviction. Memory grows linearly with the number of distinct reconstruction IDs the process has localized against.
-- `/tmp/reconstructions/` grows unboundedly on disk. Every artifact downloaded from MinIO stays there for the container's lifetime.
+- `/tmp/reconstructions/` grows unboundedly on disk. Every artifact downloaded from MinIO stays there; since task #378 the dir is a bind mount, so it survives container restarts and is pruned only by hand.
 - `load_map` is not reentrant. Two concurrent requests for the same un-cached id race on `s3.download_file` and both insert into `_maps`. `_load_lock` exists but isn't used.
 - `build_metrics._compute_inlier_coverage` (`src/build_metrics.py:26`) catches bare `Exception` from `ConvexHull`. Tighter `except QhullError` would avoid masking unrelated numerical bugs.
 - The success response (`list[Localization]`) silently omits failed reconstruction IDs. A caller can detect that fewer entries came back than were requested but cannot recover the per-id error reason; that information is only surfaced in the 422 detail when *every* id fails.

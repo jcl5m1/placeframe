@@ -43,6 +43,7 @@ from pydantic import BeforeValidator, Json
 from scipy.spatial.transform import Rotation
 
 from core.calibration import CalibrationArtifact
+from . import warmup
 from .map import MAP_MANIFESTS, Map, ledgers, load_map
 from .map_cache import MapCache
 from .rectify import CameraImageMismatch, rectify
@@ -106,7 +107,7 @@ class LocalizationRequest(MultipartRequestModel):
     image: UploadFile
 
 
-def checked_load_map(id: UUID, metrics):
+def checked_load_map(id: UUID, metrics: ReconstructionMetrics) -> Map:
     # A map whose files differ from the sha256 manifest of its build is refused (task #163; map.verify_map_files).
     from .map import MapChanged
 
@@ -117,15 +118,24 @@ def checked_load_map(id: UUID, metrics):
         raise HTTPException(status_code=HTTP_409_CONFLICT, detail=str(e)) from e
 
 
-def get_map(id: UUID, metrics) -> Map:
+def get_map(id: UUID, metrics: ReconstructionMetrics) -> Map:
+    fresh = id not in _maps
     m = _maps.get(id, partial(checked_load_map, id, metrics))
     # Approved landmark removals (task #330, map.py): a map whose ledger's approved list changed since it was
     # loaded is loaded again. A request that already holds the old copy finishes with it.
     if ledgers.approved(id)[0] != m.ledger_stamp:
         print(f"map {id}: its approved landmark removals changed; loading the map again")
         _maps.discard(id, m)
+        fresh = True
         m = _maps.get(id, partial(checked_load_map, id, metrics))
+    if fresh:
+        warmup.record_map(RECONSTRUCTIONS_DIR, id, metrics)  # so a restart warms it (warmup.py, task #378)
     return m
+
+
+def warm_map(id: UUID, metrics: ReconstructionMetrics) -> None:
+    """Load a map of the warm list through the map cache: a request for it shares the load, never doubles it."""
+    _maps.get(id, partial(checked_load_map, id, metrics))
 
 
 # Query images come from any signed-in user. Phones send JPEG, at most 1920 x 1080 so far (2,484 recorded queries,
@@ -376,6 +386,11 @@ openapi_config = OpenAPIConfig("Localizer", "0.1.0", servers=[Server(url="http:/
 
 
 app = create_litestar_app([localize_image, localize_tracked, get_localizer_version], openapi_config)
+
+# Warm the models and the maps this deployment used before a restart, in the background (task #378): the first
+# request after a restart then finds them loaded instead of paying the download and the reads inline.
+if not environ.get("CODEGEN"):
+    warmup.start(RECONSTRUCTIONS_DIR, warm_map)
 
 
 def _transform(m: np.ndarray) -> Transform:

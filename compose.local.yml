@@ -182,6 +182,13 @@ services:
       #  tiles.py, map_cache.py — tile routing of tracked frames and the byte limit of the loaded maps (task #295).
       - ./docker/localizer/src/tiles.py:/app/docker/localizer/src/tiles.py:ro
       - ./docker/localizer/src/map_cache.py:/app/docker/localizer/src/map_cache.py:ro
+      #  warmup.py — warm start (task #378): at startup a background thread gives the models one dummy inference and
+      #           loads again the maps used before a restart (warm_maps.json in the reconstructions dir), so the
+      #           first request after a restart does not pay the map load inline (15-28 s on 11-30).
+      - ./docker/localizer/src/warmup.py:/app/docker/localizer/src/warmup.py:ro
+      #  The map download dir, persistent (task #378): the downloaded map files and the warm list survive a
+      #  container restart, so warming pays only the reads, not the download. Grows unbounded — prune by hand.
+      - /home/jcl5m1/pf_data/reconstructions_cache:/tmp/reconstructions
       - /home/jcl5m1/pf_data/map_manifests:/etc/placeframe/map_manifests:ro
       #  Task #330: the landmark ledgers (placeframe-insta360 landmark_ledger.py, #315). map.py loads a map without the
       #  points of its approved removal list (read again every LANDMARK_LEDGER_CHECK_S, default 60 s).
