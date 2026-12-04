@@ -365,3 +365,43 @@ def test_the_memory_guard_drops_maps_until_the_container_has_free_memory() -> No
     finally:
         mc.trim_heap = old
     assert dropped == [a, b] and c in cache
+
+
+def test_a_warm_load_waiting_for_the_slot_does_not_block_a_request_load_of_its_process() -> None:
+    # 12-04 offline test: a request waited 78 s behind its process's warm load, which held the process's load lock
+    # while it waited for the container's load slot.
+    import src.map_cache as mc
+
+    slot = threading.Lock()
+    other_process = threading.Event()
+
+    class Slot:
+        def __init__(self, low: bool) -> None:
+            self.low, self.got = low, False
+
+        def __enter__(self):
+            self.got = slot.acquire(blocking=not self.low)
+            return self.got
+
+        def __exit__(self, *exc):
+            if self.got:
+                slot.release()
+
+    order: list = []
+    cache = MapCache(5 * GIB, 0.0, measure=Memory(), load_slot=lambda low=False: Slot(low))
+    a, b = uuid4(), uuid4()
+    slot.acquire()  # another process loads a big map
+    old_sleep = mc.sleep
+    mc.sleep = lambda s: time.sleep(min(s, 0.05))
+    try:
+        warm = threading.Thread(target=lambda: cache.get(a, lambda: (order.append("warm"), FakeMap(0.1))[1], optional=True))
+        warm.start()
+        time.sleep(0.2)
+        assert cache.ready(b, lambda: (order.append("request"), FakeMap(0.1))[1]) is None
+        time.sleep(0.2)
+        slot.release()  # the other process's load ends
+        wait_until(lambda: b in cache)
+        warm.join(5)
+    finally:
+        mc.sleep = old_sleep
+    assert order[0] == "request" and a in cache

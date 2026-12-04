@@ -96,8 +96,9 @@ LOAD_SLOTS = int(environ.get("LOCALIZER_LOAD_SLOTS", "1"))
 
 @contextmanager
 def _load_slot(low: bool = False):
-    """A load slot of the container. low (a warm load): taken only while no request load waits for a slot (a request
-    load touches load.wanted while it waits), so warming never delays a request's map."""
+    """A load slot of the container; yields True when it is held. low (a warm load): one try only, and only while no
+    request load waits for a slot (a request load touches load.wanted while it waits); yields False when it is not
+    free, and the caller tries again later without holding any lock (map_cache.py)."""
     files = []
     wanted = RECONSTRUCTIONS_DIR / "load.wanted"
     try:
@@ -107,26 +108,23 @@ def _load_slot(low: bool = False):
         print(f"map load slot: not used ({e})")
         for f in files:
             f.close()
-        yield
+        yield True
         return
     try:
-        while True:
-            if low:
-                try:
-                    waiting = time() - wanted.stat().st_mtime < 2.0
-                except OSError:
-                    waiting = False
-                if not waiting and _try_lock(files):
-                    break
-            else:
-                if _try_lock(files):
-                    break
-                try:
-                    wanted.touch()
-                except OSError:
-                    pass
+        if low:
+            try:
+                waiting = time() - wanted.stat().st_mtime < 2.0
+            except OSError:
+                waiting = False
+            yield (not waiting) and _try_lock(files)
+            return
+        while not _try_lock(files):
+            try:
+                wanted.touch()
+            except OSError:
+                pass
             sleep(0.2)
-        yield
+        yield True
     finally:
         for f in files:
             f.close()  # releases the lock
