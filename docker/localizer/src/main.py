@@ -8,7 +8,7 @@ from functools import partial
 from os import environ
 from pathlib import Path
 from contextlib import contextmanager
-from time import monotonic, sleep
+from time import monotonic, sleep, time
 from typing import Annotated, TypedDict, cast
 from uuid import UUID
 
@@ -95,8 +95,11 @@ LOAD_SLOTS = int(environ.get("LOCALIZER_LOAD_SLOTS", "1"))
 
 
 @contextmanager
-def _load_slot():
+def _load_slot(low: bool = False):
+    """A load slot of the container. low (a warm load): taken only while no request load waits for a slot (a request
+    load touches load.wanted while it waits), so warming never delays a request's map."""
     files = []
+    wanted = RECONSTRUCTIONS_DIR / "load.wanted"
     try:
         for k in range(max(LOAD_SLOTS, 1)):
             files.append(open(RECONSTRUCTIONS_DIR / f"load.slot.{k}", "a"))
@@ -107,7 +110,21 @@ def _load_slot():
         yield
         return
     try:
-        while not _try_lock(files):
+        while True:
+            if low:
+                try:
+                    waiting = time() - wanted.stat().st_mtime < 2.0
+                except OSError:
+                    waiting = False
+                if not waiting and _try_lock(files):
+                    break
+            else:
+                if _try_lock(files):
+                    break
+                try:
+                    wanted.touch()
+                except OSError:
+                    pass
             sleep(0.2)
         yield
     finally:
@@ -163,6 +180,7 @@ if not environ.get("CODEGEN"):
 
     load_models()
     _maps.start_idle_sweep()
+    _maps.start_memory_guard()
     pipeline_version = environ["LOCALIZER_SHA"]
     calibration = load_global_calibration(CALIBRATION_GLOBAL_PATH, pipeline_version)
     print(f"Loaded global calibration (pipeline_version={pipeline_version[:12]}…)")
@@ -242,12 +260,19 @@ def ready_map(id: UUID, metrics: ReconstructionMetrics) -> Map | None:
 
 
 def require_maps(ids: list[UUID], metrics: dict[UUID, ReconstructionMetrics]) -> dict[UUID, Map]:
-    """The maps of a request; MapLoading (503) when one of them is not loaded yet. All loads start at once."""
+    """The maps of a request; all loads start at once. MapLoading (503) while one of them is not loaded yet, but only
+    when all of them fit in the map cache together: a request whose maps do not fit gets an answer from the maps
+    that are loaded (the others load meanwhile), never 503 again and again; 503 only when none is loaded."""
     maps = {id: ready_map(id, metrics[id]) for id in dict.fromkeys(ids)}
     loading = [id for id, m in maps.items() if m is None]
+    ready = {id: m for id, m in maps.items() if m is not None}
     if loading:
-        raise MapLoading(loading)
-    return cast(dict[UUID, Map], maps)
+        total = sum(_maps.expected_bytes(id) for id in maps)
+        if not ready or _maps.limit_bytes <= 0 or total <= _maps.limit_bytes:
+            raise MapLoading(loading)
+        print(f"maps {', '.join(str(i)[:8] for i in maps)}: {total / 2**30:.1f} GiB together, more than the map cache; "
+              f"answering from the loaded ones ({', '.join(str(i)[:8] for i in ready)})")
+    return ready
 
 
 def warm_map(id: UUID, metrics: ReconstructionMetrics) -> None:
@@ -322,6 +347,8 @@ async def localize_image(
 
     maps = require_maps(data.reconstruction_ids, data.metrics)
     for id in data.reconstruction_ids:
+        if id not in maps:  # still loading; the request's maps do not fit in the cache together
+            continue
         map = maps[id]
 
         try:
@@ -396,11 +423,11 @@ async def localize_tracked(
     # meanwhile). Else the frame gets 503 map_loading and no tracker has seen it.
     maps: dict[UUID, Map] = {}
     loading: list[UUID] = []
-    for id in (UUID(i) for i in single):
-        if (m := ready_map(id, data.metrics[id])) is not None:
-            maps[id] = m
-        else:
-            loading.append(id)
+    if single:
+        try:
+            maps |= require_maps([UUID(i) for i in single], data.metrics)
+        except MapLoading as e:
+            loading += e.ids
     for group, (router, _) in groups.items():
         tracker = _sessions.get(data.session_id, f"group:{group}")
         tiles, _why = tiles_to_try(
@@ -446,7 +473,7 @@ async def localize_tracked(
         )
 
     results: list[tuple[UUID, Tracker, FrameResult, list[Candidate]]] = []
-    for id in (UUID(i) for i in single):
+    for id in (UUID(i) for i in single if UUID(i) in maps):
         tracker = _sessions.get(data.session_id, str(id))
         candidates = await candidates_for(id, tracker)
         results.append((id, tracker, tracker.update(odom_from_camera, candidates), candidates))
