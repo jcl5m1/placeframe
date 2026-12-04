@@ -7,8 +7,8 @@ from io import BytesIO
 from functools import partial
 from os import environ
 from pathlib import Path
-from time import monotonic
-from typing import Annotated, TypedDict, cast
+from threading import Lock
+from typing import Annotated, TypedDict
 from uuid import UUID
 
 from common.boto_clients import create_s3_client
@@ -36,7 +36,6 @@ from litestar.status_codes import (
     HTTP_413_REQUEST_ENTITY_TOO_LARGE,
     HTTP_415_UNSUPPORTED_MEDIA_TYPE,
     HTTP_422_UNPROCESSABLE_ENTITY,
-    HTTP_503_SERVICE_UNAVAILABLE,
 )
 from PIL import Image as PILImage, UnidentifiedImageError
 from core.transform import Float3, Float4, Transform
@@ -49,16 +48,20 @@ from .map import MAP_MANIFESTS, Map, ledgers, load_map
 from .map_cache import MapCache
 from .rectify import CameraImageMismatch, rectify
 from .landmarks import FrameLandmarks, NotLocalized, frame_landmarks, not_localized_response
-from .schemas import Localization, TrackedLocalization
+from .schemas import LoadState, Localization, TrackedLocalization
 from .settings import get_settings
-from .tiles import TileGroups, localize_in_tiles, tiles_to_try
+from .tiles import TileGroups, localize_in_tiles
 from .tracker import Candidate, FrameResult, Sessions, Tracker, pose_from_quaternion, sigma
 
 RECONSTRUCTIONS_DIR = Path("/tmp/reconstructions")
 CALIBRATION_GLOBAL_PATH = Path("/etc/placeframe/calibration/global.json")
 
 
+_executor = ThreadPoolExecutor(max_workers=2)
 _track_executor = ThreadPoolExecutor(max_workers=int(environ.get("LOCALIZER_TRACK_WORKERS", "2")))
+_load_lock = Lock()
+_load_state: dict[UUID, LoadState] = {}
+_load_error: dict[UUID, str] = {}
 
 
 def _forget_map(key: int) -> None:
@@ -67,13 +70,8 @@ def _forget_map(key: int) -> None:
     forget_map(key)
 
 
-def _warm_list() -> set[UUID]:
-    return {id for id, _ in warmup.read_warm_maps(RECONSTRUCTIONS_DIR)}
-
-
 # Loaded maps of this process: least recently used ones dropped above LOCALIZER_MAP_CACHE_GB (map_cache.py, #295).
-# The idle drop keeps the maps of the warm list (task #445).
-_maps: MapCache[Map] = MapCache(on_free=_forget_map, pinned=_warm_list)
+_maps: MapCache[Map] = MapCache(on_free=_forget_map)
 _sessions = Sessions()
 # Tile plans of places built as tiles (fleet/tiler.py map groups, mounted with the manifests; tiles.py, #295).
 _tile_groups = TileGroups(MAP_MANIFESTS / "groups")
@@ -120,70 +118,23 @@ def checked_load_map(id: UUID, metrics: ReconstructionMetrics) -> Map:
         raise HTTPException(status_code=HTTP_409_CONFLICT, detail=str(e)) from e
 
 
-# A request whose map is not loaded in this process does not wait for the load (task #445). The map loads in a
-# background thread, and the request gets 503 with extra.code "map_loading" and a Retry-After header at once; the
-# requests for the maps that are loaded go on. Before, the load ran in the request: 12-26 s of reads, up to 100 s on a
-# loaded machine, and all the requests of the process waited (12-03: the API's 60 s call timed out, 502).
-RETRY_AFTER_S = int(environ.get("LOCALIZER_RETRY_AFTER_S", "5"))
-RECORD_EVERY_S = 600.0  # a map in use goes to the front of the warm list at most this often per process
-_recorded: dict[UUID, float] = {}
-
-
-class MapLoading(Exception):
-    def __init__(self, ids: list[UUID]) -> None:
-        super().__init__(ids)
-        self.ids = ids
-
-
-def map_loading_response(_request: object, e: MapLoading):
-    from litestar import Response
-
-    return Response(
-        {
-            "status_code": HTTP_503_SERVICE_UNAVAILABLE,
-            "detail": "Map loading: " + ", ".join(str(i) for i in e.ids) + f"; retry in {RETRY_AFTER_S} s",
-            "extra": {"code": "map_loading", "maps": [str(i) for i in e.ids]},
-        },
-        status_code=HTTP_503_SERVICE_UNAVAILABLE,
-        headers={"Retry-After": str(RETRY_AFTER_S)},
-    )
-
-
-def _load_and_record(id: UUID, metrics: ReconstructionMetrics) -> Map:
-    m = checked_load_map(id, metrics)
-    warmup.record_map(RECONSTRUCTIONS_DIR, id, metrics)  # so a restart warms it (warmup.py, task #378)
-    _recorded[id] = monotonic()
-    return m
-
-
-def ready_map(id: UUID, metrics: ReconstructionMetrics) -> Map | None:
-    """The loaded map, or None while it loads in the background (a load starts when none runs)."""
-    m = _maps.ready(id, partial(_load_and_record, id, metrics))
-    if m is None:
-        return None
-    # Approved landmark removals (task #330, map.py): a map whose ledger's approved list changed since it was loaded
-    # is loaded again in the background; the requests use the old copy until the new one is loaded.
-    if ledgers.approved(id)[0] != m.ledger_stamp and not _maps.loading(id):
+def get_map(id: UUID, metrics: ReconstructionMetrics) -> Map:
+    fresh = id not in _maps
+    m = _maps.get(id, partial(checked_load_map, id, metrics))
+    # Approved landmark removals (task #330, map.py): a map whose ledger's approved list changed since it was
+    # loaded is loaded again. A request that already holds the old copy finishes with it.
+    if ledgers.approved(id)[0] != m.ledger_stamp:
         print(f"map {id}: its approved landmark removals changed; loading the map again")
-        _maps.refresh(id, partial(_load_and_record, id, metrics))
-    if monotonic() - _recorded.get(id, -RECORD_EVERY_S) >= RECORD_EVERY_S:
-        _recorded[id] = monotonic()
-        warmup.record_map(RECONSTRUCTIONS_DIR, id, metrics)  # a map in use stays in the warm list
+        _maps.discard(id, m)
+        fresh = True
+        m = _maps.get(id, partial(checked_load_map, id, metrics))
+    if fresh:
+        warmup.record_map(RECONSTRUCTIONS_DIR, id, metrics)  # so a restart warms it (warmup.py, task #378)
     return m
-
-
-def require_maps(ids: list[UUID], metrics: dict[UUID, ReconstructionMetrics]) -> dict[UUID, Map]:
-    """The maps of a request; MapLoading (503) when one of them is not loaded yet. All loads start at once."""
-    maps = {id: ready_map(id, metrics[id]) for id in dict.fromkeys(ids)}
-    loading = [id for id, m in maps.items() if m is None]
-    if loading:
-        raise MapLoading(loading)
-    return cast(dict[UUID, Map], maps)
 
 
 def warm_map(id: UUID, metrics: ReconstructionMetrics) -> None:
-    """Load a map of the warm list through the map cache: a request for it gets 503 map_loading until it is loaded,
-    and the map is never loaded twice."""
+    """Load a map of the warm list through the map cache: a request for it shares the load, never doubles it."""
     _maps.get(id, partial(checked_load_map, id, metrics))
 
 
@@ -226,7 +177,7 @@ def rectified_query(camera: CameraConfig, image: bytes):
 @post(
     "/localization",
     operation_class=MultipartRequestOperation,
-    exception_handlers={NotLocalized: not_localized_response, MapLoading: map_loading_response},
+    exception_handlers={NotLocalized: not_localized_response},
 )
 async def localize_image(
     data: Annotated[LocalizationRequest, Body(media_type=RequestEncodingType.MULTI_PART)],
@@ -246,9 +197,8 @@ async def localize_image(
     errors: list[str] = []
     failed: list[dict] = []  # the landmark records of the maps that did not localize (task #352)
 
-    maps = require_maps(data.reconstruction_ids, data.metrics)
     for id in data.reconstruction_ids:
-        map = maps[id]
+        map = get_map(id, data.metrics[id])
 
         try:
             assert calibration is not None  # CODEGEN-guarded; runtime always has it
@@ -294,11 +244,7 @@ class TrackedLocalizationRequest(MultipartRequestModel):
 
 # Localization of a moving client: each frame comes with its odometry pose, and a per-session multi-hypothesis
 # tracker keeps every place the frames could be from, returning the most probable one (OpenCV axes only).
-@post(
-    "/localization/track",
-    operation_class=MultipartRequestOperation,
-    exception_handlers={MapLoading: map_loading_response},
-)
+@post("/localization/track", operation_class=MultipartRequestOperation)
 async def localize_tracked(
     data: Annotated[TrackedLocalizationRequest, Body(media_type=RequestEncodingType.MULTI_PART)],
 ) -> TrackedLocalization:
@@ -317,32 +263,9 @@ async def localize_tracked(
     assert calibration is not None  # CODEGEN-guarded; runtime always has it
     hint = _position_hint(data.position_hint)
     groups, single = _tile_groups.split([str(i) for i in data.reconstruction_ids])
-    # The maps of this frame before any tracker update (task #445): every single map must be loaded, and of each
-    # tiled place at least one of the tiles to try (the frame is localized against the loaded ones; the others load
-    # meanwhile). Else the frame gets 503 map_loading and no tracker has seen it.
-    maps: dict[UUID, Map] = {}
-    loading: list[UUID] = []
-    for id in (UUID(i) for i in single):
-        if (m := ready_map(id, data.metrics[id])) is not None:
-            maps[id] = m
-        else:
-            loading.append(id)
-    for group, (router, _) in groups.items():
-        tracker = _sessions.get(data.session_id, f"group:{group}")
-        tiles, _why = tiles_to_try(
-            router, tracker.tile, tracker.predicted_map_from_camera(odom_from_camera), hint, tracker.confident
-        )
-        ready = {UUID(t): m for t in tiles if (m := ready_map(UUID(t), data.metrics[UUID(t)])) is not None}
-        maps |= ready
-        if not ready:
-            loading += [UUID(t) for t in tiles]
-    if loading:
-        raise MapLoading(loading)
 
     async def candidates_for(id: UUID, tracker: Tracker) -> list[Candidate]:
-        map = maps.get(id)
-        if map is None:  # a tile that still loads: no candidates from it in this frame
-            return []
+        map = get_map(id, data.metrics[id])
         # On a worker thread: one request's CPU work (decoding, pose estimation) overlaps another's GPU work, and
         # the server keeps answering while a frame is processed.
         candidates = await get_running_loop().run_in_executor(
