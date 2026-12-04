@@ -248,6 +248,10 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
 - **Localization session** (`session`, task #304): localization starts with no tap, keeps running (no stop or
   restart, poses all the time) while Settings, Work items and the Localize tab again are opened, and Stop
   localizing / Start localizing at the bottom of the tab stop and start it.
+- **The map loads** (`map_loading`, task #464): the test server answers the first 3 frames 503
+  `{"extra": {"code": "map_loading"}}` with `Retry-After: 2`, as the API does while the localizer loads a map. The
+  test checks that the status line says "Loading the map…" and never "Error", that the next frame waits Retry-After,
+  and that the app localizes after the load.
 - **Pair a device** (`pair_device`, task #362): Settings > Devices > Pair a device through the accessibility tree; the
   test server has the device pairing API in memory (`DeviceStubs` in `sim_server.py`), and `POST /sim/pair` is the
   device camera that reads the code. The test checks the spoken guidance and a hint, "Found. Paired: Hall camera. It
