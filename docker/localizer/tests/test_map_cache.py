@@ -1,9 +1,12 @@
 """The byte limit of the loaded maps (src/map_cache.py, task #295)."""
 
 import gc
+import threading
+import time
 from uuid import uuid4
 
 import numpy as np
+import pytest
 from src.map_cache import GIB, MapCache, array_bytes
 
 
@@ -89,7 +92,7 @@ def test_no_limit() -> None:
 
 
 def test_discard_loads_the_map_again() -> None:
-    # Task #330: a map whose approved landmark removals changed is dropped and loaded again (main.get_map).
+    # Task #330: a map whose approved landmark removals changed is dropped and loaded again (main.ready_map refreshes it).
     cache, loader, _, _ = make(5.0)
     a = uuid4()
     old = cache.get(a, loader(1.0))
@@ -98,3 +101,105 @@ def test_discard_loads_the_map_again() -> None:
     assert not cache.discard(a)
     new = cache.get(a, loader(1.0))
     assert new is not old and cache.loads == 2
+
+
+# Task #445: background loads. A request never waits for a load; it gets None (503 map_loading) until the map is in.
+
+
+def wait_until(cond, timeout: float = 5.0) -> None:
+    end = time.monotonic() + timeout
+    while not cond():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.005)
+
+
+def gated(loader, gib: float):
+    """A load that waits until the test opens the gate."""
+    gate, started = threading.Event(), threading.Event()
+    inner = loader(gib)
+
+    def load():
+        started.set()
+        assert gate.wait(5)
+        return inner()
+
+    return load, gate, started
+
+
+def test_a_cold_map_loads_in_the_background_and_the_request_does_not_wait() -> None:
+    cache, loader, _, _ = make(5.0)
+    a = uuid4()
+    load, gate, started = gated(loader, 1.0)
+    t = time.monotonic()
+    assert cache.ready(a, load) is None
+    assert time.monotonic() - t < 0.5 and started.wait(5) and cache.loading(a)
+    assert cache.ready(a, load) is None  # a second request: still loading, no second load
+    gate.set()
+    wait_until(lambda: a in cache and not cache.loading(a))
+    assert cache.ready(a, load) is not None and cache.loads == 1
+
+
+def test_a_loaded_map_is_served_while_another_map_loads() -> None:
+    cache, loader, _, _ = make(5.0)
+    a, b = uuid4(), uuid4()
+    m_b = cache.get(b, loader(1.0))
+    load, gate, started = gated(loader, 1.0)
+    assert cache.ready(a, load) is None and started.wait(5)
+    t = time.monotonic()
+    assert cache.ready(b, loader(1.0)) is m_b
+    assert time.monotonic() - t < 0.1
+    gate.set()
+    wait_until(lambda: a in cache)
+
+
+def test_a_failed_background_load_is_raised_once_and_then_tried_again() -> None:
+    cache, loader, _, _ = make(5.0)
+    a = uuid4()
+
+    def fail():
+        raise RuntimeError("map changed")
+
+    assert cache.ready(a, fail) is None
+    wait_until(lambda: not cache.loading(a))
+    with pytest.raises(RuntimeError, match="map changed"):
+        cache.ready(a, fail)
+    assert cache.ready(a, loader(1.0)) is None  # loads again
+    wait_until(lambda: a in cache)
+
+
+def test_refresh_serves_the_old_copy_until_the_new_one_is_loaded() -> None:
+    cache, loader, _, _ = make(5.0)
+    a = uuid4()
+    old = cache.get(a, loader(1.0))
+    load, gate, started = gated(loader, 1.0)
+    cache.refresh(a, load)
+    assert started.wait(5)
+    assert cache.ready(a, loader(1.0)) is old
+    gate.set()
+    wait_until(lambda: not cache.loading(a))
+    new = cache.ready(a, loader(1.0))
+    assert new is not None and new is not old and len(cache) == 1
+
+
+def test_a_request_during_a_blocking_warm_load_does_not_start_a_second_load() -> None:
+    cache, loader, _, _ = make(5.0)
+    a = uuid4()
+    load, gate, started = gated(loader, 1.0)
+    warm = threading.Thread(target=cache.get, args=(a, load))
+    warm.start()
+    assert started.wait(5)
+    assert cache.ready(a, loader(1.0)) is None
+    gate.set()
+    warm.join(5)
+    assert cache.loads == 1 and cache.ready(a, loader(1.0)) is not None
+
+
+def test_the_idle_drop_keeps_the_pinned_maps() -> None:
+    memory, clock = Memory(), [0.0]
+    a, b = uuid4(), uuid4()
+    cache = MapCache(5 * GIB, 3600.0, pinned=lambda: {a}, measure=memory, clock=lambda: clock[0])
+    cache.get(a, lambda: FakeMap(1.0))
+    cache.get(b, lambda: FakeMap(1.0))
+    clock[0] = 7200.0
+    assert cache.drop_idle() == [b]
+    assert a in cache and b not in cache
