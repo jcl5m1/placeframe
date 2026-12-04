@@ -156,6 +156,10 @@ services:
       # recordings, 1.4 GiB for the 20,000-image lakehouse, 0.4-0.55 GiB for an 8,000-image tile. 2 GiB holds the two
       # maps in use, or 4 tiles (a first frame without a prediction tries up to 4).
       LOCALIZER_MAP_CACHE_GB: "2"
+      # Warm start off (12-03 21:2x, #445): after a restart the 3 processes warmed the same 8-map warm list at once;
+      # each process reached 5.1-5.2 GB (models + CUDA host memory + maps + extract buffers), 3 x 5.2 > the 14g limit:
+      # OOM kills at 20:56, 21:08, 21:14, 21:20. Maps load on first use again until #445 limits the warm loads.
+      LOCALIZER_WARM: "0"
     # Three localizer processes on one GPU (ports 8000-8002): the API sends each tracked session to one of them
     # (LOCALIZER_TRACK_URLS); single-frame requests use 8000. Each request is CPU-bound in Python, so one process
     # left a third of the GPU idle; with the feature cache (tracked.py), 3 processes gave 11.7 q/s at a median under
