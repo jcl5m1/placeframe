@@ -411,13 +411,7 @@ def _record_tracked(
         # The frame's reconstruction, PnP inlier point3D ids and gate results (task #352; localizer landmarks.py).
         "landmarks": [landmarks] if landmarks else [],
     }
-    try:
-        day.mkdir(parents=True, exist_ok=True)
-        (day / f"{stem}.jpg").write_bytes(image)
-        with (day / "requests.jsonl").open("a") as f:
-            f.write(json.dumps(entry, default=str) + "\n")
-    except Exception as e:
-        print(f"[localization-recorder] failed to record request: {e!r}")
+    write_record(day, stem, image, entry)
 
 
 def _record(
@@ -457,13 +451,28 @@ def _record(
         # Per map tried: its reconstruction, the PnP inlier point3D ids and gate results (task #352).
         "landmarks": landmarks,
     }
+    write_record(day, stem, image, entry)
+
+
+def write_record(day: Path, stem: str, image: bytes, entry: dict[str, Any]) -> None:
     try:
         day.mkdir(parents=True, exist_ok=True)
         (day / f"{stem}.jpg").write_bytes(image)
         with (day / "requests.jsonl").open("a") as f:
             f.write(json.dumps(entry, default=str) + "\n")
+        _give_to_owner_of(day.parent, [day, day / f"{stem}.jpg", day / "requests.jsonl"])
     except Exception as e:
         print(f"[localization-recorder] failed to record request: {e!r}")
+
+
+# The API container runs as root, so without this the day folders on the host bind mount are root:root 755 and the
+# host user that owns the recordings folder (the backup's archive and retention step) cannot remove old days.
+def _give_to_owner_of(root: Path, paths: list[Path]) -> None:
+    owner = root.stat()
+    for path in paths:
+        st = path.stat()
+        if (st.st_uid, st.st_gid) != (owner.st_uid, owner.st_gid):
+            os.chown(path, owner.st_uid, owner.st_gid)
 
 
 @get("/version")

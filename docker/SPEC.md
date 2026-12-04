@@ -68,6 +68,10 @@ A client can register its camera one time (`POST /camera-profiles`, table `camer
 
 Error answers have `detail` (text for a person) and `extra.code` (a stable code for programs; `common.litestar.log_http_exception`): `bad_request`, `token_invalid`, `map_not_found`, `camera_profile_not_found`, `camera_profile_limit`, `camera_model`, `camera_params`, `pairing_code_invalid`, `device_limit`, `device_scope`, `device_revoked`, `rate_limited`, `busy`, `devices_off`, `auth_unavailable`, `image_too_large`, `image_format`, `not_localized`, `localizer_unavailable`. A 5xx answer has only the code; its detail is in the log. The localize endpoints send the localizer's `400`, `413`, `415` and `422` to the client with the same status (the tracked path sent `502` before). An image from a device token (claim `azp` `placeframe-device`) above 512 KB gets `413`.
 
+### Query recorder
+
+With `LOCALIZATION_RECORD_DIR` set, the API writes each `/localize` and `/localize/track` request (not the ones with the `x-placeframe-replay` header) into a folder per UTC day, `<LOCALIZATION_RECORD_DIR>/<YYYY-MM-DD>/`: the image as `<HHMMSS_ffffff>.jpg` and one JSON line in `requests.jsonl` (parameters, answer, latency, device, landmarks). A failed write is logged and does not change the answer. The day folder and its files get the owner and group of the `LOCALIZATION_RECORD_DIR` folder (`chown` when they differ). The API container runs as root, and a host bind mount keeps root as the owner; with the owner of the mounted folder, a host program that runs as that user (the archive and retention step of placeframe-insta360 `ops/backup.py`) can move and remove old days. When the API process is not root and the owners differ, the `chown` fails and the record stays in place, owned by the API user.
+
 ## Rationale
 
 - **Reconstructor and localizer split off the API rather than living inside it** because they hold GPU memory, run long jobs (reconstruction is minutes; the API request-loop is seconds), and ship with different dependency stacks (pycolmap, PyTorch with conditional `cpu` / `cuda` / `rocm` extras). Crashing them must not crash request handling.
