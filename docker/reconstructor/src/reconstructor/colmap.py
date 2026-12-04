@@ -76,6 +76,14 @@ PLACEMENT_FIRST_FRAME = "first_frame"
 PLACEMENT_ALL_FRAMES = "all_frames"
 PLACEMENT_FIXED = "fixed"  # merge only the new recording (task #269): the base map's frame, no transform
 TILE_FILE = "tile.json"
+# A capture can ask the "auto" mode for a mapper (task #446): mapper_request.json {"mode": "prior_poses"}. The Insta360
+# tools ask for prior_poses for a new map from one recording with tightly coupled VIO poses (OpenVIO, about 1-2 m
+# drift over 700 m): the incremental mapper took 17.8 h for 7,686 images there, because above 4,000 images COLMAP's
+# incremental global bundle adjustment leaves the GPU solver (each one then takes 1.5-2.2 h on the CPU), while the
+# prior-pose adjustment keeps the GPU solver up to GPU_SPARSE_SOLVER_MAX_IMAGES. The host modes "incremental" and
+# "prior_poses" do not read it; a merge (several rigs) uses prior_poses anyway.
+MAPPER_REQUEST_FILE = "mapper_request.json"
+REQUESTABLE_MODES = ("prior_poses", "incremental")
 # The fit: frames with a residual above max(PRIOR_FIT_MIN_THRESHOLD_M, PRIOR_FIT_MEDIAN_FACTOR x median) are left out
 # and the fit is made again (3 rounds). Each frame's orientation adds 3 points at PRIOR_FIT_LEVER_M along its axes with
 # weight PRIOR_FIT_ROTATION_WEIGHT: the positions alone do not fix the roll about a straight walk.
@@ -216,12 +224,12 @@ def run_colmap_reconstruction(
             setattr(pipeline_options, key, mapper_config[key])
     mode = MERGE_NEW if merge is not None else mapper_config.get("mode", "incremental")
     if mode == "auto":
-        # Prior-pose mapping when the poses are trustworthy: several rigs (a merge into an existing map, whose capture
-        # carries the map's solved poses) or an explicitly tight position prior (globally consistent poses, such as a
-        # dataset's ground truth). A single recording's raw odometry drifts too much for it; incremental SfM there.
-        sigma = options.options.pose_prior_position_sigma_m
-        trusted = bool(options.options.use_prior_position) and sigma is not None and sigma <= TRUSTED_PRIOR_SIGMA_M
-        mode = "prior_poses" if len(rigs) > 1 or trusted else "incremental"
+        requested = _requested_mode(images_path)
+        mode = auto_mode(
+            len(rigs), bool(options.options.use_prior_position), options.options.pose_prior_position_sigma_m, requested
+        )
+        if requested is not None:
+            print(f"[mapper] the capture asks for {requested} ({MAPPER_REQUEST_FILE})")
     print(f"[mapper] mode={mode} config={mapper_config}")
     if merge is not None:
         request, base_model_path = merge
@@ -518,6 +526,34 @@ def _placement(capture_directory: Path, mapper_config: dict[str, Any]) -> str:
         print(f"[mapper] unknown placement {placement!r}: {PLACEMENT_FIRST_FRAME}")
         return PLACEMENT_FIRST_FRAME
     return placement
+
+
+def auto_mode(rigs: int, use_prior_position: bool, sigma_m: float | None, requested: str | None = None) -> str:
+    """The mapper of the host mode "auto". Prior-pose mapping when the poses are trustworthy: several rigs (a merge into
+    an existing map, whose capture carries the map's solved poses) or an explicitly tight position prior (globally
+    consistent poses, such as a dataset's ground truth). Else incremental SfM, unless the capture asks for a mode
+    (MAPPER_REQUEST_FILE, task #446); prior_poses only with position priors."""
+    trusted = use_prior_position and sigma_m is not None and sigma_m <= TRUSTED_PRIOR_SIGMA_M
+    if rigs > 1 or trusted:
+        return "prior_poses"
+    if requested == "prior_poses" and use_prior_position:
+        return "prior_poses"
+    return "incremental"
+
+
+def _requested_mode(capture_directory: Path) -> str | None:
+    path = capture_directory / MAPPER_REQUEST_FILE
+    if not path.exists():
+        return None
+    try:
+        mode = json.loads(path.read_text()).get("mode")
+    except (ValueError, AttributeError) as e:
+        print(f"[mapper] ignoring unreadable {MAPPER_REQUEST_FILE}: {e}")
+        return None
+    if mode not in REQUESTABLE_MODES:
+        print(f"[mapper] ignoring the requested mode {mode!r} ({MAPPER_REQUEST_FILE})")
+        return None
+    return mode
 
 
 def _mapper_config() -> dict[str, Any]:
