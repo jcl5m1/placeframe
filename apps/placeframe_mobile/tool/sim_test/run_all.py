@@ -874,6 +874,42 @@ def t_session(rn: Runner):
     ], rn.log.since(i), None)
 
 
+def t_map_loading(rn: Runner, n: int = 3, retry_after_s: float = 2.0):
+    # #464: while the server loads the map it answers 503 {"extra": {"code": "map_loading"}} with Retry-After. The
+    # status line says "Loading the map…", never "Error", the next frame waits for Retry-After, and the app localizes
+    # once the map is loaded.
+    i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0},
+                   "map_loading": n, "retry_after_s": retry_after_s})
+    seen: list[str] = []
+    cert = None
+    deadline = time.time() + 60
+    while cert is None and time.time() < deadline:
+        seen += [x for x in rn.labels("Localization status") if x not in seen]
+        cert = rn.log.wait(i, lambda e: e["ev"] == "certain" and e["certain"], 0.5)
+    ev = rn.log.since(i)
+    errors = [e for e in ev if e["ev"] == "frame_error"]
+    loading = [e for e in errors if e["answer"] == "mapLoading"]
+    other = [e for e in errors if e["answer"] != "mapLoading"]
+    reqs = [r for r in server_log()[rn.req_mark:] if r["path"] == "/localize/track"]
+    times = [dt.datetime.fromisoformat(r["time"]).timestamp() for r in reqs]
+    gaps = [b - a for a, b in zip(times, times[1:])][:n]
+    shown = [x for x in seen if "Loading the map" in x]
+    shown_error = [x for x in seen if x.endswith(": Error")]
+    rn.record("map_loading", [
+        (f"the server answered {n} x 503 map_loading", sum(1 for r in reqs if r.get("map_loading")) == n,
+         f"{len(reqs)} frames, statuses {[r['status'] for r in reqs][:n + 2]}"),
+        (f"the app read them as map_loading ({n} frame errors, no other)", len(loading) == n and not other,
+         json.dumps([e["answer"] for e in errors])),
+        ("status 'Loading the map…' shown", bool(shown), " | ".join(seen)[:240]),
+        ("status 'Error' never shown", not shown_error, " | ".join(shown_error) or "never"),
+        (f"the next frame waited Retry-After ({retry_after_s:g} s)",
+         len(gaps) == n and all(g >= retry_after_s - 0.2 for g in gaps), ", ".join(f"{g:.1f}" for g in gaps)),
+        ("localized after the load: position certain", cert is not None, f"t={cert['t']:.1f} s" if cert else "never"),
+        ("map_loading, then map_loading_over", any(e["ev"] == "map_loading" for e in ev)
+         and any(e["ev"] == "map_loading_over" for e in ev), ""),
+    ], ev, None)
+
+
 def t_startup(rn: Runner, log: Log):
     post("/sim/scenario", {"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0]}})
     i = log.mark()
@@ -1021,7 +1057,7 @@ def t_pair_device(rn: Runner):
 
 
 TESTS = ["startup", "session", "where_am_i", "menus_keep_tracking", "voice_help", "poi_list", "stt_room", "stt_poi", "stt_stairs",
-         "stt_late", "feedback", "feedback_only", "feedback_form", "pair_device",
+         "stt_late", "feedback", "feedback_only", "feedback_form", "pair_device", "map_loading",
          "walked_lakehouse",
          "walked_fairhills_stairs"]
 
@@ -1051,6 +1087,7 @@ def run_tests(rn: Runner, log: Log, only: set[str] | None):
                                    delay=2.0)),
         ("tests_card", lambda: t_tests_card(rn)),
         ("pair_device", lambda: t_pair_device(rn)),
+        ("map_loading", lambda: t_map_loading(rn)),
         ("walked_lakehouse", lambda: t_walked(rn, "walked_lakehouse_be1ef2_trip2", "lakehouse_2026-11-18_be1ef2",
                                               LAKEHOUSE, 14.4, 26.8, _goal("lakehouse_2026-11-18_be1ef2", 2),
                                               _offline("lakehouse_2026-11-18_be1ef2", 2))),

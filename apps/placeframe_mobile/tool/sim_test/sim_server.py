@@ -7,7 +7,10 @@ and the map-updater; no real account or token is involved:
   GET  /localization-maps                                   the test maps (lakehouse, Fairhills)
   POST /localize/track                                      the logged answer of the recorded frame named in the image
                                                             ("PFSIM <index>", lib/sim.dart), after its recorded latency;
-                                                            in follow mode an identity alignment
+                                                            in follow mode an identity alignment; with
+                                                            "map_loading": N in the scenario, the first N frames get
+                                                            503 {"extra": {"code": "map_loading"}} and Retry-After
+                                                            ("retry_after_s", 2), as the API while a map loads
   GET  /mapper/api/maps                                     no folders
   GET  /mapper/api/maps/<id>/floorplan                      the viewer's floor plan (~/pf_x5/viewer/maps/<plan id>)
   GET  /mapper/api/maps/<id>/slices                         404 (no slices: the tests do not need the picture)
@@ -16,7 +19,8 @@ and the map-updater; no real account or token is involved:
                                                             endpoint on this host, no sign-in), on the same plan
 
 Control (from the test runner on the host):
-  POST /sim/scenario   {"mode": "track", "track": name, "t0", "t1"} | {"mode": "follow", "map_id", "start": {...}}
+  POST /sim/scenario   {"mode": "track", "track": name, "t0", "t1"} | {"mode": "follow", "map_id", "start": {...}};
+                       either with "map_loading": N, "retry_after_s"
   GET  /sim/scenario   what the app plays (lib/sim.dart): poses and frame times of the track part, or the follow start
   POST /sim/pois       {"map_id", "pois": [...]}: replace the map's points
   POST /sim/command    {"op": "tap", "label"} | {"op": "labels"}: the app polls GET /sim/command (lib/sim.dart)
@@ -94,6 +98,8 @@ class State:
         self.log = log.open("a") if log else None
         self.router = router
         self.follow_fixes = 0
+        self.map_loading_left = 0
+        self.retry_after = "2"
         self.commands: list[dict] = []
         self.devices = DeviceStubs()
 
@@ -125,6 +131,8 @@ class State:
         with self.lock:
             self.scenario = sc
             self.app_scenario = app
+            self.map_loading_left = int(sc.get("map_loading", 0))
+            self.retry_after = str(sc.get("retry_after_s", 2))
         return {"ok": True, "mode": app["mode"]}
 
     def answer(self, image: bytes) -> tuple[int, dict, float]:
@@ -156,6 +164,14 @@ class State:
         if r["frame_agreed"]:
             body |= {"frame_confidence": 0.8, "frame_inliers": 200}
         return 201, body, delay
+
+    # The Retry-After of a 503 map_loading answer while the scenario's map still loads, else None.
+    def map_loading(self) -> str | None:
+        with self.lock:
+            if self.map_loading_left <= 0:
+                return None
+            self.map_loading_left -= 1
+            return self.retry_after
 
 
 class DeviceStubs:
@@ -242,10 +258,12 @@ def make_handler(state: State):
         def log_message(self, *a):  # the request log is state.record
             pass
 
-        def _send(self, code: int, body, ctype="application/json"):
+        def _send(self, code: int, body, ctype="application/json", headers: dict[str, str] | None = None):
             data = body if isinstance(body, bytes) else json.dumps(body).encode()
             self.send_response(code)
             self.send_header("Content-Type", ctype)
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -322,6 +340,14 @@ def make_handler(state: State):
                                   "reconstruction_id": k, "position_x": 0, "position_y": 0, "position_z": 0}
                                  for k, v in MAPS.items()])
                 return 200
+            if path == "/localize/track" and method == "POST" and (retry := state.map_loading()) is not None:
+                self._body()
+                entry |= {"map_loading": True, "retry_after": retry}
+                # The API's answer while the localizer loads the map (Litestar error body: the detail of a 5xx is
+                # always "Internal Server Error"; the code is in extra).
+                self._send(503, {"status_code": 503, "detail": "Internal Server Error", "extra": {"code": "map_loading"}},
+                           headers={"Retry-After": retry})
+                return 503
             if path == "/localize/track" and method == "POST":
                 code, body, delay = state.answer(self._body())
                 entry |= {"answer": {k: body.get(k) for k in ("probability", "frame_agreed")}, "delay": delay}
