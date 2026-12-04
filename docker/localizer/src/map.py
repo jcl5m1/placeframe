@@ -2,15 +2,19 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import fcntl
 import hashlib
 import io
 import json
 import os
 import shutil
 import tarfile
+import tempfile
 import threading
 import time
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping, cast
@@ -289,28 +293,29 @@ def extract_bundle(id: UUID, bundle: Path, dest: Path) -> None:
 # folder of the same map with another sha256 (an older bundle) is removed.
 BUNDLES_DIR = "bundles"
 
+# The download directory is a bind mount, which keeps the directory it found when the container started. When the
+# host moves or removes that directory, the container still sees a directory, with link count 0, and creating
+# anything in it fails with ENOENT, so every cold map load would fail until a restart. The maps then download into
+# this folder on the container's own disk.
+PRIVATE_DOWNLOAD_DIR = Path("/tmp/reconstructions.private")
+
 
 def shared_bundle(id: UUID, s3_client: S3Client, bucket: str, reconstructions_dir: Path) -> tuple[Path, str]:
     """The folder of the map's extracted bundle, and how it was got ("shared" or "downloaded")."""
-    import fcntl
-
     objects = _manifest_objects(id) or {}
     sha = objects[BUNDLE_KEY]["sha256"]
     root = reconstructions_dir / BUNDLES_DIR
     folder = root / f"{id}.{sha[:16]}"
     if folder.is_dir():
         return folder, "shared"
-    root.mkdir(parents=True, exist_ok=True)
-    with open(root / f"{id}.lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)  # released when the file closes, also when the process stops
+    with _map_lock(root, id):
         if folder.is_dir():  # made by another process while this one waited
             return folder, "shared"
         for old in root.glob(f"{id}.*"):  # unfinished work of a stopped process, or an older bundle of this map
             if old.is_dir():
                 shutil.rmtree(old, ignore_errors=True)
-        work = root / f"{id}.{os.getpid()}.tmp"
+        work = Path(tempfile.mkdtemp(prefix=f"{id}.", suffix=".tmp", dir=root))
         try:
-            work.mkdir()
             bundle = work / "map.tar.zst"
             print(f"Downloading s3://{bucket}/{id}/{BUNDLE_KEY} to {bundle}")
             s3_client.download_file(bucket, f"{id}/{BUNDLE_KEY}", str(bundle))
@@ -335,6 +340,7 @@ def load_map(
     raw_metrics: ReconstructionMetrics,
 ) -> Map:
     t0 = time.monotonic()
+    reconstructions_dir = download_dir(reconstructions_dir)
     stamp, approved = ledgers.approved(id)
     keys = [
         obj["Key"]  # type: ignore
@@ -344,6 +350,7 @@ def load_map(
     if USE_BUNDLE and f"{id}/{BUNDLE_KEY}" in keys and _listed_bundle(id):
         folder, how = shared_bundle(id, s3_client, reconstruction_bucket, reconstructions_dir)
         t1 = time.monotonic()
+        copy = folder.stat().st_ino
         try:
             m = _read_map(folder, raw_metrics, approved, stamp, id)
         except Exception as e:
@@ -351,7 +358,7 @@ def load_map(
                 raise
             # A shared folder that does not read (a file removed or damaged on disk): make it again, once.
             print(f"map {id}: the shared bundle folder does not read ({e}); extracting it again")
-            shutil.rmtree(folder, ignore_errors=True)
+            discard_shared_bundle(id, folder, copy)
             folder, how = shared_bundle(id, s3_client, reconstruction_bucket, reconstructions_dir)
             t1 = time.monotonic()
             m = _read_map(folder, raw_metrics, approved, stamp, id)
@@ -398,6 +405,29 @@ def load_map(
     print(f"map {id}: loaded from the text model: download {t1 - t0:.1f} s, read {time.monotonic() - t1:.1f} s"
           + (f"; {kept} of {len(downloaded)} files kept from an earlier download" if kept else ""))
     return m
+
+
+def download_dir(reconstructions_dir: Path) -> Path:
+    if not reconstructions_dir.is_dir() or reconstructions_dir.stat().st_nlink > 0:
+        return reconstructions_dir
+    print(
+        f"ERROR: the map download directory {reconstructions_dir} was removed or moved on the host (a stale bind "
+        f"mount: nothing can be created in it); maps download into {PRIVATE_DOWNLOAD_DIR} instead. Restart the "
+        "container to use the host directory again."
+    )
+    PRIVATE_DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    return PRIVATE_DOWNLOAD_DIR
+
+
+def discard_shared_bundle(id: UUID, folder: Path, copy: int) -> None:
+    # Only the copy (inode) whose read failed: a newer copy that another process made and reads stays.
+    with _map_lock(folder.parent, id):
+        try:
+            current = folder.stat().st_ino
+        except FileNotFoundError:
+            return
+        if current == copy:
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 def _read_map(
@@ -453,3 +483,11 @@ def _read_map(
         ledger_stamp=ledger_stamp,
         removed_points=removed,
     )
+
+
+@contextmanager
+def _map_lock(root: Path, id: UUID) -> Iterator[None]:
+    root.mkdir(parents=True, exist_ok=True)
+    with open(root / f"{id}.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # released when the file closes, also when the process stops
+        yield
