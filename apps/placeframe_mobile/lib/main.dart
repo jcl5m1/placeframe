@@ -246,7 +246,12 @@ class _TrackingStatus extends StatelessWidget {
             : s.odometryOnly
                 ? Colors.amber
                 : Colors.greenAccent;
-        return Text(status, style: theme.textTheme.titleLarge?.copyWith(color: color));
+        // One label for TalkBack and VoiceOver: what the line is, then its text.
+        return Semantics(
+          label: 'Localization status: $status',
+          excludeSemantics: true,
+          child: Text(status, style: theme.textTheme.titleLarge?.copyWith(color: color)),
+        );
       },
     );
   }
