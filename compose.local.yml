@@ -173,6 +173,9 @@ services:
       #           manifests are written outside MinIO by placeframe-insta360/ops/map_manifest.py.
       #           Task #297: when the map has a download bundle listed in its derived manifest
       #           (download/map.tar.zst, binary COLMAP model + zstd), that one file is loaded instead of the text model.
+      #           Task #445: the bundle is downloaded and extracted once for the three processes (bundles/ in the
+      #           reconstructions dir, file lock + atomic rename), and a map loads in a background thread: its
+      #           requests get 503 map_loading + Retry-After meanwhile (main.py), the API passes that 503 on.
       - ./docker/localizer/src/map.py:/app/docker/localizer/src/map.py:ro
       #  localize.py, pose_gate.py — the plausibility gate (LOCALIZER_POSE_GATE above; task #160).
       - ./docker/localizer/src/localize.py:/app/docker/localizer/src/localize.py:ro

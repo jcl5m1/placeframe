@@ -9,6 +9,11 @@ The size of a map is the growth of the process's resident memory while it loads 
 are freed), not less than the bytes of its numpy arrays. A dropped map is freed when the last request that uses it
 ends; then the per-map GPU caches of tracked.py are dropped too (weakref.finalize), and malloc_trim gives the freed
 heap back to the system.
+
+Task #445: a request does not wait for a map load. ready() gives the loaded map, or starts the load in a background
+thread and gives None (the request answers 503 map_loading, main.py). Loads are one at a time per process. The idle
+drop keeps the pinned maps (the warm list of warmup.py), so a map in use every day is not loaded again after each
+quiet night.
 """
 
 from __future__ import annotations
@@ -19,7 +24,7 @@ import gc
 import os
 import weakref
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from threading import Lock, Thread
 from time import monotonic, sleep
@@ -85,17 +90,21 @@ class MapCache(Generic[M]):
         limit_bytes: int = CACHE_BYTES,
         idle_s: float = IDLE_S,
         on_free: Callable[[int], None] | None = None,
+        pinned: Callable[[], Collection[UUID]] | None = None,
         measure: Callable[[], int] = rss_bytes,
         clock: Callable[[], float] = monotonic,
     ) -> None:
         self.limit_bytes = limit_bytes
         self.idle_s = idle_s
         self.on_free = on_free  # called with id(map) when a dropped map is freed
+        self.pinned = pinned  # the maps that the idle drop keeps (the warm list, task #445)
         self._measure = measure
         self._clock = clock
         self._entries: OrderedDict[UUID, _Entry[M]] = OrderedDict()
         self._lock = Lock()
         self._load_lock = Lock()  # one load at a time: the memory growth of a load is measured alone
+        self._pending: set[UUID] = set()  # maps that load now, or wait for the load lock
+        self._failed: dict[UUID, BaseException] = {}  # the error of the last background load of a map
         self.loads = 0
         self.evictions = 0
 
@@ -112,20 +121,79 @@ class MapCache(Generic[M]):
     def sizes(self) -> dict[UUID, int]:
         return {i: e.bytes for i, e in self._entries.items()}
 
+    def _touch(self, map_id: UUID) -> M | None:
+        """The loaded map, marked as used now; None when it is not loaded (the lock is held)."""
+        entry = self._entries.get(map_id)
+        if entry is None:
+            return None
+        entry.used = self._clock()
+        self._entries.move_to_end(map_id)
+        return entry.map
+
     def get(self, map_id: UUID, load: Callable[[], M]) -> M:
+        """The map, loaded in this thread when it is not loaded yet (the warm start uses this)."""
         with self._lock:
-            entry = self._entries.get(map_id)
-            if entry is not None:
-                entry.used = self._clock()
-                self._entries.move_to_end(map_id)
-                return entry.map
+            m = self._touch(map_id)
+            if m is not None:
+                return m
+            own = map_id not in self._pending
+            if own:
+                self._pending.add(map_id)
+        try:
+            return self._load(map_id, load)
+        finally:
+            if own:
+                with self._lock:
+                    self._pending.discard(map_id)
+
+    def ready(self, map_id: UUID, load: Callable[[], M]) -> M | None:
+        """The map when it is loaded. Else None, and the map loads in a background thread (task #445): a request
+        does not wait for a load, and the requests for the other maps of the process are not blocked. When the
+        last background load of the map failed, its error is raised once; the next call loads it again."""
+        with self._lock:
+            m = self._touch(map_id)
+            if m is not None:
+                return m
+            if map_id not in self._pending and map_id in self._failed:
+                raise self._failed.pop(map_id)
+        self._start(map_id, load, replace=False)
+        return None
+
+    def loading(self, map_id: UUID) -> bool:
+        return map_id in self._pending
+
+    def refresh(self, map_id: UUID, load: Callable[[], M]) -> None:
+        """Load the map again in a background thread; the loaded copy is used until the new one replaces it."""
+        self._start(map_id, load, replace=True)
+
+    def _start(self, map_id: UUID, load: Callable[[], M], replace: bool) -> None:
+        with self._lock:
+            if map_id in self._pending or (not replace and map_id in self._entries):
+                return
+            self._pending.add(map_id)
+            self._failed.pop(map_id, None)
+
+        def run() -> None:
+            try:
+                self._load(map_id, load, replace)
+            except BaseException as e:  # given to the next request for the map (ready)
+                print(f"map cache: loading {map_id} failed ({type(e).__name__}: {e})")
+                if not replace:
+                    with self._lock:
+                        self._failed[map_id] = e
+            finally:
+                with self._lock:
+                    self._pending.discard(map_id)
+
+        Thread(target=run, name=f"map-load-{str(map_id)[:8]}", daemon=True).start()
+
+    def _load(self, map_id: UUID, load: Callable[[], M], replace: bool = False) -> M:
         with self._load_lock:
-            with self._lock:  # loaded by another request while this one waited
-                entry = self._entries.get(map_id)
-                if entry is not None:
-                    entry.used = self._clock()
-                    self._entries.move_to_end(map_id)
-                    return entry.map
+            if not replace:
+                with self._lock:  # loaded by another request while this one waited
+                    m = self._touch(map_id)
+                    if m is not None:
+                        return m
             before = self._measure()
             m = load()
             trim_heap()
@@ -134,6 +202,7 @@ class MapCache(Generic[M]):
                 weakref.finalize(m, self.on_free, id(m))
             with self._lock:
                 self._entries[map_id] = _Entry(m, size, self._clock())
+                self._entries.move_to_end(map_id)
                 self.loads += 1
                 dropped = self._evict(keep=map_id)
             print(
@@ -172,11 +241,18 @@ class MapCache(Generic[M]):
         return dropped
 
     def drop_idle(self) -> list[UUID]:
+        """Drop the maps that no request used for idle_s; the pinned maps (the warm list) stay loaded."""
         if self.idle_s <= 0:
             return []
+        keep: set[UUID] = set()
+        if self.pinned is not None:
+            try:
+                keep = set(self.pinned())
+            except Exception as e:  # the idle drop goes on without the pins
+                print(f"map cache: pinned maps not read ({e})")
         now = self._clock()
         with self._lock:
-            dropped = [i for i, e in self._entries.items() if now - e.used > self.idle_s]
+            dropped = [i for i, e in self._entries.items() if now - e.used > self.idle_s and i not in keep]
             for i in dropped:
                 del self._entries[i]
             self.evictions += len(dropped)
