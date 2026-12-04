@@ -32,7 +32,6 @@ from litestar.status_codes import (
     HTTP_415_UNSUPPORTED_MEDIA_TYPE,
     HTTP_422_UNPROCESSABLE_ENTITY,
     HTTP_502_BAD_GATEWAY,
-    HTTP_503_SERVICE_UNAVAILABLE,
 )
 from placeframe_localizer_client import ApiClient, ApiException, Configuration
 from placeframe_localizer_client.api.default_api import DefaultApi
@@ -199,8 +198,6 @@ async def _localize(
         except ApiException as e:
             status = cast(int | None, e.status)
             landmarks.extend(_with_map_id(r, reconstruction_id_to_map_id) for r in _failed_landmarks(e))
-            if (loading := _map_loading(status, cast(str | None, e.body), e.headers)) is not None:
-                raise loading from e
             if status in LOCALIZER_CLIENT_ERRORS:
                 # The localizer's reason (no matches, confidence below the gate, an unreadable image, ...) tells
                 # clients why a frame failed.
@@ -285,8 +282,6 @@ async def localize_tracked(
         raise api_error(HTTP_502_BAD_GATEWAY, "localizer_unavailable", f"Localizer: {type(e).__name__}") from e
     if response.status_code >= 400:
         _record_tracked(request, data, image, received_at, started, None, response.status_code, None)
-        if (loading := _map_loading(response.status_code, response.text, response.headers)) is not None:
-            raise loading
         if response.status_code in LOCALIZER_CLIENT_ERRORS:  # the image or a field was refused: the same 4xx
             raise api_error(
                 response.status_code, LOCALIZER_CLIENT_ERRORS[response.status_code], _tracked_detail(response)
@@ -343,29 +338,6 @@ def _no_maps(map_ids: list[UUID]) -> HTTPException:
         HTTP_404_NOT_FOUND,
         "map_not_found",
         f"No localization map with id {', '.join(str(i) for i in map_ids) or '(none given)'}",
-    )
-
-
-# The localizer answers 503 with extra.code "map_loading" and Retry-After while a map loads in the background
-# (task #445): the client gets the same 503, code and Retry-After, and tries again; not a 502.
-def _map_loading(status: int | None, body: str | None, headers: Any) -> HTTPException | None:
-    if status != HTTP_503_SERVICE_UNAVAILABLE:
-        return None
-    try:
-        answer = json.loads(body or "")
-        extra = answer.get("extra") or {}
-    except (TypeError, ValueError, AttributeError):
-        return None
-    if not isinstance(extra, dict) or extra.get("code") != "map_loading":
-        return None
-    retry_after = str((headers or {}).get("Retry-After") or "5")
-    if not retry_after.isdigit():
-        retry_after = "5"
-    return api_error(
-        HTTP_503_SERVICE_UNAVAILABLE,
-        "map_loading",
-        f"The map is loading; try again in {retry_after} s",
-        headers={"Retry-After": retry_after},
     )
 
 
