@@ -93,3 +93,46 @@ def test_the_503_answer() -> None:
     assert r.headers["Retry-After"] == str(main.RETRY_AFTER_S)
     body = json.loads(r.render(r.content, "application/json"))
     assert body["extra"] == {"code": "map_loading", "maps": [str(a)]} and body["status_code"] == 503
+
+
+def test_the_load_slot_is_one_load_at_a_time_across_processes(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import multiprocessing
+
+    monkeypatch.setattr(main, "RECONSTRUCTIONS_DIR", tmp_path)
+    log = tmp_path / "log"
+
+    def hold() -> None:
+        with main._load_slot():
+            with open(log, "a") as f:
+                f.write(f"in {time.monotonic()}\n")
+            time.sleep(0.3)
+            with open(log, "a") as f:
+                f.write(f"out {time.monotonic()}\n")
+
+    ctx = multiprocessing.get_context("fork")
+    ps = [ctx.Process(target=hold) for _ in range(3)]
+    for p in ps:
+        p.start()
+    for p in ps:
+        p.join(10)
+        assert p.exitcode == 0
+    events = [line.split()[0] for line in log.read_text().splitlines()]
+    assert events == ["in", "out"] * 3  # never two inside at once
+
+
+def test_warming_skips_a_map_that_does_not_fit(maps, monkeypatch: pytest.MonkeyPatch) -> None:
+    _gates, loads = maps
+    a, b = uuid4(), uuid4()
+    from src.map_cache import GIB
+
+    rss = [0]
+
+    def measure() -> int:
+        rss[0] += int(1.5 * GIB)  # called before and after a load: the load measures 1.5 GiB
+        return rss[0]
+
+    cache = main.MapCache(2 * GIB, measure=measure, estimate=lambda i: int({a: 1.5, b: 1.0}[i] * GIB))
+    monkeypatch.setattr(main, "_maps", cache)
+    main.warm_map(a, None)
+    main.warm_map(b, None)
+    assert loads == [a] and a in cache and b not in cache

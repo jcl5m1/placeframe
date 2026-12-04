@@ -7,7 +7,8 @@ from io import BytesIO
 from functools import partial
 from os import environ
 from pathlib import Path
-from time import monotonic
+from contextlib import contextmanager
+from time import monotonic, sleep
 from typing import Annotated, TypedDict, cast
 from uuid import UUID
 
@@ -71,9 +72,77 @@ def _warm_list() -> set[UUID]:
     return {id for id, _ in warmup.read_warm_maps(RECONSTRUCTIONS_DIR)}
 
 
+# The size of a map in memory before it loads: 1.5 x its features.h5 + global_descriptors.h5 (12-03, 8 maps measured
+# after a load: 0.7 to 2.4 x, most 1.4 to 1.8 x). 0 without a manifest.
+SIZE_PER_FILE_BYTE = 1.5
+
+
+def _estimate(id: UUID) -> int:
+    from .map import MAP_MANIFESTS
+    from core.h5 import FEATURES_FILE, GLOBAL_DESCRIPTORS_FILE
+
+    path = MAP_MANIFESTS / f"{id}.json"
+    if not path.is_file():
+        return 0
+    objects = json.loads(path.read_text())["objects"]
+    return int(SIZE_PER_FILE_BYTE * sum(int(objects.get(f, {}).get("size", 0)) for f in (FEATURES_FILE, GLOBAL_DESCRIPTORS_FILE)))
+
+
+# One map load at a time in the container (task #445): on 12-03 20:56 the three processes read the same warm map in
+# the same second (the shared bundle lock lined them up), their load peaks came together and the container hit its
+# 14 GiB limit (OOM). LOCALIZER_LOAD_SLOTS: the number of loads at a time (file locks in the reconstructions dir).
+LOAD_SLOTS = int(environ.get("LOCALIZER_LOAD_SLOTS", "1"))
+
+
+@contextmanager
+def _load_slot():
+    files = []
+    try:
+        for k in range(max(LOAD_SLOTS, 1)):
+            files.append(open(RECONSTRUCTIONS_DIR / f"load.slot.{k}", "a"))
+    except OSError as e:  # no slot files (a removed directory): the load goes on without a slot
+        print(f"map load slot: not used ({e})")
+        for f in files:
+            f.close()
+        yield
+        return
+    try:
+        while not _try_lock(files):
+            sleep(0.2)
+        yield
+    finally:
+        for f in files:
+            f.close()  # releases the lock
+
+
+def _try_lock(files: list) -> bool:
+    import fcntl
+
+    for f in files:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            continue
+    return False
+
+
+def _container_headroom() -> int | None:
+    """The memory limit of the container's cgroup minus its anonymous memory (the page cache can be reclaimed)."""
+    try:
+        limit = Path("/sys/fs/cgroup/memory.max").read_text().strip()
+        if limit == "max":
+            return None
+        stat = dict(line.split() for line in Path("/sys/fs/cgroup/memory.stat").read_text().splitlines())
+        return int(limit) - int(stat["anon"]) - int(stat.get("shmem", 0))
+    except (OSError, KeyError, ValueError):
+        return None
+
+
 # Loaded maps of this process: least recently used ones dropped above LOCALIZER_MAP_CACHE_GB (map_cache.py, #295).
 # The idle drop keeps the maps of the warm list (task #445).
-_maps: MapCache[Map] = MapCache(on_free=_forget_map, pinned=_warm_list)
+_maps: MapCache[Map] = MapCache(on_free=_forget_map, pinned=_warm_list, estimate=_estimate, load_slot=_load_slot,
+                               headroom=_container_headroom)
 _sessions = Sessions()
 # Tile plans of places built as tiles (fleet/tiler.py map groups, mounted with the manifests; tiles.py, #295).
 _tile_groups = TileGroups(MAP_MANIFESTS / "groups")
@@ -183,8 +252,13 @@ def require_maps(ids: list[UUID], metrics: dict[UUID, ReconstructionMetrics]) ->
 
 def warm_map(id: UUID, metrics: ReconstructionMetrics) -> None:
     """Load a map of the warm list through the map cache: a request for it gets 503 map_loading until it is loaded,
-    and the map is never loaded twice."""
-    _maps.get(id, partial(checked_load_map, id, metrics))
+    and the map is never loaded twice. A map that does not fit next to the loaded maps is not warmed: warming never
+    drops a map (12-03: the 8 maps of the warm list in a 2 GiB cache were loaded and dropped in turn)."""
+    if not _maps.fits(id):
+        print(f"warm maps: {id} not warmed: the map cache is full")
+        return
+    if _maps.get(id, partial(checked_load_map, id, metrics), optional=True) is None:
+        print(f"warm maps: {id} not warmed: the container has not the memory for it")
 
 
 # Query images come from any signed-in user. Phones send JPEG, at most 1920 x 1080 so far (2,484 recorded queries,
