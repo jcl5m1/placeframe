@@ -38,6 +38,9 @@ IDLE_S = float(os.environ.get("LOCALIZER_MAP_IDLE_H", "6")) * 3600  # 0: never d
 SWEEP_S = 600.0
 LOAD_PEAK = 2.0  # a load needs about this many times the map's size while it runs (the map + its read buffers)
 HEADROOM_MARGIN = int(float(os.environ.get("LOCALIZER_HEADROOM_GB", "1")) * GIB)
+HEADROOM_WAIT_S = 30.0  # a load waits this long for the free memory it needs, then loads anyway (with a warning)
+GUARD_LOW = int(float(os.environ.get("LOCALIZER_GUARD_GB", "1.5")) * GIB)  # the memory guard keeps this much free
+GUARD_S = 2.0
 REQUESTED_S = 60.0  # a map that a request asked for in this time is dropped last (its request may wait for another map)
 
 M = TypeVar("M")
@@ -98,7 +101,7 @@ class MapCache(Generic[M]):
         measure: Callable[[], int] = rss_bytes,
         clock: Callable[[], float] = monotonic,
         estimate: Callable[[UUID], int] | None = None,
-        load_slot: Callable[[], AbstractContextManager[object]] | None = None,
+        load_slot: Callable[[bool], AbstractContextManager[object]] | None = None,
         headroom: Callable[[], int | None] | None = None,
     ) -> None:
         self.limit_bytes = limit_bytes
@@ -222,7 +225,7 @@ class MapCache(Generic[M]):
             if early:
                 trim_heap()
                 print(f"map cache: dropped {', '.join(str(d)[:8] for d in early)} to make room for {map_id}")
-            with self.load_slot() if self.load_slot is not None else nullcontext():
+            with self.load_slot(optional) if self.load_slot is not None else nullcontext():
                 if optional and not self.has_headroom(map_id):
                     return None
                 self._free_headroom(map_id)
@@ -274,25 +277,57 @@ class MapCache(Generic[M]):
 
     def _free_headroom(self, map_id: UUID) -> None:
         """Before a load: drop this process's maps (not the recently requested ones) until the container has the
-        memory for the load. The other processes wait for the load slot meanwhile, so the free memory holds."""
+        memory for the load; then wait (at most HEADROOM_WAIT_S) for the other processes' memory guards to free
+        memory. The other processes wait for the load slot meanwhile."""
+        dropped = self.relieve(lambda: self.has_headroom(map_id), keep=map_id, recent_too=False)
+        if dropped:
+            print(f"map cache: dropped {', '.join(str(d)[:8] for d in dropped)} for the memory of the container")
+        end = monotonic() + HEADROOM_WAIT_S
+        while not self.has_headroom(map_id) and monotonic() < end:
+            sleep(0.5)
+        if not self.has_headroom(map_id):
+            free = self.headroom() if self.headroom is not None else None
+            print(f"map cache: WARNING: loading {map_id} with {(free or 0) / GIB:.1f} GiB free in the container "
+                  f"(it needs about {(LOAD_PEAK * self.expected_bytes(map_id) + HEADROOM_MARGIN) / GIB:.1f} GiB)")
+
+    def relieve(self, enough: Callable[[], bool], keep: UUID | None = None, recent_too: bool = True) -> list[UUID]:
+        """Drop this process's maps, least recently used first and the recently requested ones last (only when
+        recent_too), until enough() is true. A dropped map is freed when the requests that use it end."""
         dropped: list[UUID] = []
-        while not self.has_headroom(map_id):
+        while not enough():
             with self._lock:
                 now = self._clock()
                 recent = {i for i, t in self._requested.items() if now - t <= REQUESTED_S}
-                victim = next((i for i in self._entries if i != map_id and i not in recent), None)
+                order = [i for i in self._entries if i not in recent] + ([i for i in self._entries if i in recent] if recent_too else [])
+                victim = next((i for i in order if i != keep), None)
                 if victim is None:
                     break
                 del self._entries[victim]
                 self.evictions += 1
             dropped.append(victim)
             trim_heap()
-        if dropped:
-            print(f"map cache: dropped {', '.join(str(d)[:8] for d in dropped)} for the memory of the container")
-        if not self.has_headroom(map_id):
-            free = self.headroom() if self.headroom is not None else None
-            print(f"map cache: WARNING: loading {map_id} with {(free or 0) / GIB:.1f} GiB free in the container "
-                  f"(it needs about {(LOAD_PEAK * self.expected_bytes(map_id) + HEADROOM_MARGIN) / GIB:.1f} GiB)")
+        return dropped
+
+    def start_memory_guard(self, low_bytes: int = GUARD_LOW, every_s: float = GUARD_S) -> None:
+        """A thread that drops this process's maps while the container has less than low_bytes free (task #445:
+        the processes also grow by their requests, not only by map loads; 12-04 01:28 a replay test process was
+        killed at 4.9 GB anon with its maps under the cache limit). Every process runs one, so all give memory back."""
+        if self.headroom is None:
+            return
+
+        def guard() -> None:
+            while True:
+                sleep(every_s)
+                try:
+                    dropped = self.relieve(lambda: (self.headroom() or low_bytes) >= low_bytes)
+                except Exception as e:  # the guard goes on
+                    print(f"map cache: memory guard error ({e})")
+                    continue
+                if dropped:
+                    print(f"map cache: memory guard dropped {', '.join(str(d)[:8] for d in dropped)} "
+                          f"(container free memory under {low_bytes / GIB:.1f} GiB)")
+
+        Thread(target=guard, name="map-cache-guard", daemon=True).start()
 
     def _make_room(self, keep: UUID, need: int) -> list[UUID]:
         """Drop maps (least recently used first, recently requested ones last) until need fits (the lock is held)."""

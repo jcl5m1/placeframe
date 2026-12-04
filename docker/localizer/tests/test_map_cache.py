@@ -291,7 +291,7 @@ def test_the_load_slot_keeps_loads_of_two_caches_apart() -> None:
             running[0] -= 1
         return FakeMap(0.1)
 
-    caches = [MapCache(5 * GIB, 0.0, measure=Memory(), load_slot=lambda: slot) for _ in range(3)]
+    caches = [MapCache(5 * GIB, 0.0, measure=Memory(), load_slot=lambda low=False: slot) for _ in range(3)]
     ids = [uuid4() for _ in range(3)]
     for c in caches:
         for i in ids:
@@ -342,3 +342,26 @@ def test_a_warm_load_is_skipped_without_memory_or_room() -> None:
     assert cache.get(a, lambda: FakeMap(0.5), optional=True) is None and a not in cache
     free[0] = 10 * GIB
     assert cache.get(a, lambda: FakeMap(0.5), optional=True) is not None
+
+
+def test_the_memory_guard_drops_maps_until_the_container_has_free_memory() -> None:
+    memory, free = Memory(), [5 * GIB]
+    a, b, c = uuid4(), uuid4(), uuid4()
+    cache = MapCache(10 * GIB, 0.0, measure=memory, headroom=lambda: free[0])
+    for i in (a, b, c):
+        cache.get(i, lambda: FakeMap(0.5))
+    assert cache.ready(c, lambda: FakeMap(0.5)) is not None  # c: requested just now, dropped last
+    import src.map_cache as mc
+
+    old = mc.trim_heap
+
+    def freed() -> None:
+        free[0] += GIB
+
+    mc.trim_heap = freed
+    try:
+        free[0] = int(0.2 * GIB)
+        dropped = cache.relieve(lambda: free[0] >= int(1.5 * GIB))
+    finally:
+        mc.trim_heap = old
+    assert dropped == [a, b] and c in cache

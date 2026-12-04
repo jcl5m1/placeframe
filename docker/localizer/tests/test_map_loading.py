@@ -136,3 +136,48 @@ def test_warming_skips_a_map_that_does_not_fit(maps, monkeypatch: pytest.MonkeyP
     main.warm_map(a, None)
     main.warm_map(b, None)
     assert loads == [a] and a in cache and b not in cache
+
+
+def test_a_request_whose_maps_do_not_fit_together_is_answered_from_the_loaded_ones(maps, monkeypatch) -> None:
+    gates, _loads = maps
+    from src.map_cache import GIB
+
+    a, b = uuid4(), uuid4()
+    cache = main.MapCache(1 * GIB, measure=lambda: 0, pinned=lambda: set(), estimate=lambda i: int(1.5 * GIB))
+    monkeypatch.setattr(main, "_maps", cache)
+    cache.get(a, lambda: main.checked_load_map(a, None))
+    gates[b] = threading.Event()
+    got = main.require_maps([a, b], {a: None, b: None})  # b alone (1.5 GiB) is over the 1 GiB cache: no 503 loop
+    assert list(got) == [a] and cache.loading(b)
+    gates[b].set()
+
+
+def test_a_request_whose_maps_fit_waits_for_all(maps, monkeypatch) -> None:
+    gates, _loads = maps
+    from src.map_cache import GIB
+
+    a, b = uuid4(), uuid4()
+    cache = main.MapCache(4 * GIB, measure=lambda: 0, pinned=lambda: set(), estimate=lambda i: int(1.5 * GIB))
+    monkeypatch.setattr(main, "_maps", cache)
+    cache.get(a, lambda: main.checked_load_map(a, None))
+    gates[b] = threading.Event()
+    with pytest.raises(main.MapLoading) as e:
+        main.require_maps([a, b], {a: None, b: None})
+    assert e.value.ids == [b]
+    gates[b].set()
+
+
+def test_a_warm_load_waits_while_a_request_load_wants_the_slot(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(main, "RECONSTRUCTIONS_DIR", tmp_path)
+    order: list = []
+    with main._load_slot():  # a request load holds the slot
+        warm = threading.Thread(target=lambda: (main._load_slot(low=True).__enter__(), order.append("warm")))
+        warm.start()
+        req = threading.Thread(target=lambda: (main._load_slot().__enter__(), order.append("request")))
+        time.sleep(0.3)
+        req.start()
+        time.sleep(0.5)
+    # a held flock of an open file in this process: the threads use their own files, so they wait for it
+    req.join(5)
+    warm.join(10)
+    assert order[0] == "request"
