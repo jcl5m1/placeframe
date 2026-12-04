@@ -299,6 +299,10 @@ BUNDLES_DIR = "bundles"
 # this folder on the container's own disk.
 PRIVATE_DOWNLOAD_DIR = Path("/tmp/reconstructions.private")
 
+# A random id per extracted copy of a bundle folder. It tells a copy from a newer one at the same path; the inode
+# number cannot, because a filesystem reuses a freed inode number at once (overlay and ext4 do).
+COPY_ID_FILE = ".copy"
+
 
 def shared_bundle(id: UUID, s3_client: S3Client, bucket: str, reconstructions_dir: Path) -> tuple[Path, str]:
     """The folder of the map's extracted bundle, and how it was got ("shared" or "downloaded")."""
@@ -321,6 +325,7 @@ def shared_bundle(id: UUID, s3_client: S3Client, bucket: str, reconstructions_di
             s3_client.download_file(bucket, f"{id}/{BUNDLE_KEY}", str(bundle))
             verify_map_files(id, {BUNDLE_KEY: bundle})
             extract_bundle(id, bundle, work / "map")
+            (work / "map" / COPY_ID_FILE).write_text(os.urandom(16).hex())
             (work / "map").rename(folder)
         finally:
             shutil.rmtree(work, ignore_errors=True)
@@ -350,7 +355,7 @@ def load_map(
     if USE_BUNDLE and f"{id}/{BUNDLE_KEY}" in keys and _listed_bundle(id):
         folder, how = shared_bundle(id, s3_client, reconstruction_bucket, reconstructions_dir)
         t1 = time.monotonic()
-        copy = folder.stat().st_ino
+        copy = _copy_id(folder)
         try:
             m = _read_map(folder, raw_metrics, approved, stamp, id)
         except Exception as e:
@@ -419,15 +424,18 @@ def download_dir(reconstructions_dir: Path) -> Path:
     return PRIVATE_DOWNLOAD_DIR
 
 
-def discard_shared_bundle(id: UUID, folder: Path, copy: int) -> None:
-    # Only the copy (inode) whose read failed: a newer copy that another process made and reads stays.
+def discard_shared_bundle(id: UUID, folder: Path, copy: str | None) -> None:
+    # Only the copy whose read failed: a newer copy that another process made and reads stays.
     with _map_lock(folder.parent, id):
-        try:
-            current = folder.stat().st_ino
-        except FileNotFoundError:
-            return
-        if current == copy:
+        if folder.is_dir() and _copy_id(folder) == copy:
             shutil.rmtree(folder, ignore_errors=True)
+
+
+def _copy_id(folder: Path) -> str | None:
+    try:
+        return (folder / COPY_ID_FILE).read_text()
+    except OSError:
+        return None
 
 
 def _read_map(
