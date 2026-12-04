@@ -55,7 +55,10 @@ def test_an_entry_that_does_not_parse_is_skipped(tmp_path: Path) -> None:
     assert [id for id, _ in read_warm_maps(tmp_path)] == [a]
 
 
-def test_warm_maps_loads_every_entry_and_skips_the_failures(tmp_path: Path) -> None:
+def test_warm_maps_loads_every_entry_and_skips_the_failures(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import src.warmup as w
+
+    monkeypatch.setattr(w, "WARM_MAPS", 8)
     a, b, c = uuid4(), uuid4(), uuid4()
     record_map(tmp_path, a, metrics())
     record_map(tmp_path, b, metrics())
@@ -82,3 +85,12 @@ def test_warming_disabled_records_nothing(tmp_path: Path, monkeypatch: pytest.Mo
     record_map(tmp_path, uuid4(), metrics())
     assert not (tmp_path / WARM_FILE).exists()
     assert warmup.start(tmp_path, lambda _id, _m: None) is None
+
+
+def test_a_process_warms_only_the_most_recent_maps(tmp_path: Path) -> None:
+    # Task #445: LOCALIZER_WARM_MAPS (2) per process; the others load on first use.
+    ids = [uuid4() for _ in range(5)]
+    for i in ids:
+        record_map(tmp_path, i, metrics())
+    loaded: list[UUID] = []
+    assert warm_maps(tmp_path, lambda id, m: loaded.append(id)) == ids[::-1][:2]

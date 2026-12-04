@@ -181,3 +181,30 @@ def test_a_warm_load_waits_while_a_request_load_wants_the_slot(tmp_path, monkeyp
     req.join(5)
     warm.join(10)
     assert order[0] == "request"
+
+
+def test_a_request_waits_briefly_and_gets_its_map_without_503(maps, monkeypatch) -> None:
+    import asyncio
+
+    gates, _ = maps
+    a = uuid4()
+    gates[a] = threading.Event()
+    monkeypatch.setattr(main, "LOAD_WAIT_S", 3.0)
+    threading.Timer(0.5, gates[a].set).start()
+    t = time.monotonic()
+    got = asyncio.run(main.await_maps(lambda: main.require_maps([a], {a: None})))
+    assert a in got and time.monotonic() - t < 3.0
+
+
+def test_a_long_load_still_gets_503_after_the_wait(maps, monkeypatch) -> None:
+    import asyncio
+
+    gates, _ = maps
+    a = uuid4()
+    gates[a] = threading.Event()
+    monkeypatch.setattr(main, "LOAD_WAIT_S", 0.5)
+    t = time.monotonic()
+    with pytest.raises(main.MapLoading):
+        asyncio.run(main.await_maps(lambda: main.require_maps([a], {a: None})))
+    assert 0.5 <= time.monotonic() - t < 2.0
+    gates[a].set()

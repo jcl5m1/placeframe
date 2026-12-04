@@ -212,6 +212,24 @@ def checked_load_map(id: UUID, metrics: ReconstructionMetrics) -> Map:
 # requests for the maps that are loaded go on. Before, the load ran in the request: 12-26 s of reads, up to 100 s on a
 # loaded machine, and all the requests of the process waited (12-03: the API's 60 s call timed out, 502).
 RETRY_AFTER_S = int(environ.get("LOCALIZER_RETRY_AFTER_S", "5"))
+# A request whose map loads waits this long (async: the process serves other requests meanwhile) before it gets 503:
+# a small map, or a load that is nearly done, then answers 201 at once (12-04: the first frames got 503 for loads of
+# a few seconds).
+LOAD_WAIT_S = float(environ.get("LOCALIZER_LOAD_WAIT_S", "8"))
+
+
+async def await_maps(get):
+    """get() (the maps of a request, or MapLoading); tried again every 0.25 s for up to LOAD_WAIT_S."""
+    from asyncio import sleep as async_sleep
+
+    end = monotonic() + LOAD_WAIT_S
+    while True:
+        try:
+            return get()
+        except MapLoading:
+            if monotonic() >= end:
+                raise
+        await async_sleep(0.25)
 RECORD_EVERY_S = 600.0  # a map in use goes to the front of the warm list at most this often per process
 _recorded: dict[UUID, float] = {}
 
@@ -345,7 +363,7 @@ async def localize_image(
     errors: list[str] = []
     failed: list[dict] = []  # the landmark records of the maps that did not localize (task #352)
 
-    maps = require_maps(data.reconstruction_ids, data.metrics)
+    maps = await await_maps(partial(require_maps, data.reconstruction_ids, data.metrics))
     for id in data.reconstruction_ids:
         if id not in maps:  # still loading; the request's maps do not fit in the cache together
             continue
@@ -418,27 +436,31 @@ async def localize_tracked(
     assert calibration is not None  # CODEGEN-guarded; runtime always has it
     hint = _position_hint(data.position_hint)
     groups, single = _tile_groups.split([str(i) for i in data.reconstruction_ids])
-    # The maps of this frame before any tracker update (task #445): every single map must be loaded, and of each
-    # tiled place at least one of the tiles to try (the frame is localized against the loaded ones; the others load
-    # meanwhile). Else the frame gets 503 map_loading and no tracker has seen it.
-    maps: dict[UUID, Map] = {}
-    loading: list[UUID] = []
-    if single:
-        try:
-            maps |= require_maps([UUID(i) for i in single], data.metrics)
-        except MapLoading as e:
-            loading += e.ids
-    for group, (router, _) in groups.items():
-        tracker = _sessions.get(data.session_id, f"group:{group}")
-        tiles, _why = tiles_to_try(
-            router, tracker.tile, tracker.predicted_map_from_camera(odom_from_camera), hint, tracker.confident
-        )
-        ready = {UUID(t): m for t in tiles if (m := ready_map(UUID(t), data.metrics[UUID(t)])) is not None}
-        maps |= ready
-        if not ready:
-            loading += [UUID(t) for t in tiles]
-    if loading:
-        raise MapLoading(loading)
+    def frame_maps() -> dict[UUID, Map]:
+        # The maps of this frame before any tracker update (task #445): every single map must be loaded, and of each
+        # tiled place at least one of the tiles to try (the frame is localized against the loaded ones; the others load
+        # meanwhile). Else the frame gets 503 map_loading and no tracker has seen it.
+        maps: dict[UUID, Map] = {}
+        loading: list[UUID] = []
+        if single:
+            try:
+                maps |= require_maps([UUID(i) for i in single], data.metrics)
+            except MapLoading as e:
+                loading += e.ids
+        for group, (router, _) in groups.items():
+            tracker = _sessions.get(data.session_id, f"group:{group}")
+            tiles, _why = tiles_to_try(
+                router, tracker.tile, tracker.predicted_map_from_camera(odom_from_camera), hint, tracker.confident
+            )
+            ready = {UUID(t): m for t in tiles if (m := ready_map(UUID(t), data.metrics[UUID(t)])) is not None}
+            maps |= ready
+            if not ready:
+                loading += [UUID(t) for t in tiles]
+        if loading:
+            raise MapLoading(loading)
+        return maps
+
+    maps = await await_maps(frame_maps)
 
     async def candidates_for(id: UUID, tracker: Tracker) -> list[Candidate]:
         map = maps.get(id)
