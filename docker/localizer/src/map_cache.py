@@ -41,7 +41,9 @@ HEADROOM_MARGIN = int(float(os.environ.get("LOCALIZER_HEADROOM_GB", "1")) * GIB)
 HEADROOM_WAIT_S = 30.0  # a load waits this long for the free memory it needs, then loads anyway (with a warning)
 GUARD_LOW = int(float(os.environ.get("LOCALIZER_GUARD_GB", "1.5")) * GIB)  # the memory guard keeps this much free
 GUARD_S = 2.0
-REQUESTED_S = 60.0  # a map that a request asked for in this time is dropped last (its request may wait for another map)
+REQUESTED_S = 60.0
+WARM_WAIT_S = 600.0  # a warm load waits this long for a free moment of the load slot, then is given up
+_BUSY = object()  # a warm load that found the load slot busy  # a map that a request asked for in this time is dropped last (its request may wait for another map)
 
 M = TypeVar("M")
 
@@ -212,7 +214,30 @@ class MapCache(Generic[M]):
         Thread(target=run, name=f"map-load-{str(map_id)[:8]}", daemon=True).start()
 
     def _load(self, map_id: UUID, load: Callable[[], M], replace: bool = False, optional: bool = False) -> M | None:
-        with self._load_lock:
+        if not optional:
+            with self._load_lock:
+                return self._load_locked(map_id, load, replace, optional)
+        # A warm load (12-04 offline test: a request waited 78 s because its process's warm load held the process's
+        # load lock while it waited for the container's load slot): it takes the load lock only when no other load of
+        # this process waits, and the slot only when it is free at once; else it lets go of both and tries again.
+        deadline = monotonic() + WARM_WAIT_S
+        while True:
+            with self._lock:
+                others = self._pending - {map_id}
+            if not others and self._load_lock.acquire(blocking=False):
+                try:
+                    m = self._load_locked(map_id, load, replace, optional)
+                finally:
+                    self._load_lock.release()
+                if m is not _BUSY:
+                    return m
+            if monotonic() > deadline:
+                print(f"map cache: warm load of {map_id} given up: the load slot was busy for {WARM_WAIT_S:.0f} s")
+                return None
+            sleep(0.5)
+
+    def _load_locked(self, map_id: UUID, load: Callable[[], M], replace: bool, optional: bool):
+        if True:  # the process's load lock is held
             if not replace:
                 with self._lock:  # loaded by another request while this one waited
                     m = self._touch(map_id)
@@ -225,7 +250,9 @@ class MapCache(Generic[M]):
             if early:
                 trim_heap()
                 print(f"map cache: dropped {', '.join(str(d)[:8] for d in early)} to make room for {map_id}")
-            with self.load_slot(optional) if self.load_slot is not None else nullcontext():
+            with self.load_slot(optional) if self.load_slot is not None else nullcontext() as got:
+                if got is False:  # a warm load: the slot is not free now
+                    return _BUSY
                 if optional and not self.has_headroom(map_id):
                     return None
                 self._free_headroom(map_id)

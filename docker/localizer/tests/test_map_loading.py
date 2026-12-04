@@ -167,21 +167,28 @@ def test_a_request_whose_maps_fit_waits_for_all(maps, monkeypatch) -> None:
     gates[b].set()
 
 
-def test_a_warm_load_waits_while_a_request_load_wants_the_slot(tmp_path, monkeypatch) -> None:
+def test_a_warm_load_gets_no_slot_while_it_is_busy_or_wanted(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(main, "RECONSTRUCTIONS_DIR", tmp_path)
-    order: list = []
-    with main._load_slot():  # a request load holds the slot
-        warm = threading.Thread(target=lambda: (main._load_slot(low=True).__enter__(), order.append("warm")))
-        warm.start()
-        req = threading.Thread(target=lambda: (main._load_slot().__enter__(), order.append("request")))
-        time.sleep(0.3)
-        req.start()
-        time.sleep(0.5)
-    # a held flock of an open file in this process: the threads use their own files, so they wait for it
-    req.join(5)
-    warm.join(10)
-    assert order[0] == "request"
+    got: list = []
 
+    def warm_try() -> None:
+        with main._load_slot(low=True) as ok:
+            got.append(ok)
+
+    with main._load_slot() as held:  # a request load holds the slot
+        assert held is True
+        t = threading.Thread(target=warm_try)
+        t.start()
+        t.join(5)
+    assert got == [False]  # busy: no wait, the warm load tries again later
+    (tmp_path / "load.wanted").touch()  # a request load waits for a slot
+    warm_try()
+    assert got[-1] is False
+    import os
+
+    os.utime(tmp_path / "load.wanted", (time.time() - 10, time.time() - 10))
+    warm_try()
+    assert got[-1] is True
 
 def test_a_request_waits_briefly_and_gets_its_map_without_503(maps, monkeypatch) -> None:
     import asyncio
