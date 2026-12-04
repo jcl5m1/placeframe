@@ -61,6 +61,15 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   wrong-way corrections and "position uncertain" through Android TTS with vibration patterns (`lib/voice.dart`,
   `Voice.kt`). Offline replay of recorded walks: `dart run tool/guidance_replay.dart` (placeframe-insta360
   research/spoken_directions). The route API needs a sign-in: the tool sends the token in `PF_ROUTER_TOKEN`.
+- **The server loads the map** (task #464): while the localizer loads a map, a frame gets `503` with `extra.code`
+  `map_loading` and a `Retry-After` header. This is not an error: the status line shows "Loading the map…", and the
+  next frame waits `Retry-After` seconds (kept between 1 and 30 s; 5 s with no header or a bad one). The app says
+  "Loading the map." one time for each load, and only when an action needs the position (the directions run and
+  the position is not certain, or Where am I? or a destination waits for the position). During the load, the "Still
+  finding your position" repeats, the "Raise the phone" hint and the "Tracking lost" warning wait. After 2 minutes
+  of one load the answer counts as an error (status "Error", the normal speech rules). Other `503`, `502`, `504`
+  answers and network errors: status "Error", and the frames back off (1 s, 2, 4 ... 60 s, plus 0 to 20 %); `429`
+  waits `Retry-After` (`lib/server_wait.dart`, placeframe-insta360 `docs/client_api.md` section 6.7).
 - **What to test** (tasks #64, #236): Settings > What to test lists the checks the agents need on a real phone,
   for the place you are at (lakehouse, Fairhills, anywhere). The list comes from the map-updater
   (`GET <mapper>/device-tests?place=`, placeframe-insta360 `mapper/device_tests.json`). Each test has its steps and
@@ -152,6 +161,7 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
 | `lib/voice_command.dart` | The microphone button: help and the spoken commands |
 | `lib/walk_replay.dart` | Walk replay: smoothed walk height, play head, player controls |
 | `lib/voice.dart` | TTS, speech recognition, vibration (Android: `Voice.kt`) |
+| `lib/server_wait.dart` | When the next frame goes to the server after an error answer: `map_loading`, Retry-After, backoff |
 | `lib/device_tests.dart` | Settings > What to test: the device tests, their steps and the result buttons |
 | `lib/devices.dart` | Devices API client, the pairing state machine and its spoken texts (pure Dart) |
 | `lib/devices_screen.dart` | Settings > Devices: the device list, Rename, Change maps, Remove, and the Pair a device screen |
