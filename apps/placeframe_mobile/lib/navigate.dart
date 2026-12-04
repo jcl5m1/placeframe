@@ -11,6 +11,7 @@ import 'geo.dart';
 import 'guidance.dart';
 import 'poi.dart';
 import 'poi_view.dart';
+import 'server_wait.dart';
 import 'sim.dart';
 import 'spoken_place.dart';
 import 'voice.dart';
@@ -296,7 +297,36 @@ class NavigationController extends ChangeNotifier {
   // An action needs the position now: a request waits for it, or the directions run and the position is not certain.
   bool get needsPosition => waitingForPosition || (guiding && !(engine?.certain ?? false));
 
+  // The server loads the map (503 map_loading on a frame, lib/server_wait.dart; set by LocalizationSession). Not an
+  // error and not a lost position: "Loading the map." is said one time for each load, and only when an action needs
+  // the position (the directions run, or a request waits). Until the load is over, the "Still finding your
+  // position" repeats, the "Raise the phone" hint, the give-up of a waiting request and the "Tracking lost" warning
+  // wait: none of them is true while the server has no map. An explicit request in this time gets "Loading the
+  // map." as its answer.
+  bool _mapLoading = false, _loadingSaid = false;
+  bool get mapLoading => _mapLoading;
+  set mapLoading(bool on) {
+    if (on == _mapLoading) return;
+    _mapLoading = on;
+    Sim.event({'ev': on ? 'map_loading' : 'map_loading_over', 't': _t});
+    if (on) return;
+    _loadingSaid = false;
+    // A waiting request gets its full time after the load.
+    if (_pending != null) _pendingSince = _pendingSaidAt = _t;
+  }
+
+  void _checkMapLoading() {
+    if (!_mapLoading || _loadingSaid || !needsPosition) return;
+    _loadingSaid = true;
+    speaker.say(_loadingCue(ServerWait.loadingSpoken, priority: 1));
+  }
+
+  // Tagged as a position cue that is not good news: the cue of a found position cancels it when it is still queued.
+  Cue _loadingCue(String text, {int priority = 3}) =>
+      GuidanceEngine.bad(_t, text, key: 'loading', priority: priority, haptic: Haptic.none);
+
   void _checkLowCamera() {
+    if (_mapLoading) return;
     if (!lowCamera.low || !needsPosition || _t - _raiseSaidAt < findingRepeatSeconds) return;
     _raiseSaidAt = _pendingSaidAt = _t;
     Sim.event({'ev': 'camera_low', 't': _t, 'down': lowCamera.down.round()});
@@ -309,6 +339,11 @@ class NavigationController extends ChangeNotifier {
     _pendingSince = _pendingSaidAt = _t;
     session?.engine.quiet = false;
     Sim.event({'ev': 'waiting_for_position', 'for': what, 't': _t});
+    if (_mapLoading) {
+      _loadingSaid = true;
+      speaker.say(_loadingCue(then.isEmpty ? ServerWait.loadingSpoken : '${ServerWait.loadingSpoken} $then'));
+      return;
+    }
     final first = lowCamera.low ? raiseText : findingText;
     if (lowCamera.low) _raiseSaidAt = _t;
     speaker.say(GuidanceEngine.bad(_t, then.isEmpty ? first : '$first $then', key: 'finding'));
@@ -332,6 +367,8 @@ class NavigationController extends ChangeNotifier {
       _pending = null;
       Sim.event({'ev': 'position_ready', 'for': _pendingWhat, 't': _t});
       a();
+    } else if (_mapLoading) {
+      return;
     } else if (_t - _pendingSince >= findingGiveUpSeconds) {
       _pending = null;
       speaker.say(GuidanceEngine.bad(_t, 'Position not found. Try again later, or in a room that is better lit.',
@@ -348,6 +385,7 @@ class NavigationController extends ChangeNotifier {
     _t = t;
     speaker.now = t;
     if (tracking) lowCamera.update(t, LowCamera.degreesDown(odomFromCamera));
+    s.engine.waitingForMap = _mapLoading;
     final cues = s.onPose(t, odomFromCamera, tracking: tracking);
     if (s.engine.certain != _certain) {
       _certain = s.engine.certain;
@@ -389,6 +427,7 @@ class NavigationController extends ChangeNotifier {
       Sim.event({'ev': 'directions_over', 't': t});
       notifyListeners();
     }
+    _checkMapLoading();
     _checkLowCamera();
     _checkPending();
     if (cues.isNotEmpty) notifyListeners();
@@ -496,7 +535,10 @@ class NavigationController extends ChangeNotifier {
     final e = engine;
     Sim.event({'ev': 'where_am_i', 't': _t, 'level': e?.level, 'p': e?.position == null ? null : [e!.position!.x, e.position!.z]});
     if (e == null) {
-      speaker.say(Cue(_t, CueKind.position, 'No floor plan for this map.', priority: 3));
+      // No floor plan before the first fix: while the server loads the map, that is the reason.
+      speaker.say(_mapLoading
+          ? _loadingCue('${ServerWait.loadingSpoken} Ask again in a moment.')
+          : Cue(_t, CueKind.position, 'No floor plan for this map.', priority: 3));
       return;
     }
     if (!e.certain) return whenLocalized('where am I', _sayWhere);

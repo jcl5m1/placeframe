@@ -105,11 +105,11 @@ class Localization {
 
 // The Placeframe API calls this app uses (same endpoints as the Unity client and the Python tools).
 class PlaceframeApi {
-  PlaceframeApi(this.config, this.auth);
+  PlaceframeApi(this.config, this.auth, {http.Client? client}) : _client = client ?? http.Client();
 
   final Config config;
   final Auth auth;
-  final http.Client _client = http.Client();
+  final http.Client _client;
 
   // The User-Agent names the phone's make, model and OS version; the localization recorder keeps it in the query logs.
   Future<Map<String, String>> _headers() async =>
@@ -201,7 +201,7 @@ class PlaceframeApi {
       ..files.add(http.MultipartFile.fromBytes('image', jpeg, filename: 'frame.jpg'));
     if (positionHint != null) req.fields['position_hint'] = jsonEncode(positionHint);
     final r = await http.Response.fromStream(await _client.send(req));
-    if (r.statusCode >= 400) throw ApiException(r.statusCode, r.body);
+    if (r.statusCode >= 400) throw ApiException(r.statusCode, r.body, headers: r.headers);
     return TrackedLocalization(jsonDecode(r.body) as Map<String, dynamic>);
   }
 
@@ -218,7 +218,7 @@ class PlaceframeApi {
       ..files.add(http.MultipartFile.fromBytes('image', jpeg, filename: 'frame.jpg'));
     final r = await http.Response.fromStream(await _client.send(req));
     final latency = t.elapsedMilliseconds;
-    if (r.statusCode >= 400) throw ApiException(r.statusCode, r.body);
+    if (r.statusCode >= 400) throw ApiException(r.statusCode, r.body, headers: r.headers);
     final list = (jsonDecode(r.body) as List<dynamic>).cast<Map<String, dynamic>>();
     return list.map((m) {
       final tr = m['camera_from_map_transform'] as Map<String, dynamic>;
@@ -344,9 +344,29 @@ class PlaceframeApi {
 }
 
 class ApiException implements Exception {
-  ApiException(this.status, this.body);
+  ApiException(this.status, this.body, {this.headers = const {}});
   final int status;
   final String body;
+  final Map<String, String> headers; // lower-case names (package:http)
+
+  // The server's stable code for programs: {"detail": ..., "extra": {"code": "map_loading"}}. On a 5xx answer the
+  // detail is always "Internal Server Error", so the code is the only way to tell the errors apart.
+  String? get code {
+    try {
+      final extra = (jsonDecode(body) as Map<String, dynamic>)['extra'];
+      if (extra is Map && extra['code'] is String) return extra['code'] as String;
+    } catch (_) {}
+    return null;
+  }
+
+  // The Retry-After header as the server sent it, or null without one.
+  String? get retryAfter {
+    for (final e in headers.entries) {
+      if (e.key.toLowerCase() == 'retry-after') return e.value;
+    }
+    return null;
+  }
+
   // The server's explanation ("detail"), or the raw body.
   String get detail {
     try {

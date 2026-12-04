@@ -36,6 +36,7 @@ const speechLevels = <String, SpeechLevel>{
   'stalled': SpeechLevel.needed, // no camera tracking for 30 s while guiding
   'certain': SpeechLevel.needed, // "Tracking is back." after a lost warning
   'finding': SpeechLevel.needed, // an action waits for the position
+  'loading': SpeechLevel.needed, // "Loading the map.": the server loads the map and an action waits for the position
   'tracking': SpeechLevel.verbose, // every change: "Position found. 95 percent sure."
   // Answers, questions and confirmations.
   'go': SpeechLevel.needed, // "Starting directions to the sink."

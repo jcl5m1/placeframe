@@ -1052,6 +1052,7 @@ class GuidanceEngine {
   bool _announced = false; // the host said "Starting directions to ..." already
   double? _needFixAfter; // relocalize(): certain again only with a fix newer than this
   bool paused = false; // the phone is put down (task #288): nothing about the position is said
+  bool waitingForMap = false; // the server loads the map (503 map_loading): the "tracking lost" warning waits
   P2? _atSaidAt; // where "You are at X" was said last
   bool quiet = false; // re-localizing after a pick-up: "Position found." is not said (the host clears it on a request)
 
@@ -1253,8 +1254,9 @@ class GuidanceEngine {
                 (loc.fixAge ?? double.infinity) <= c.maxFixAgeSeconds);
     final guiding = route != null && state != GuidanceState.arrived && state != GuidanceState.idle;
     if (!good) {
-      _lostSince ??= t;
-      if (guiding && !paused && !_lostWarned && t - _lostSince! >= lostWarnSeconds) {
+      // The server loads the map: waiting, not lost. The 30 s start when the load is over.
+      _lostSince = waitingForMap ? null : (_lostSince ?? t);
+      if (_lostSince != null && guiding && !paused && !_lostWarned && t - _lostSince! >= lostWarnSeconds) {
         _lostWarned = true;
         out.add(bad(t, lostText, key: 'lost'));
       }

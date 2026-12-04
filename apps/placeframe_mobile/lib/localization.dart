@@ -18,9 +18,11 @@ import 'issue_report.dart';
 import 'navigate.dart';
 import 'poi.dart';
 import 'poi_view.dart';
+import 'server_wait.dart';
 import 'sim.dart';
 import 'test_guide.dart';
 import 'top_down.dart';
+import 'voice.dart';
 
 // Localization as app-level state (task #304): the AR session, the tracked localization, the top-down view and
 // the spoken directions live here, above the tabs, so they keep running while the user opens Settings, a work
@@ -32,7 +34,8 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
   // How often a localized phone is queried while its localizations agree (the adaptive rate; shown in Settings).
   static const trackingIntervalSeconds = 30.0;
 
-  LocalizationSession({required this.config, required this.api}) {
+  // [voice] and [clock] (seconds, only forward) are for the unit tests.
+  LocalizationSession({required this.config, required this.api, this.voice, this.clock}) {
     // The work item guide (#236) speaks in its own voice and never over the app (user, device test where-am-i 11-29:
     // the instructions interrupted the app): it waits until the app is silent, and the app's speech cuts it.
     TestGuide.instance.say = nav.speaker.sayGuide;
@@ -72,6 +75,8 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
 
   final Config config;
   final PlaceframeApi api;
+  final Voice? voice;
+  final double Function()? clock;
 
   List<MapInfo> maps = [];
   final Set<String> selected = {};
@@ -131,6 +136,13 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
   double _lastSentAt = -1e9; // AR clock seconds
   // Turning "Odometry only" sends the next frame at once, without waiting for the tracking rate (#343).
   final _requery = OdometryOnlyRequery();
+  // After an error answer the next frame waits (lib/server_wait.dart): Retry-After while the server loads the map
+  // (503 map_loading: shown as "Loading the map…", not as an error), a growing wait while the server is not
+  // available. On its own clock: the AR clock starts again with each AR session.
+  final _wait = ServerWait();
+  final _clock = Stopwatch()..start();
+  double get _now => clock?.call() ?? _clock.elapsedMicroseconds / 1e6;
+  bool get mapLoading => _wait.loading(_now);
   static const _trackingInterval = trackingIntervalSeconds, _trackingProbability = 0.95;
   // Frames come from the AR session at most this often; which of them are sent is decided above (adaptive rate).
   static const _frameIntervalSeconds = 0.5;
@@ -147,7 +159,7 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
   final Map<String, FloorPlan?> _floorPlans = {}; // map id -> plan (null: none built, or loading)
   final _levels = LevelChooser();
   // Spoken walking directions on the floor plan (lib/navigate.dart), fed with the same poses and localizations.
-  late final nav = NavigationController(api: api, config: config);
+  late final nav = NavigationController(api: api, config: config, voice: voice);
   // Points of interest (lib/poi_view.dart): the voice part and the buttons are in different places on the tab.
   late final pois = PoiActions(
     mapId: () => tracked?.mapId,
@@ -365,6 +377,8 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
     _lastQueryAgreed = false;
     _lastSentAt = -1e9;
     _requery.reset();
+    _wait.reset();
+    nav.mapLoading = false;
     _sessionId = _newSessionId();
     _serverTracks = true;
     _sliceHeight = null;
@@ -531,6 +545,7 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
       Sim.event({'ev': 'odometry_only', 't': p.timestamp, 'walked': walkedSinceFix, 'n': _requery.transitions});
     }
     nav.session?.localized = localized;
+    nav.mapLoading = mapLoading; // also ends by itself, at the limit
     nav.onPose(p.timestamp, p.worldFromCamera, p.trackingOk);
     if (p.tracking != 'normal') return _changed();
     view.addPose(p.worldFromCamera, p.timestamp);
@@ -545,6 +560,20 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
     _changed(); // the map pose shown is the server's alignment applied to this odometry pose: updated at 10 Hz
   }
 
+  // The unit tests feed frames and poses without the platform's AR session.
+  @visibleForTesting
+  void debugRun(Set<String> mapIds) {
+    _runningMaps = Set.of(mapIds);
+    _sessionId = _newSessionId();
+    running = true;
+  }
+
+  @visibleForTesting
+  Future<void> debugFrame(ArFrame f) => _onFrame(f);
+
+  @visibleForTesting
+  void debugPose(ArPose p) => _onPose(p);
+
   Future<void> _onFrame(ArFrame f) async {
     if (_putDown) {
       status = 'Paused: the phone is put down. Pick it up to localize again.';
@@ -555,6 +584,14 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
       return _changed();
     }
     if (_inFlight) return; // one request at a time; later frames are newer anyway
+    if (!_wait.ready(_now)) {
+      // The server asked for a wait. The line above may have changed the status meanwhile.
+      if (mapLoading && status != ServerWait.loadingStatus) {
+        status = ServerWait.loadingStatus;
+        _changed();
+      }
+      return;
+    }
     final extra = trackingMode && f.timestamp - _lastSentAt < _trackingInterval;
     if (extra && !_requery.due(f.timestamp)) return;
     _requery.sent(f.timestamp, extra: extra);
@@ -568,14 +605,30 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
     final session = _sessionId;
     try {
       final tr = await _localize(f);
+      _wait.succeeded();
       if (!running || session != _sessionId) return; // stopped or restarted meanwhile
       _onTracked(f, tr);
       _lastQueryAgreed = tr.frameAgreed;
     } catch (e) {
       _lastQueryAgreed = false;
-      status = 'Error';
-      lastReason = e is ApiException ? e.detail : '$e';
-      debugPrint('PF: frame ${f.orientation}: error: $lastReason');
+      final answer = _wait.failed(e, _now);
+      final wait = _wait.lastWait.toStringAsFixed(_wait.lastWait < 10 ? 1 : 0);
+      final reason = e is ApiException ? e.detail : '$e';
+      if (answer == ServerAnswer.mapLoading) {
+        status = ServerWait.loadingStatus;
+        lastReason = 'the server loads the map · next frame in $wait s';
+        debugPrint('PF: frame ${f.orientation}: $lastReason');
+      } else {
+        status = 'Error';
+        lastReason = switch (answer) {
+          ServerAnswer.loadingTooLong =>
+            'the map did not load in ${ServerWait.loadingLimitSeconds.round()} s · next frame in $wait s',
+          ServerAnswer.unavailable || ServerAnswer.rateLimited => '$reason · next frame in $wait s',
+          _ => reason,
+        };
+        debugPrint('PF: frame ${f.orientation}: error: $lastReason');
+      }
+      Sim.event({'ev': 'frame_error', 'answer': answer.name, 'wait': _wait.lastWait});
     } finally {
       _inFlight = false;
       lastLatencyMs = t.elapsedMilliseconds;
