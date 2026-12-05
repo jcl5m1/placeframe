@@ -138,6 +138,43 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   - The app does not log the code (no `PF:EV` event, no issue report log line has it).
   - Errors are said and shown: "This server cannot pair devices yet." (`503`), "Too many codes. Try again later."
     (`429`), "A map is not found. Choose the maps again." (`404`), "No connection to the server."
+- **Uploads** (work item #512, part 1 of the Insta360 import; design: placeframe-insta360
+  `docs/insta360_app_import.md`): a queue of `.insv` recordings on the phone that upload to the map updater in the
+  background. Android 14 or later.
+  - **The queue** is native (Kotlin, `android/.../transfer/`): SQLite file `transfer.db` in the app's
+    `noBackupFilesDir`. Each row has the file, its size and SHA-256, the target map, the server and the user, the
+    state and the retry data. A row never goes to another server or user. Dart only shows the state and sends
+    commands (platform channel `placeframe/transfer`, events `placeframe/transfer/events`).
+  - **The upload** is a user-initiated data transfer job (`UploadJobService`). It runs on a network that is not
+    metered (Wi-Fi). The Settings switch **Upload recordings on mobile data** allows each network with internet
+    access. Android keeps the job over an app restart and a phone restart, and stops and starts it with the
+    network. One recording at a time, oldest first, in pieces of 8 MB, with the map updater's protocol
+    (`POST /uploads/check`, `POST /uploads`, `PATCH` and `GET /uploads/{id}`; placeframe-insta360
+    `docs/client_api.md` section 10). After each interruption the server's offset decides where the upload
+    continues. A notification shows the progress and has **Pause**.
+  - **Answers of the server**: `409` continue from the server's offset; `422` send the piece again; `401` one token
+    refresh, then the request again; `404` a new upload from the start; `429` and `507` wait (`Retry-After`, else
+    5 minutes); `400`, `413`, `415` permanent failure with the server's text; `5xx` and network errors wait 5 s,
+    10 s ... to 5 minutes, plus 0 to 20 %. A server that checks the file's SHA-256 can answer `verifying` (the app
+    asks every 5 s) or `corrupt` (the app sends the file one more time, then the row fails).
+  - **The token**: on Android the refresh token is in `TokenStore` (EncryptedSharedPreferences), and only this
+    store refreshes, for the screens and for the job. The refresh token of an older app version moves there one
+    time. When the session ended, the user's rows wait in the state "Sign in again to continue the upload": the
+    copies stay on the phone, there is one notification and one spoken line when the app is open, and the rows
+    continue after the next sign-in. This is not counted as an upload error.
+  - **After the upload** the copy on the phone is deleted and the row follows the server's job (asked every 30 s
+    while the Uploads screen is open, and about every 15 minutes in the background): "Map ready: <name>" or
+    "Problem with the recording ...", also as notifications.
+  - **Settings > Uploads**: the list with the state of each recording, the progress, and **Pause**, **Resume**,
+    **Try now**, **Retry**, **Cancel** and **Remove**. Each row is one sentence for TalkBack, each button names its
+    recording and is at least 88 dp high. The app's voice says results and problems (cue key `import`); a wait
+    for Wi-Fi or for the server is a normal state and is not said; progress at 25, 50 and 75 percent and button
+    confirmations only with Verbose speech.
+  - **Debug builds**: **Add a local file to the queue** on the Uploads screen opens Android's file picker, copies
+    the picked `.insv` into the app's storage and adds it to the queue, to a new map or to the map in use.
+  - **For the camera import** (later work items): a source copies a recording into
+    `noBackupFilesDir/imports/` and calls the channel method `enqueue` (or adds a row in the state `copied` with
+    `TransferDb.insert`). The queue owns the file from then on.
 - **Capture**: record frames + AR poses + the best GPS fix while walking, then upload (`POST /capture_sessions`),
   build (`POST /reconstructions`), follow the build status and create a map when it succeeds. The capture includes
   `location.json`, so Placeframe places the new map on the globe and **Nearby** finds it.
@@ -167,6 +204,10 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
 | `lib/devices_screen.dart` | Settings > Devices: the device list, Rename, Change maps, Remove, and the Pair a device screen |
 | `lib/test_guide.dart` | The spoken test guide and its bar over every tab |
 | `lib/voice_feedback.dart` | Voice feedback: the keyword match, the report, the spoken thanks, reports kept offline |
+| `lib/import_queue.dart` | The upload queue as the screens see it: rows, state texts, spoken texts, the channel calls |
+| `lib/import_speech.dart` | The app's voice for the upload queue, and the sign-in line |
+| `lib/uploads_screen.dart` | Settings > Uploads |
+| `android/.../transfer/` | The upload queue (`TransferDb`), the upload (`Uploader`, `UploadClient`, `UploadJobService`), the token store (`TokenStore`), the job state poll (`JobPoller`), the channel (`TransferPlugin`) |
 | `lib/issue_report.dart` | Report an issue (top bar button, Settings): text, screenshot of the app, screen, map, version, device, last log lines and errors → `<map-updater>/issues` (`source` app or voice) |
 | `android/.../ArFrameStreamer.kt` | ARCore session without a view (offscreen EGL), CPU image → JPEG |
 | `ios/Runner/AppDelegate.swift` | `ArFramesPlugin`: ARKit session without a view, captured image → JPEG |
@@ -256,6 +297,13 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
   test server has the device pairing API in memory (`DeviceStubs` in `sim_server.py`), and `POST /sim/pair` is the
   device camera that reads the code. The test checks the spoken guidance and a hint, "Found. Paired: Hall camera. It
   localizes in <map>.", Undo (`DELETE /devices/{id}`), the empty list, and that the code is not in the log.
+- **Upload queue** (`upload_queue`, work item #512): the test makes recordings of 20 and 80 MB in the app's private
+  storage and adds them with the test command `{"op": "transfer", "method": "enqueue", ...}`. The test server has
+  the upload protocol in memory (`UploadStubs` in `sim_server.py`; `POST /sim/uploads` sets failures, a slow
+  network and the valid token). The test checks: the upload in 8 MB pieces with the same SHA-256, the copy
+  deleted; the upload continues after a process kill and after airplane mode; it waits on mobile data until the
+  setting allows it; a `401` makes one token refresh; an ended session gives the sign-in state with one
+  notification and one spoken line.
 - **What is checked** comes from the app's `PF:EV {json}` log lines (cues with text, kind and priority; TTS start
   and end; route requests, routes, re-routes, errors; speech results and the matched destination; certainty and
   guidance state). They are also useful in device logs (`adb logcat | grep PF:EV`).
@@ -287,6 +335,16 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
 Not covered: the camera, ARCore and the real localizer (replaced by the recorded answers), vibration (logged
 only), TalkBack itself (the tests use the same accessibility actions, but no screen reader runs), and the voice
 quality as a listener would judge it.
+
+## Unit tests
+
+```bash
+flutter analyze && flutter test                      # Dart
+cd android && JAVA_HOME=~/sdk/jdk ANDROID_HOME=~/sdk/android ./gradlew :app:testDebugUnitTest   # Kotlin (upload queue)
+```
+
+The Kotlin tests (`android/app/src/test`) use Robolectric for SQLite and OkHttp's MockWebServer with a fake map
+updater that follows the real protocol (`FakeMapper.kt`).
 
 ## Status
 
