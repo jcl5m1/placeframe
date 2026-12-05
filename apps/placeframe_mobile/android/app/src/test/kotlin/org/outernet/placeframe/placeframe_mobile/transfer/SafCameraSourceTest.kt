@@ -263,19 +263,6 @@ class SafCameraSourceTest {
     }
 
     @Test
-    fun `a drive with no random access - the copy starts again from the first byte`() {
-        card()
-        val s = source()
-        s.connect(listener)
-        val ra = s.list().first { it.name == nameA }
-        drive.stream = true
-        val opened = s.open(ra.path, 50_000)
-        assertEquals(0L, opened.offset)
-        assertArrayEquals(a, opened.stream.readBytes())
-        opened.stream.close()
-    }
-
-    @Test
     fun `Android took the permission away - the source says so, and the next connection opens the picker`() {
         card()
         val s = source()

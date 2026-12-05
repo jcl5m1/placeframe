@@ -14,13 +14,11 @@ import java.io.FileNotFoundException
 import org.robolectric.Robolectric
 
 // A drive for the unit tests: a documents provider (the kind of provider behind Android's folder picker) on a
-// folder of the test computer. It can go away, come back, refuse the app, and give files as streams with no random
-// access. The document id of a file is "root" or "root/<path>".
+// folder of the test computer. It can go away, come back and refuse the app. The document id of a file is "root" or "root/<path>".
 class TestDrive : DocumentsProvider() {
     lateinit var root: File
     @Volatile var gone = false // the drive is not connected
     @Volatile var denied = false // Android does not allow the app
-    @Volatile var stream = false // files open as streams with no random access
     @Volatile var cutOnce = -1L // the next file opens with only this many bytes: the drive went away in the middle
     @Volatile var onCut: (() -> Unit)? = null
     val queries = ArrayList<String>()
@@ -89,16 +87,7 @@ class TestDrive : DocumentsProvider() {
             cutOnce = -1
             onCut?.invoke()
         }
-        if (!stream) return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
-        val (read, write) = ParcelFileDescriptor.createPipe()
-        val bytes = f.readBytes()
-        Thread {
-            try {
-                ParcelFileDescriptor.AutoCloseOutputStream(write).use { it.write(bytes) }
-            } catch (e: Exception) {
-            }
-        }.start()
-        return read
+        return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
     companion object {

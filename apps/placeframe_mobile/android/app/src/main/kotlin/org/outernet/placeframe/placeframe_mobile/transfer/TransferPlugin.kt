@@ -52,7 +52,8 @@ import java.util.concurrent.TimeUnit
 //   takeCopyNotice                   -> the last "phase copy_done" event that was not said yet, one time, or null
 // Events: {type: row, row}, {type: removed, id}, {type: sign_in_needed}, {type: job, id, ok, text},
 //         {type: phase, phase: upload_done, count},
-//         {type: camera, state: searching | found | connecting | dialog | connected | disconnected, detail},
+//         {type: camera, state: searching | found | connecting | dialog | connected | disconnected | drive_gone |
+//          drive_back, detail},
 //         {type: phase, phase: copy_started, count, bytes},
 //         {type: phase, phase: copy_done, reason: done | camera_gone | storage_full | stopped, copied, waiting,
 //          failed, total, cable}
