@@ -12,6 +12,9 @@ from litestar.types.internal_types import PathParameterDefinition
 
 logger = getLogger("uvicorn.error")
 
+# 5xx codes whose detail reaches the client: a 503 map_loading says how long the map takes to load.
+SHOWN_5XX_DETAIL = frozenset({"map_loading"})
+
 
 # Make codegened client functions use the same name as their corresponding server functions
 def use_handler_name(
@@ -32,9 +35,11 @@ def log_http_exception(request: Request[Any, Any, Any], exception: HTTPException
             exc_info=exception,
         )
 
-        # A stable code for programs (extra.code, e.g. localizer_unavailable); the detail text is not shown.
+        # A stable code for programs (extra.code, e.g. localizer_unavailable); the detail text is not shown, except for
+        # the codes in SHOWN_5XX_DETAIL, whose detail is written for the client (e.g. when to try again).
         code = exception.extra.get("code") if isinstance(exception.extra, dict) else None
-        content = {"detail": "Internal Server Error"} | ({"extra": {"code": code}} if code else {})
+        detail = exception.detail if code in SHOWN_5XX_DETAIL else "Internal Server Error"
+        content = {"detail": detail} | ({"extra": {"code": code}} if code else {})
         return Response(content=content, status_code=exception.status_code, headers=exception.headers)
 
     # Client Errors
