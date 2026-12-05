@@ -175,6 +175,57 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   - **For the camera import** (later work items): a source copies a recording into
     `noBackupFilesDir/imports/` and calls the channel method `enqueue` (or adds a row in the state `copied` with
     `TransferDb.insert`). The queue owns the file from then on.
+- **Import from camera** (work item #514, part 3 of the Insta360 import): the screens and the copy from a camera
+  to the phone. This version has a fake camera only; the cable source (#515) and the Insta360 SDK source (#516)
+  are new implementations of one interface.
+  - **Open**: the button **Import from camera** on the Capture tab, or the voice command "import from camera".
+    The voice command "import status" opens the list of Settings > Uploads.
+  - **Connect**: the app says "Turn the camera on and keep it near the phone. Searching for the camera.", then
+    "Found: X5. Connecting.", then "Connected to the X5. Battery 80 percent. 5 recordings, 3 are new. 3 selected,
+    14.8 gigabytes." Before each Android system dialog the app says what comes and which button to choose
+    ("Android now asks to connect to the camera. Choose Connect."), and the dialog opens only after the line is
+    said. The button **Use a cable or a card** is shown and says "not in this build" until #515.
+  - **The list**: newest first. Each recording is one sentence for TalkBack: "Today 14:05, 12 minutes, 6.2
+    gigabytes, new, selected." The states are **New**, **Copying to this phone**, **Copy not complete**, **On
+    this phone**, **Uploading**, **Uploaded**, **Map ready** and **Not supported yet** (a recording that the
+    camera wrote as two files, `_00_` and `_10_`). The state comes from the phone's queue first, then from the
+    server (`POST /uploads/check`, asked again every 30 s while the list is open). Without an answer from the
+    server the rows say "server state not known". New recordings of 30 seconds or longer are selected; a shorter
+    one is not, and the user can select it. When the camera gives no duration, the app shows an estimate from
+    the size ("about 12 minutes").
+  - **Where the recordings go** (the choices of the web upload page): **Choose a map myself** (the default is the
+    map in use) with **Name for the updated map** and **Make the updated map the active one** (on); or **Create a
+    new map** with a name and a folder. **Pick the map by GPS** is shown but not active: the server cannot do it
+    for an app upload yet (#517). When it can, `ImportEnv.gpsTarget` makes it the default. **Upload on**: Wi-Fi
+    only (default), or Wi-Fi and mobile data. **Keep the copies on this phone after the upload** (off).
+  - **Start import** (phase A): the chosen recordings become queue rows in the state `selected`, oldest first, and
+    `CopyService` (a foreground service of type `connectedDevice`, with a progress notification) copies them one
+    file at a time to `noBackupFilesDir/imports/<id>_<name>.part`. A complete copy is checked (the size of the
+    camera's list, `ftyp` at bytes 4 to 8, the Insta360 trailer magic at the end), gets its SHA-256, is renamed to
+    `.insv`, and its row moves to `copied`: from there the upload queue has it. The upload of the first recording
+    can start while the next one is copied.
+  - **Free space**: the selected bytes plus 2 GB must be free. If not, only the oldest recordings that fit are
+    copied, and the app says how much is missing. Below 1 GB free the copy stops ("The phone's storage is full").
+  - **A broken connection**: the copy opens the file again from the bytes on the phone (`Range`; a camera without
+    `Range` starts the file again). After 3 tries with no new byte the camera is gone: the rows go to
+    `copy_waiting`, the app says "The camera is not connected. 1 of 3 recordings is on the phone. Turn the camera
+    on and open Import to continue.", and the next connection to the same camera continues the copy by itself, also
+    after an app restart.
+  - **The end**: the app disconnects from the camera and says "All 3 recordings are on the phone. You can turn the
+    camera off. The upload starts when the phone is on Wi-Fi." In the background this is a notification, and the
+    app says it when the user opens the app again.
+  - **Speech**: all texts are in `ImportText` (`lib/import_speech.dart`). The cue key `import` is always said;
+    `import:progress` ("Copying VID_1.insv. 50 percent.") and `import:confirm` ("Selected. 3 selected.") only with
+    Verbose speech. A normal wait (the search for the camera, the wait for Wi-Fi or for the server) is not said.
+  - **`CameraSource`** (`transfer/CameraSource.kt`): `connect(listener)`, `info()`, `list()`, `open(path, offset)`,
+    `thumbnail(path)`, `disconnect()`. All calls block and run on one thread; a problem is a `CameraException`
+    with a code of `CameraErr`. A new source adds one line to `Cameras.factories` (`transfer/CopyService.kt`). The
+    interface has no delete: the app never deletes on the camera.
+  - **The fake camera**: `tool/fake_insta360/osc_mock.py` is an OSC camera over HTTP (file list, files with
+    `Range`) with faults (`--drop-after`, `--stall-after`, `--speed`, `--no-range`, `--gone`, and the same as
+    controls on `POST /mock`). Debug builds have the source `fake` (`FakeCameraSource`, default address
+    `http://10.0.2.2:8765`, or `--dart-define=PF_FAKE_CAMERA=http://host:port`); the screen uses it only in a
+    `PF_SIM` build or with that define. Release builds do not have it.
 - **Capture**: record frames + AR poses + the best GPS fix while walking, then upload (`POST /capture_sessions`),
   build (`POST /reconstructions`), follow the build status and create a map when it succeeds. The capture includes
   `location.json`, so Placeframe places the new map on the globe and **Nearby** finds it.
@@ -205,7 +256,8 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
 | `lib/test_guide.dart` | The spoken test guide and its bar over every tab |
 | `lib/voice_feedback.dart` | Voice feedback: the keyword match, the report, the spoken thanks, reports kept offline |
 | `lib/import_queue.dart` | The upload queue as the screens see it: rows, state texts, spoken texts, the channel calls |
-| `lib/import_speech.dart` | The app's voice for the upload queue, and the sign-in line |
+| `lib/import_speech.dart` | All spoken texts of Import from camera (`ImportText`), the app's voice for the queue, and the sign-in line |
+| `lib/camera_import.dart` | Import from camera: the list's rules, the camera channel calls, the screen |
 | `lib/uploads_screen.dart` | Settings > Uploads |
 | `android/.../transfer/` | The upload queue (`TransferDb`), the upload (`Uploader`, `UploadClient`, `UploadJobService`), the token store (`TokenStore`), the job state poll (`JobPoller`), the channel (`TransferPlugin`) |
 | `lib/issue_report.dart` | Report an issue (top bar button, Settings): text, screenshot of the app, screen, map, version, device, last log lines and errors → `<map-updater>/issues` (`source` app or voice) |
@@ -340,11 +392,12 @@ quality as a listener would judge it.
 
 ```bash
 flutter analyze && flutter test                      # Dart
-cd android && JAVA_HOME=~/sdk/jdk ANDROID_HOME=~/sdk/android ./gradlew :app:testDebugUnitTest   # Kotlin (upload queue)
+cd android && JAVA_HOME=~/sdk/jdk ANDROID_HOME=~/sdk/android ./gradlew :app:testDebugUnitTest   # Kotlin (upload queue, camera copy)
 ```
 
 The Kotlin tests (`android/app/src/test`) use Robolectric for SQLite and OkHttp's MockWebServer with a fake map
-updater that follows the real protocol (`FakeMapper.kt`).
+updater that follows the real protocol (`FakeMapper.kt`), and a fake camera with faults (`MockCamera.kt`: a drop in
+the middle of a file, a slow link, a stall, no `Range`, camera gone) for the copy from the camera (`CopierTest.kt`).
 
 ## Status
 
