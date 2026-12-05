@@ -62,7 +62,8 @@ class TransferPlugin(private val activity: Activity, messenger: BinaryMessenger)
         // The answer goes back on the main thread. Work with files or the network runs on [io].
         fun background(executor: java.util.concurrent.Executor = io, work: () -> Any?) = executor.execute {
             try {
-                val v = work()
+                // A command with no answer gives Unit, which the channel cannot send: null instead.
+                val v = work().takeUnless { it is Unit }
                 main.post { result.success(v) }
             } catch (e: Refused) {
                 main.post { result.error(e.code, e.message, null) }
