@@ -665,7 +665,21 @@ class _ImportScreenState extends State<ImportScreen> {
             const SizedBox(height: 8),
             _button('Done', 'Closes Import from camera', () => Navigator.of(context).maybePop()),
           ],
-        ]));
+        ]),
+        // The primary button of the list step stays at the bottom of the screen (as Stop localizing on the Localize
+        // tab): the list of recordings and options is longer than the screen, and the user must not have to search
+        // for the button below it. TalkBack finds it by touch at the bottom edge, and it is last in the swipe order.
+        bottomNavigationBar: _step != _Step.list
+            ? null
+            : SafeArea(child: Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: _startButton())));
+  }
+
+  Widget _startButton() {
+    final count = _chosen.length;
+    return _button('Start import', 'Copies the selected recordings to the phone, then uploads them', _busy ? null : _startImport,
+        filled: true,
+        icon: Icons.download,
+        semantics: count == 0 ? 'Start import, nothing selected' : 'Start import, ${ImportText.recordings(count)}, ${spokenSize(_selectedBytes)}');
   }
 
   Widget _button(String label, String hint, VoidCallback? onPressed, {bool filled = false, IconData? icon, String? semantics}) =>
@@ -758,12 +772,7 @@ class _ImportScreenState extends State<ImportScreen> {
       _switch('Keep the copies on this phone after the upload', 'Off: each copy is deleted when the server has the recording.',
           _options.keepCopies, (v) => _options.keepCopies = v),
       const SizedBox(height: 16),
-      _button('Start import', 'Copies the selected recordings to the phone, then uploads them', _busy ? null : _startImport,
-          filled: true,
-          icon: Icons.download,
-          semantics: count == 0 ? 'Start import, nothing selected' : 'Start import, ${ImportText.recordings(count)}, ${spokenSize(bytes)}'),
-      const SizedBox(height: 8),
-      _statusButton(),
+      _statusButton(), // Start import: at the bottom of the screen (build)
     ];
   }
 

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import 'guidance.dart';
 import 'import_queue.dart';
 
 const signInLine = 'Sign in again to continue the upload. The recordings stay on the phone.';
@@ -105,6 +106,30 @@ abstract final class ImportText {
   static const serverUnknown = 'The server did not answer. Recordings that are on the server already can show as new.';
   static String problem(String text) => 'Import has a problem: $text';
 }
+
+// The cue for a text of Import from camera and of the upload queue.
+// - A needed text (key 'import') is never dropped because it waited in the speech queue (Cue.keep): these texts
+//   tell the user what to do (which button comes in an Android dialog, connect the cable), and the user cannot see
+//   that a text was dropped. A progress text or a confirmation can be dropped when it is late.
+// - [state]: the text is the new state of the Import screen (a step of the connection, a problem, the start of the
+//   copy, the answer to a button). It makes the screen's older texts untrue (the rule of #283): one that waits is
+//   removed, and one that is being said is cut, so the new text is said at once. Example: the user chooses "Use a
+//   cable or a card" while the app says "No camera found. ... choose Search again." Then the cable step is said,
+//   not the old line.
+const importStateTag = 'import:screen';
+Cue importCue(double now, String text, String key, {bool state = false}) => Cue(now, CueKind.info, text,
+    priority: 3, key: key, keep: key == 'import', tag: state ? importStateTag : null, cancels: state ? const {importStateTag} : const {});
+
+// How long the app waits for a text to be said before it opens an Android dialog: the speaking time of the text
+// (the slowest voice says about 2 words each second) and 5 s. A fixed 8 s opened the folder picker in the middle of
+// the picker's instruction, which takes 16 s to say.
+Duration sayTimeout(String text) => Duration(milliseconds: 5000 + 500 * text.trim().split(RegExp(r'\s+')).length);
+
+// True when Android will show its notification dialog if the app asks now. Android 12 and older have no such
+// dialog. After the user refused two times, Android shows no dialog any more ([refusedForGood]: the app keeps that
+// answer of the last request, because Android does not tell it before a request).
+bool notificationDialogComes({required bool granted, required int? sdk, required bool refusedForGood}) =>
+    !granted && (sdk == null || sdk >= 33) && !refusedForGood;
 
 // The app's voice for the upload queue. It speaks only while the app is in front: an event that comes in the
 // background is a notification (TalkBack reads it). A wait for Wi-Fi or for the server is not said. When the session

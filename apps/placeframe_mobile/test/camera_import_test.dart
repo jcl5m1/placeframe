@@ -317,6 +317,30 @@ void main() {
       expect(fake.allowMetered, isTrue);
     });
 
+    testWidgets('Start import is on the screen with no scroll (a phone screen, the list is longer)', (tester) async {
+      await startQueue();
+      tester.view.physicalSize = const Size(720, 1600);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(home: ImportScreen(env: env())));
+      await tester.pumpAndSettle();
+      final start = find.text('Start import');
+      expect(start.hitTestable(), findsOneWidget);
+      expect(tester.getRect(start).bottom, lessThanOrEqualTo(800));
+      // The list scrolls above the button: the last control of the list is not on the screen at first.
+      expect(find.text('Import status').hitTestable(), findsNothing);
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      expect(fake.lastEnqueueCamera, isNotNull);
+    });
+
+    testWidgets('with the notification permission no dialog line is said, and no dialog is asked', (tester) async {
+      notificationsNeeded = false;
+      await open(tester);
+      expect(order.where((o) => o.contains('notifications')), isEmpty);
+      expect(order.first, 'say: ${ImportText.searching}');
+    });
+
     testWidgets('before an Android dialog the app says which button to choose', (tester) async {
       notificationsNeeded = true;
       fake.connectDialog = 'wifi_join';

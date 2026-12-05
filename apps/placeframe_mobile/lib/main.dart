@@ -4,9 +4,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:geolocator/geolocator.dart';
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'ar_frames.dart';
@@ -105,10 +107,7 @@ class _PlaceframeAppState extends State<PlaceframeApp> {
     // The app's voice for the upload queue: uploaded, map ready, problems, and the sign-in line.
     final queue = ImportQueue.instance;
     if (queue != null) {
-      _importSpeech = ImportSpeech(queue, (text, key) {
-        final sp = _session.nav.speaker;
-        sp.say(Cue(sp.now, CueKind.info, text, priority: 3, key: key));
-      })
+      _importSpeech = ImportSpeech(queue, (text, key) => _sayImport(_session, text, key))
         ..start();
     }
   }
@@ -946,9 +945,34 @@ List<double> ecefOf(Position p) => ecefFromGeodetic(p.latitude, p.longitude, p.a
 
 // ------------------------------------------------------------------------------------- import from camera
 
-void _sayImport(LocalizationSession session, String text, String key) {
+// [state]: a new state of the Import screen; it cancels the screen's older texts (importCue in import_speech.dart).
+void _sayImport(LocalizationSession session, String text, String key, {bool state = false}) {
   final sp = session.nav.speaker;
-  sp.say(Cue(sp.now, CueKind.info, text, priority: 3, key: key));
+  sp.say(importCue(sp.now, text, key, state: state));
+}
+
+// The notification permission. Android shows its dialog only on Android 13 and newer, and not after the user
+// refused two times; the app says "Android now asks ..." only when the dialog will come.
+const _notificationsRefusedKey = 'notifications_refused_for_good';
+Future<bool> _notificationDialogComes() async {
+  final granted = await Permission.notification.isGranted;
+  if (granted) return false;
+  int? sdk;
+  try {
+    if (Platform.isAndroid) sdk = (await DeviceInfoPlugin().androidInfo).version.sdkInt;
+  } catch (_) {}
+  final prefs = await SharedPreferences.getInstance();
+  return notificationDialogComes(granted: granted, sdk: sdk, refusedForGood: prefs.getBool(_notificationsRefusedKey) ?? false);
+}
+
+Future<void> _askNotifications() async {
+  final status = await Permission.notification.request();
+  final prefs = await SharedPreferences.getInstance();
+  if (status.isPermanentlyDenied) {
+    await prefs.setBool(_notificationsRefusedKey, true);
+  } else if (prefs.containsKey(_notificationsRefusedKey)) {
+    await prefs.remove(_notificationsRefusedKey);
+  }
 }
 
 UploadsEnv uploadsEnv(LocalizationSession session) => UploadsEnv(
@@ -958,9 +982,7 @@ UploadsEnv uploadsEnv(LocalizationSession session) => UploadsEnv(
     user: () => session.config.username,
     mapId: () => session.selected.firstOrNull,
     debug: kDebugMode,
-    askNotifications: () async {
-      await Permission.notification.request();
-    });
+    askNotifications: _askNotifications);
 
 // Import status: the recordings with the state of each one (the button, and the voice command "import status").
 void openImportStatus(BuildContext context, LocalizationSession session) {
@@ -981,9 +1003,10 @@ void openImportFromCamera(BuildContext context, LocalizationSession session) {
       builder: (_) => ImportScreen(
               env: ImportEnv(
             camera: CameraImport(queue),
-            say: (text, key) => _sayImport(session, text, key),
+            // Each needed text of the screen is its new state: it cancels the screen's older texts.
+            say: (text, key) => _sayImport(session, text, key, state: key == 'import'),
             sayAndWait: (text, key) =>
-                sp.sayAndWait(Cue(sp.now, CueKind.info, text, priority: 3, key: key), timeout: const Duration(seconds: 8)),
+                sp.sayAndWait(importCue(sp.now, text, key, state: key == 'import'), timeout: sayTimeout(text)),
             server: () => session.config.mapperUrl,
             user: () => session.config.username,
             maps: () async {
@@ -992,10 +1015,8 @@ void openImportFromCamera(BuildContext context, LocalizationSession session) {
               return maps;
             },
             mapInUse: () => session.selected.firstOrNull,
-            notificationsNeeded: () async => !(await Permission.notification.isGranted),
-            askNotifications: () async {
-              await Permission.notification.request();
-            },
+            notificationsNeeded: _notificationDialogComes,
+            askNotifications: _askNotifications,
             openStatus: (context) => openImportStatus(context, session),
             testCamera: Sim.enabled || _fakeCameraUrl.isNotEmpty,
             sourceOptions: {
