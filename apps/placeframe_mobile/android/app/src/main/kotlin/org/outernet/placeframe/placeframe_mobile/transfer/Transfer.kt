@@ -39,7 +39,8 @@ object St {
         // processing -> copied: the server found the file corrupt or lost it, and the copy is still on the phone.
         PROCESSING to setOf(DONE, JOB_FAILED, COPIED),
         PAUSED to setOf(SELECTED, COPIED, CANCELLED),
-        FAILED to setOf(COPIED, CANCELLED),
+        // failed -> selected: Retry of a recording whose copy from the camera failed.
+        FAILED to setOf(COPIED, SELECTED, CANCELLED),
         DONE to emptySet(),
         JOB_FAILED to emptySet(),
         CANCELLED to emptySet(),
@@ -59,6 +60,9 @@ object Err {
     const val OTHER_DEVICE = "other_device" // another client uploads this recording now
     const val CORRUPT = "corrupt" // the server's hash of the file was different
     const val JOB = "job" // the server's job failed
+    const val CAMERA_GONE = "camera_gone" // the copy from the camera waits: the camera does not answer
+    const val NO_SPACE = "no_space" // the copy from the camera waits: the phone's storage is full
+    const val BAD_COPY = "bad_copy" // the copy from the camera is not a complete recording
 }
 
 // Where the recording goes on the server (column target_json). These are the fields of POST /api/uploads.
