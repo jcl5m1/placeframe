@@ -331,8 +331,9 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
   no_backup/transfer.db`): the answer of the channel method `queue` in the log is cut after about 1000 characters
   (two rows are longer), and a test command gets no answer in airplane mode.
 - **Release smoke test** (`release_smoke`, work item #512; the last test of a full run, or `--only release_smoke`):
-  builds a release APK with the simulation input (`PF_SIM=true`, `PF_SIM_RELEASE=true`; the same Gradle and R8
-  settings as the APK for a phone), installs it on a clean emulator and checks: the app starts, signs the test user
+  builds a release APK with the simulation input (`PF_SIM=true`, `PF_SIM_RELEASE=true`, and
+  `--android-project-arg=pf_sim_cleartext=true`: plain HTTP to the test server, which a normal release build
+  refuses; the same R8 settings as the APK for a phone), installs it on a clean emulator and checks: the app starts, signs the test user
   in and lists the maps; Android's crash log has no `FATAL EXCEPTION`; Settings > Uploads opens; a 9 MB recording
   that the app makes (test command `make_file`: a release build has no `run-as`) uploads to the test server after
   one token refresh (the queue database, the upload job service, the token store's encrypted preferences); the row
