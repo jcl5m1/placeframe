@@ -37,7 +37,7 @@ class MockCamera {
     init {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                if (gone) return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
+                if (gone) return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
                 val path = request.path ?: ""
                 return when {
                     path == "/osc/info" -> json(
@@ -75,7 +75,7 @@ class MockCamera {
         maxParallel = maxOf(maxParallel, open.incrementAndGet())
         try {
             onFileRequest?.invoke()
-            if (gone) return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
+            if (gone) return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
             if (stallOnce) {
                 stallOnce = false
                 return MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)

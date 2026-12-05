@@ -28,7 +28,7 @@ object St {
     val ACTIVE = setOf(SELECTED, COPYING, COPY_WAITING, COPIED, UPLOADING, UPLOAD_WAITING, UPLOADED, PROCESSING, PAUSED)
 
     private val next: Map<String, Set<String>> = mapOf(
-        SELECTED to setOf(COPYING, PAUSED, CANCELLED),
+        SELECTED to setOf(COPYING, COPY_WAITING, PAUSED, CANCELLED),
         COPYING to setOf(COPIED, COPY_WAITING, PAUSED, CANCELLED, FAILED),
         COPY_WAITING to setOf(COPYING, PAUSED, CANCELLED),
         // copied -> uploaded: the server already has this recording (the check before the upload).
