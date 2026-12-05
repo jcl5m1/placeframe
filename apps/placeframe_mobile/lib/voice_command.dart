@@ -11,7 +11,7 @@ import 'sim.dart';
 // user says a command in their own words; "help" (and many other ways to ask, "what can you do?", "what can I say?")
 // says the list of commands. Voice feedback ("feedback, ...") is handled by Voice.listen before this.
 enum VoiceCommandKind { help, whereAmI, getDirections, goTo, stopDirections, repeat, listPoints, addPoint, deletePoint,
-  renamePoint, pairDevice, unknown }
+  renamePoint, pairDevice, importFromCamera, importStatus, unknown }
 
 class VoiceCommand {
   const VoiceCommand(this.kind, [this.text = '', this.newName = '']);
@@ -23,7 +23,7 @@ class VoiceCommand {
   static const helpText = 'You can say: Where am I. Take me to the kitchen, or to one of your points. '
       'Stop directions. Repeat. Add a point, and then its name. List points. Delete a point. '
       'Rename a room or a point, for example: rename bedroom 2 to office. '
-      'Pair a device. Or say feedback, and then what to report. The buttons below the microphone do the same.';
+      'Pair a device. Import from camera. Import status. Or say feedback, and then what to report. The buttons below the microphone do the same.';
   static const notUnderstoodHint = 'Say help to hear what you can say.';
   static String notUnderstood(String phrase) =>
       phrase.isEmpty ? 'I did not understand. $notUnderstoodHint' : 'I did not understand: $phrase. $notUnderstoodHint';
@@ -73,6 +73,21 @@ class VoiceCommand {
       r"where\s+is|where's|how\s+do\s+i\s+get\s+to|how\s+can\s+i\s+get\s+to|find|show\s+me\s+(?:the\s+way\s+to)?"
       r")\s+(.+?)(?:\s+please)?\s*$");
 
+  // "import from camera", "import recordings", "import from my Insta360", "copy the recordings from the camera".
+  static final _import = RegExp(r"^(?:(?:please|ok|okay)\s+)?(?:"
+      r"(?:start\s+(?:the\s+|an\s+)?)?import(?:\s+(?:the\s+|my\s+)?(?:recordings?|videos?|files?))?"
+      r"(?:\s+from\s+(?:the\s+|my\s+)?(?:camera|insta\s*360|insta))?|"
+      r"(?:copy|get|load|download)\s+(?:the\s+|my\s+)?(?:recordings?|videos?|files?)\s+from\s+(?:the\s+|my\s+)?(?:camera|insta\s*360|insta)|"
+      r"camera\s+import"
+      r")(?:\s+please)?\s*$");
+
+  // "import status", "upload status", "how is the import", "show the uploads".
+  static final _importStatus = RegExp(r"^(?:(?:please|ok|okay)\s+)?(?:"
+      r"(?:(?:show|open|what\s+is|what's)\s+(?:me\s+)?(?:the\s+|my\s+)?)?(?:import|upload|copy)s?\s+(?:status|state|progress|list|queue)|"
+      r"how\s+is\s+(?:the\s+|my\s+)?(?:import|upload)(?:\s+going)?|"
+      r"(?:show|open)\s+(?:me\s+)?(?:the\s+|my\s+)?(?:uploads|imports)|uploads|status\s+of\s+(?:the\s+|my\s+)?(?:import|upload)"
+      r")(?:\s+please)?\s*$");
+
   static String _clean(String phrase) =>
       phrase.trim().toLowerCase().replaceAll(RegExp(r'[.!?,]+'), '').replaceAll('’', "'").replaceAll(RegExp(r'\s+'), ' ');
 
@@ -84,6 +99,8 @@ class VoiceCommand {
     if (_stop.hasMatch(s)) return const VoiceCommand(VoiceCommandKind.stopDirections);
     if (_repeat.hasMatch(s)) return const VoiceCommand(VoiceCommandKind.repeat);
     if (_getDirections.hasMatch(s)) return const VoiceCommand(VoiceCommandKind.getDirections);
+    if (_importStatus.hasMatch(s)) return const VoiceCommand(VoiceCommandKind.importStatus);
+    if (_import.hasMatch(s)) return const VoiceCommand(VoiceCommandKind.importFromCamera);
     if (isPairCommand(s)) return const VoiceCommand(VoiceCommandKind.pairDevice); // #362, before "add a point"
     // "call this room the office", "name this room office": a rename of the room the user is in (task #344).
     final here = RegExp(r"^(?:call|name)\s+(this\s+room|this|here|the\s+room\s+i(?:\s+am|'m)\s+in)\s+(.+)$").firstMatch(s);
@@ -127,10 +144,12 @@ class VoiceCommand {
 
 // Listens once and does what was said, with the directions ([nav]) and the points ([pois]).
 class VoiceCommands {
-  VoiceCommands({required this.nav, required this.pois, this.pairDevice});
+  VoiceCommands({required this.nav, required this.pois, this.pairDevice, this.importFromCamera, this.importStatus});
   final NavigationController nav;
   final PoiActions pois;
   final void Function(BuildContext context)? pairDevice; // opens Pair a device (#362)
+  final void Function(BuildContext context)? importFromCamera; // opens Import from camera
+  final void Function(BuildContext context)? importStatus; // opens Import status
 
   static const prompt = 'Say a command, or say help';
 
@@ -183,6 +202,16 @@ class VoiceCommands {
       case VoiceCommandKind.pairDevice:
         final open = pairDevice;
         if (open == null) return _say('Pairing is not available here. Open Settings, then Devices.');
+        open(context);
+      case VoiceCommandKind.importFromCamera:
+        final open = importFromCamera;
+        if (open == null) return _say('Import from camera is not available on this device.');
+        // The screen says its first step itself.
+        open(context);
+      case VoiceCommandKind.importStatus:
+        final open = importStatus;
+        if (open == null) return _say('Import is not available on this device.');
+        _say('Import status.');
         open(context);
       case VoiceCommandKind.unknown:
         // A place name alone ("kitchen", "my bed") starts directions; anything else: how to get help.

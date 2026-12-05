@@ -305,6 +305,7 @@ class ImportEnv {
     this.askNotifications,
     this.openStatus,
     this.sourceOptions = const {},
+    this.testCamera = false,
     this.gpsTarget = false,
     DateTime Function()? now,
   }) : now = now ?? DateTime.now;
@@ -320,6 +321,7 @@ class ImportEnv {
   final Future<void> Function()? askNotifications;
   final void Function(BuildContext context)? openStatus; // opens Import status
   final Map<String, Map<String, dynamic>> sourceOptions; // options for connect, by source id
+  final bool testCamera; // use the fake camera of the tests (debug builds list it as the source "fake")
   final bool gpsTarget; // the server can pick the map by the recording's GPS
   final DateTime Function() now;
 }
@@ -408,7 +410,7 @@ class _ImportScreenState extends State<ImportScreen> {
 
   Future<void> _start() async {
     try {
-      _sources = await _cam.sources();
+      _sources = [for (final s in await _cam.sources()) if (s.id != 'fake' || _env.testCamera) s];
       unawaited(_env.maps().then((m) => _set(() => _maps = m)).catchError((Object _) {}));
       // The notification permission: the progress of the copy and of the upload are notifications.
       if (await _env.notificationsNeeded?.call() ?? false) {

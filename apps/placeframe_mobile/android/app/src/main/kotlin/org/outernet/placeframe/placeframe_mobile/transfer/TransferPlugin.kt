@@ -180,8 +180,10 @@ class TransferPlugin(private val activity: Activity, messenger: BinaryMessenger)
             }
             "enqueueCamera" -> background(cameraIo) { enqueueCamera(context, call) }
             "disconnect" -> background(cameraIo) {
-                // A running copy keeps the camera: it disconnects at its end.
-                if (!CopyService.running) {
+                // A copy that runs or starts now keeps the camera: it disconnects at its end.
+                val (src, info) = Cameras.source to Cameras.info
+                val pending = src != null && info != null && db.inStates(Copier.COPY_STATES).any { it.source == src.id && (it.cameraSerial ?: "") == info.serial && it.state != St.COPY_WAITING }
+                if (!CopyService.running && !pending) {
                     Cameras.disconnect()
                     Transfers.emit(mapOf("type" to "camera", "state" to "disconnected"))
                 }

@@ -23,6 +23,7 @@ import 'import_speech.dart';
 import 'issue_report.dart';
 import 'localization.dart';
 import 'login_screen.dart';
+import 'camera_import.dart';
 import 'capture_view.dart';
 import 'map_picker.dart';
 import 'navigate.dart';
@@ -194,7 +195,9 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
       nav: widget.session.nav,
       pois: widget.session.pois,
       pairDevice: (context) => Navigator.of(context)
-          .push(MaterialPageRoute<void>(builder: (_) => PairDeviceScreen(env: DevicesEnv.of(widget.session)))));
+          .push(MaterialPageRoute<void>(builder: (_) => PairDeviceScreen(env: DevicesEnv.of(widget.session)))),
+      importFromCamera: ImportQueue.instance == null ? null : (context) => openImportFromCamera(context, widget.session),
+      importStatus: ImportQueue.instance == null ? null : (context) => openImportStatus(context, widget.session));
 
   @override
   Widget build(BuildContext context) {
@@ -671,6 +674,21 @@ class _CaptureScreenState extends State<CaptureScreen> {
   Widget build(BuildContext context) {
     final s = _session;
     return ListView(padding: const EdgeInsets.all(16), children: [
+      // Recordings of an Insta360 camera (lib/camera_import.dart): copied to the phone, then uploaded on Wi-Fi.
+      if (ImportQueue.instance != null && s == null) ...[
+        Semantics(
+            label: 'Import from camera',
+            hint: 'Copies recordings from an Insta360 camera and uploads them',
+            button: true,
+            excludeSemantics: true,
+            onTap: () => openImportFromCamera(context, widget.session),
+            child: FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(88)),
+                icon: const Icon(Icons.camera_alt_outlined),
+                label: const Text('Import from camera'),
+                onPressed: () => openImportFromCamera(context, widget.session))),
+        const SizedBox(height: 16),
+      ],
       TextField(controller: _name, enabled: s == null, decoration: const InputDecoration(labelText: 'Capture name (optional)')),
       const SizedBox(height: 8),
       SegmentedButton<bool>(
@@ -843,21 +861,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             icon: const Icon(Icons.cloud_upload_outlined),
             label: const Text('Uploads'),
             onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                builder: (_) => UploadsScreen(
-                        env: UploadsEnv(
-                      queue: ImportQueue.instance!,
-                      say: (text, key) {
-                        final sp = widget.session!.nav.speaker;
-                        sp.say(Cue(sp.now, CueKind.info, text, priority: 3, key: key));
-                      },
-                      server: () => c.mapperUrl,
-                      user: () => c.username,
-                      mapId: () => widget.session!.selected.firstOrNull,
-                      debug: kDebugMode,
-                      askNotifications: () async {
-                        await Permission.notification.request();
-                      },
-                    ))))),
+                builder: (_) => UploadsScreen(env: uploadsEnv(widget.session!))))),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           value: ImportQueue.instance!.allowMetered,
@@ -939,3 +943,63 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
 // ECEF of a GPS fix (exposed for callers that query maps by position).
 List<double> ecefOf(Position p) => ecefFromGeodetic(p.latitude, p.longitude, p.altitude);
+
+// ------------------------------------------------------------------------------------- import from camera
+
+void _sayImport(LocalizationSession session, String text, String key) {
+  final sp = session.nav.speaker;
+  sp.say(Cue(sp.now, CueKind.info, text, priority: 3, key: key));
+}
+
+UploadsEnv uploadsEnv(LocalizationSession session) => UploadsEnv(
+    queue: ImportQueue.instance!,
+    say: (text, key) => _sayImport(session, text, key),
+    server: () => session.config.mapperUrl,
+    user: () => session.config.username,
+    mapId: () => session.selected.firstOrNull,
+    debug: kDebugMode,
+    askNotifications: () async {
+      await Permission.notification.request();
+    });
+
+// Import status: the recordings with the state of each one (the button, and the voice command "import status").
+void openImportStatus(BuildContext context, LocalizationSession session) {
+  Sim.event({'ev': 'import', 'step': 'status_open'});
+  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => UploadsScreen(env: uploadsEnv(session))));
+}
+
+// The fake camera of the tests: its address, when the build names one (--dart-define=PF_FAKE_CAMERA=http://...).
+const _fakeCameraUrl = String.fromEnvironment('PF_FAKE_CAMERA');
+
+// Import from camera (the button on the Capture tab, and the voice command "import from camera").
+void openImportFromCamera(BuildContext context, LocalizationSession session) {
+  final queue = ImportQueue.instance;
+  if (queue == null) return _sayImport(session, 'Import from camera is not available on this device.', 'import');
+  Sim.event({'ev': 'import', 'step': 'open'});
+  final sp = session.nav.speaker;
+  Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => ImportScreen(
+              env: ImportEnv(
+            camera: CameraImport(queue),
+            say: (text, key) => _sayImport(session, text, key),
+            sayAndWait: (text, key) =>
+                sp.sayAndWait(Cue(sp.now, CueKind.info, text, priority: 3, key: key), timeout: const Duration(seconds: 8)),
+            server: () => session.config.mapperUrl,
+            user: () => session.config.username,
+            maps: () async {
+              final maps = await session.api.maps();
+              maps.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+              return maps;
+            },
+            mapInUse: () => session.selected.firstOrNull,
+            notificationsNeeded: () async => !(await Permission.notification.isGranted),
+            askNotifications: () async {
+              await Permission.notification.request();
+            },
+            openStatus: (context) => openImportStatus(context, session),
+            testCamera: Sim.enabled || _fakeCameraUrl.isNotEmpty,
+            sourceOptions: {
+              if (_fakeCameraUrl.isNotEmpty) 'fake': {'url': _fakeCameraUrl}
+            },
+          ))));
+}
