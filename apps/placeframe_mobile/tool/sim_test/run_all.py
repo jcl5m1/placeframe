@@ -1056,8 +1056,179 @@ def t_pair_device(rn: Runner):
     ], ev, (a, rn.speaker.offset()))
 
 
+def t_upload_queue(rn: Runner):
+    """The recording upload queue: a file in the app's storage is added by the test command (no camera), uploads to
+    the test server in pieces, continues after a process kill and after airplane mode, waits on a metered network
+    until the setting allows mobile data, refreshes the token after a 401, and waits for a sign-in (one
+    notification, one spoken line) when the session ended. The file is made here; nothing goes to a real server."""
+    mb = 1 << 20
+    i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
+    a = rn.speaker.offset()
+    post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
+    imports = f"/data/data/{PACKAGE}/no_backup/imports"
+
+    def transfer(method: str, args: dict | None = None, timeout: float = 20):
+        j = rn.log.mark()
+        post("/sim/command", {"op": "transfer", "method": method, "args": args or {}, "id": f"{method}-{time.time()}"})
+        e = rn.log.wait(j, lambda e: e["ev"] == "transfer" and e.get("method") == method, timeout)
+        return (e or {}).get("result"), (e or {}).get("error", None if e else "no answer")
+
+    def make(name: str, size: int) -> str:
+        """A test recording of [size] bytes in the app's private storage; returns its SHA-256."""
+        local = rn.out / name
+        blob = bytearray(os.urandom(mb)) * (size // mb)
+        blob[4:8] = b"ftyp"
+        local.write_bytes(blob)
+        adb("push", str(local), f"/data/local/tmp/{name}", timeout=300)
+        adb("shell", "chmod", "644", f"/data/local/tmp/{name}")
+        adb("shell", f"run-as {PACKAGE} sh -c 'mkdir -p no_backup/imports && cp /data/local/tmp/{name} no_backup/imports/{name}'", timeout=300)
+        adb("shell", "rm", f"/data/local/tmp/{name}")
+        local.unlink()
+        return hashlib.sha256(blob).hexdigest()
+
+    def enqueue(name: str):
+        return transfer("enqueue", {"paths": [f"{imports}/{name}"], "target": {"new_map": True}, "server": DEFINES["PF_MAPPER_URL"],
+                                    "user": DEFINES["PF_USER"]})
+
+    def uploads() -> dict:
+        with urllib.request.urlopen(SERVER + "/sim/uploads", timeout=10) as r:
+            return json.loads(r.read())
+
+    def upload(name: str) -> dict:
+        return next((u for u in uploads()["uploads"] if u["filename"] == name), {})
+
+    def wait_for(pred, timeout: float, step: float = 1.0) -> bool:
+        end = time.time() + timeout
+        while time.time() < end:
+            if pred():
+                return True
+            time.sleep(step)
+        return False
+
+    def row(name: str) -> dict:
+        rows, _ = transfer("queue")
+        return next((r for r in rows or [] if r["name"] == name), {})
+
+    def has_copy(name: str) -> bool:
+        return name in adb("shell", f"run-as {PACKAGE} ls no_backup/imports")
+
+    checks = []
+    unsupported, _ = transfer("unsupported")
+    # 1. A plain upload: 20 MB is 3 pieces of 8 MB.
+    sha1 = make("VID_sim_1.insv", 20 * mb)
+    ids, err = enqueue("VID_sim_1.insv")
+    done1 = wait_for(lambda: upload("VID_sim_1.insv").get("complete"), 90)
+    u1 = upload("VID_sim_1.insv")
+    time.sleep(2)
+    r1 = row("VID_sim_1.insv")
+    checks.append(("the phone can run the upload job (Android 14)", unsupported is None, str(unsupported)))
+    checks.append(("a local file added by the test command uploads in 8 MB pieces", bool(ids and done1 and len(u1.get("pieces", [])) == 3),
+                   f"ids={ids} err={err} pieces={u1.get('pieces')}"))
+    checks.append(("the server has the same bytes (SHA-256), client 'app', the whole-file hash sent",
+                   u1.get("sha256_now") == sha1 and u1.get("sha256") == sha1 and u1.get("client") == "app",
+                   f"client={u1.get('client')} sha_ok={u1.get('sha256_ok')}"))
+    checks.append(("the row is in processing and the copy on the phone is deleted",
+                   r1.get("state") == "processing" and not has_copy("VID_sim_1.insv"), f"state={r1.get('state')} has_copy={r1.get('has_copy')}"))
+    said_up = rn.log.wait(i, lambda e: e["ev"] == "cue" and e.get("text", "").startswith("Uploaded: VID_sim_1.insv"), 10)
+    checks.append(("the app says 'Uploaded' (the app is open)", bool(said_up), said_up["text"] if said_up else "no cue"))
+
+    # 2. A process kill in the middle: Android starts the job again and the upload continues from the server's offset.
+    post("/sim/uploads", {"delay_ms": 1500})
+    sha2 = make("VID_sim_2.insv", 80 * mb)
+    enqueue("VID_sim_2.insv")
+    started = wait_for(lambda: upload("VID_sim_2.insv").get("offset", 0) >= 16 * mb, 90)
+    pid = adb("shell", "pidof", PACKAGE).strip()
+    adb("shell", f"run-as {PACKAGE} kill -9 {pid}")
+    at_kill = upload("VID_sim_2.insv").get("offset", 0)
+    time.sleep(3)
+    dead = adb("shell", "pidof", PACKAGE).strip() != pid
+    done2 = wait_for(lambda: upload("VID_sim_2.insv").get("complete"), 300, 2)
+    u2 = upload("VID_sim_2.insv")
+    offsets = [p[0] for p in u2.get("pieces", [])]
+    checks.append(("after a process kill the job starts again with no app start, and the upload continues",
+                   bool(started and dead and done2 and u2.get("sha256_now") == sha2 and len(offsets) == len(set(offsets)) == 10),
+                   f"killed at {at_kill // mb} MB, dead={dead}, complete={done2}, pieces={len(offsets)}"))
+    app_running = bool(adb("shell", "pidof", PACKAGE).strip())
+
+    # The app in front again for the next steps.
+    j = rn.log.mark()
+    n = rn.log.line_count()
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    rn.log.wait_line("PF: selected", 40, since=n)
+    time.sleep(3)
+
+    # 3. Airplane mode in the middle: the job stops, and continues when the network is back.
+    sha3 = make("VID_sim_3.insv", 80 * mb)
+    enqueue("VID_sim_3.insv")
+    wait_for(lambda: upload("VID_sim_3.insv").get("offset", 0) >= 16 * mb, 90)
+    adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
+    time.sleep(8)
+    off_a = upload("VID_sim_3.insv").get("offset", 0)
+    time.sleep(8)
+    off_b = upload("VID_sim_3.insv").get("offset", 0)
+    r3 = row("VID_sim_3.insv")
+    adb("shell", "cmd", "connectivity", "airplane-mode", "disable")
+    done3 = wait_for(lambda: upload("VID_sim_3.insv").get("complete"), 300, 2)
+    u3 = upload("VID_sim_3.insv")
+    checks.append(("airplane mode stops the upload (the row waits, no failure); it continues when the network is back",
+                   bool(off_a == off_b and r3.get("state") in ("uploading", "upload_waiting") and done3 and u3.get("sha256_now") == sha3),
+                   f"offset {off_a // mb} MB = {off_b // mb} MB, state {r3.get('state')}, complete={done3}"))
+
+    # 4. A metered network (mobile data only): the upload waits; with the setting it goes on mobile data.
+    post("/sim/uploads", {"delay_ms": 300})
+    adb("shell", "svc", "wifi", "disable")
+    time.sleep(8)
+    make("VID_sim_4.insv", 20 * mb)
+    enqueue("VID_sim_4.insv")
+    time.sleep(20)
+    waits = not upload("VID_sim_4.insv").get("offset")
+    r4 = row("VID_sim_4.insv")
+    job = adb("shell", "dumpsys", "jobscheduler", PACKAGE)
+    _, serr = transfer("settings", {"allow_metered": True})
+    done4 = wait_for(lambda: upload("VID_sim_4.insv").get("complete"), 120, 2)
+    checks.append(("on mobile data the upload waits (Wi-Fi only by default)", bool(waits and r4.get("state") == "copied"),
+                   f"offset={upload('VID_sim_4.insv').get('offset')} state={r4.get('state')} job_unmetered={'UNMETERED' in job or 'NOT_METERED' in job}"))
+    checks.append(("with 'Upload recordings on mobile data' it uploads on mobile data", bool(done4), f"complete={done4} err={serr}"))
+    transfer("settings", {"allow_metered": False})
+    adb("shell", "svc", "wifi", "enable")
+    time.sleep(10)
+
+    # 5. The access token is not valid any more (401): one refresh, then the upload goes on.
+    before = uploads()["refreshes"]
+    post("/sim/uploads", {"token": "sim-token-2"})
+    make("VID_sim_5.insv", 20 * mb)
+    enqueue("VID_sim_5.insv")
+    done5 = wait_for(lambda: upload("VID_sim_5.insv").get("complete"), 120, 2)
+    refreshes = uploads()["refreshes"] - before
+    checks.append(("a 401 makes one token refresh in the background, and the upload completes", bool(done5 and refreshes == 1),
+                   f"complete={done5} refreshes={refreshes}"))
+
+    # 6. The session ended (the refresh is refused): the row waits for the sign-in, the copy stays, one notification
+    # and one spoken line; no retry count.
+    k = rn.log.mark()
+    post("/sim/uploads", {"token": "sim-token-3", "refuse_refresh": True})
+    make("VID_sim_6.insv", 20 * mb)
+    enqueue("VID_sim_6.insv")
+    said = rn.log.wait(k, lambda e: e["ev"] == "cue" and e.get("text", "").startswith("Sign in again to continue the upload"), 60)
+    time.sleep(3)
+    r6 = row("VID_sim_6.insv")
+    notes = adb("shell", "dumpsys", "notification", "--noredact")
+    lines = [e for e in rn.log.since(k) if e["ev"] == "cue" and e.get("text", "").startswith("Sign in again")]
+    checks.append(("an ended session: the row waits for the sign-in, with the copy and no retry count",
+                   r6.get("state") == "upload_waiting" and r6.get("error_code") == "sign_in" and r6.get("retries") == 0 and has_copy("VID_sim_6.insv"),
+                   f"state={r6.get('state')} code={r6.get('error_code')} retries={r6.get('retries')}"))
+    checks.append(("one notification and one spoken line 'Sign in again to continue the upload'",
+                   bool(said and len(lines) == 1 and notes.count("Sign in again to continue the upload") >= 1),
+                   f"cues={len(lines)} in notifications={notes.count('Sign in again to continue the upload')}"))
+    public = adb("shell", "ls", "-R", f"/sdcard/Android/data/{PACKAGE}", "/sdcard/Download", "/sdcard/DCIM")
+    checks.append(("no copy of a recording is in a public folder", "VID_sim_" not in public, "none" if "VID_sim_" not in public else public[-300:]))
+    post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
+    rn.record("upload_queue", checks, rn.log.since(i), (a, rn.speaker.offset()), expect_speech=False,
+              extra={"app_running_after_kill": app_running})
+
+
 TESTS = ["startup", "session", "where_am_i", "menus_keep_tracking", "voice_help", "poi_list", "stt_room", "stt_poi", "stt_stairs",
-         "stt_late", "feedback", "feedback_only", "feedback_form", "pair_device", "map_loading",
+         "stt_late", "feedback", "feedback_only", "feedback_form", "pair_device", "upload_queue", "map_loading",
          "walked_lakehouse",
          "walked_fairhills_stairs"]
 
@@ -1087,6 +1258,7 @@ def run_tests(rn: Runner, log: Log, only: set[str] | None):
                                    delay=2.0)),
         ("tests_card", lambda: t_tests_card(rn)),
         ("pair_device", lambda: t_pair_device(rn)),
+        ("upload_queue", lambda: t_upload_queue(rn)),
         ("map_loading", lambda: t_map_loading(rn)),
         ("walked_lakehouse", lambda: t_walked(rn, "walked_lakehouse_be1ef2_trip2", "lakehouse_2026-11-18_be1ef2",
                                               LAKEHOUSE, 14.4, 26.8, _goal("lakehouse_2026-11-18_be1ef2", 2),

@@ -12,6 +12,9 @@ and the map-updater; no real account or token is involved:
                                                             503 {"extra": {"code": "map_loading"}} and Retry-After
                                                             ("retry_after_s", 2), as the API while a map loads
   GET  /mapper/api/maps                                     no folders
+  POST /mapper/api/uploads/check, POST /mapper/api/uploads, GET and PATCH /mapper/api/uploads/<id>,
+  GET  /mapper/api/uploads                                  the recording upload protocol in memory (UploadStubs)
+  GET, POST /sim/uploads                                    the uploads' state, and test controls (token, failures)
   GET  /mapper/api/maps/<id>/floorplan                      the viewer's floor plan (~/pf_x5/viewer/maps/<plan id>)
   GET  /mapper/api/maps/<id>/slices                         404 (no slices: the tests do not need the picture)
   GET/POST/PATCH/DELETE /mapper/api/maps/<id>/pois[/<poi>]  points of interest, in memory (seeded by the tests)
@@ -32,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import re
 import threading
@@ -102,6 +106,7 @@ class State:
         self.retry_after = "2"
         self.commands: list[dict] = []
         self.devices = DeviceStubs()
+        self.uploads = UploadStubs()
 
     def record(self, entry: dict) -> None:
         entry = {"time": dt.datetime.now().isoformat(timespec="milliseconds")} | entry
@@ -251,6 +256,145 @@ class DeviceStubs:
         return None
 
 
+class UploadStubs:
+    """The map updater's recording upload protocol in memory (placeframe-insta360 mapper/server.py), for the app's
+    upload queue: POST /uploads/check, POST /uploads (an unfinished upload of the same name, size and last_modified
+    continues), GET /uploads/{id}, PATCH /uploads/{id} (409 with the server's offset, 422 for a bad piece checksum,
+    415 when the file is not an MP4), GET /uploads. The file's bytes are not kept: only the count and the SHA-256.
+    Test controls (POST /sim/uploads): "token" sets the access token that is valid (another token gets 401, and the
+    token endpoint gives the valid one), "refuse_refresh" makes the token endpoint refuse a refresh (400),
+    "fail" is a list of {"method", "status", "retry_after"} for the next upload requests, "delay_ms" slows each
+    piece, "job" sets {"id", "state", "map_name", "error"} of an upload's job. GET /sim/uploads shows the uploads."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.uploads: dict[str, dict] = {}
+        self.token = "sim-token"
+        self.refuse_refresh = False
+        self.fail: list[dict] = []
+        self.delay_ms = 0
+        self.refreshes = 0
+        self.n = 0
+
+    def control(self, b: dict) -> dict:
+        with self.lock:
+            if "token" in b:
+                self.token = b["token"]
+            if "refuse_refresh" in b:
+                self.refuse_refresh = bool(b["refuse_refresh"])
+            if "fail" in b:
+                self.fail = list(b["fail"])
+            if "delay_ms" in b:
+                self.delay_ms = int(b["delay_ms"])
+            if b.get("clear"):
+                self.uploads.clear()
+            j = b.get("job")
+            if j and j.get("id") in self.uploads:
+                self.uploads[j["id"]].update(job_state=j.get("state"), map_name=j.get("map_name"), error=j.get("error"))
+            return self.view()
+
+    def view(self) -> dict:
+        return {"token": self.token, "refreshes": self.refreshes,
+                "uploads": [{k: v for k, v in u.items() if k != "hash"} | {"sha256_now": u["hash"].hexdigest()}
+                            for u in self.uploads.values()]}
+
+    def token_reply(self, form: dict) -> tuple[int, dict]:
+        with self.lock:
+            if form.get("grant_type") == "refresh_token":
+                self.refreshes += 1
+                if self.refuse_refresh:
+                    return 400, {"error": "invalid_grant", "error_description": "Session not active"}
+            return 200, {"access_token": self.token, "refresh_token": "sim-refresh", "expires_in": 36000,
+                         "refresh_expires_in": 360000, "token_type": "Bearer"}
+
+    def _status(self, u: dict) -> dict:
+        return {"id": u["id"], "offset": u["offset"], "size": u["size"], "complete": u["complete"],
+                "job_id": u["id"] if u["complete"] else None,
+                "state": "uploaded" if u["complete"] else "paused"}
+
+    def handle(self, method: str, path: str, headers, read_body) -> tuple[int, object, dict]:
+        """(status, body, extra headers). read_body() gives the request's bytes."""
+        rest = path[len("/mapper/api/uploads"):]
+        body = read_body()
+        with self.lock:
+            if headers.get("Authorization") != f"Bearer {self.token}":
+                return 401, {"detail": "session expired — sign in again"}, {}
+            for i, f in enumerate(self.fail):
+                if f.get("method", "PATCH") == method:
+                    del self.fail[i]
+                    extra = {"Retry-After": str(f["retry_after"])} if "retry_after" in f else {}
+                    return int(f["status"]), {"detail": f.get("detail", "test failure")}, extra
+            delay = self.delay_ms if method == "PATCH" else 0
+        if delay:
+            time.sleep(delay / 1000)
+        with self.lock:
+            if rest == "/check" and method == "POST":
+                out = []
+                for f in json.loads(body).get("files") or []:
+                    hits = [u for u in self.uploads.values() if u["filename"] == f["name"] and u["size"] == f["size"]]
+                    u = next((u for u in hits if u["complete"]), hits[0] if hits else None)
+                    item = {"name": f["name"], "size": f["size"]}
+                    if u is None:
+                        item["status"] = "new"
+                    elif u["complete"]:
+                        item |= {"status": "uploaded", "upload_id": u["id"], "job_id": u["id"], "job_state": u["job_state"],
+                                 "map_name": u["map_name"], "error": u["error"], "current": None}
+                    else:
+                        item |= {"status": "paused", "upload_id": u["id"], "offset": u["offset"]}
+                    out.append(item)
+                return 200, out, {}
+            if rest == "" and method == "POST":
+                b = json.loads(body)
+                name, size = str(b.get("filename", "")), int(b.get("size", 0))
+                if not name.lower().endswith(".insv"):
+                    return 400, {"detail": "upload the raw .insv recording"}, {}
+                if size <= 0 or not (b.get("map_id") or b.get("new_map")):
+                    return 400, {"detail": "size and either map_id or new_map are required"}, {}
+                fp = f"{name}|{size}|{b.get('last_modified')}"
+                for u in self.uploads.values():
+                    if u["fingerprint"] == fp and not u["complete"]:
+                        return 200, {"id": u["id"], "offset": u["offset"], "size": size, "resumed": True}, {}
+                self.n += 1
+                uid = f"{self.n:012x}"
+                self.uploads[uid] = {"id": uid, "fingerprint": fp, "filename": name, "size": size, "offset": 0,
+                                     "complete": False, "hash": hashlib.sha256(), "sha256": b.get("sha256"),
+                                     "client": b.get("client"), "map_id": b.get("map_id"), "new_map": bool(b.get("new_map")),
+                                     "group": b.get("group"), "job_state": None, "map_name": None, "error": None,
+                                     "pieces": []}
+                return 200, {"id": uid, "offset": 0, "size": size, "resumed": False}, {}
+            if rest == "" and method == "GET":
+                return 200, {"uploads": [self._status(u) | {"filename": u["filename"], "job_state": u["job_state"],
+                                                              "current": None, "error": u["error"], "map_id": u["map_id"],
+                                                              "map_name": u["map_name"], "new_map": u["new_map"],
+                                                              "client": u["client"]}
+                                         for u in reversed(self.uploads.values())]}, {}
+            u = self.uploads.get(rest.lstrip("/"))
+            if u is None:
+                return 404, {"detail": "unknown upload"}, {}
+            if method == "GET":
+                return 200, self._status(u), {}
+            if method == "PATCH":
+                if u["complete"]:
+                    return 200, self._status(u), {}
+                want = headers.get("X-Chunk-SHA256", "")
+                if want and hashlib.sha256(body).hexdigest() != want.lower():
+                    return 422, {"detail": "chunk checksum mismatch — resend"}, {}
+                if int(headers.get("Upload-Offset", -1)) != u["offset"]:
+                    return 409, {"offset": u["offset"]}, {}
+                if u["offset"] + len(body) > u["size"]:
+                    return 400, {"detail": "chunk overruns declared size"}, {}
+                if u["offset"] == 0 and body[4:8] != b"ftyp":
+                    return 415, {"detail": "not an Insta360 recording (.insv is an MP4 file)"}, {}
+                u["pieces"].append([u["offset"], len(body)])
+                u["hash"].update(body)
+                u["offset"] += len(body)
+                if u["offset"] == u["size"]:
+                    u["complete"], u["job_state"] = True, "queued"
+                    u["sha256_ok"] = u["sha256"] is None or u["sha256"] == u["hash"].hexdigest()
+                return 200, self._status(u), {}
+        return 404, {"detail": "not found"}, {}
+
+
 def make_handler(state: State):
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -303,10 +447,19 @@ def make_handler(state: State):
 
         def _handle(self, method: str, path: str, entry: dict) -> int:
             if method == "POST" and path.endswith("/protocol/openid-connect/token"):
-                self._body()
-                self._send(200, {"access_token": "sim-token", "refresh_token": "sim-refresh", "expires_in": 36000,
-                                 "refresh_expires_in": 360000, "token_type": "Bearer"})
+                form = dict(urllib.parse.parse_qsl(self._body().decode()))
+                entry["grant_type"] = form.get("grant_type")
+                code, reply = state.uploads.token_reply(form)
+                self._send(code, reply)
+                return code
+            if path == "/sim/uploads":  # the upload queue tests: controls and the uploads' state
+                self._send(200, state.uploads.control(self._json()) if method == "POST" else state.uploads.view())
                 return 200
+            if path.startswith("/mapper/api/uploads"):  # the recording upload protocol
+                code, reply, extra = state.uploads.handle(method, path, self.headers, self._body)
+                entry["offset"] = self.headers.get("Upload-Offset")
+                self._send(code, reply, headers=extra)
+                return code
             if path == "/sim/scenario":
                 if method == "POST":
                     self._send(200, state.set_scenario(self._json()))

@@ -28,6 +28,9 @@ class Auth {
         _vault = vault ?? (Platform.isAndroid ? ChannelTokenVault() : null);
 
   static const redirectUrl = 'org.outernet.placeframe:/oauth2redirect';
+  // The OAuth scope of the sign-in and of each refresh (the same value is TokenStore.SCOPE in the Android code).
+  // With 'openid' a session ends 30 days after its last use and at most 30 days after the sign-in.
+  static const scope = 'openid';
   static const _refreshKey = 'pf_refresh_token', _refreshExpiryKey = 'pf_refresh_expiry';
 
   final Config config;
@@ -136,7 +139,7 @@ class Auth {
               authorizationEndpoint: config.authorizeUrl,
               tokenEndpoint: config.tokenUrl,
               endSessionEndpoint: config.logoutUrl),
-          scopes: const ['openid'],
+          scopes: const [scope],
           additionalParameters: {'kc_idp_hint': idp},
           externalUserAgent: ExternalUserAgent.ephemeralAsWebAuthenticationSession,
         ))
@@ -236,7 +239,7 @@ class Auth {
   }
 
   Future<void> _token(Map<String, String> form) async {
-    final r = await _http.post(Uri.parse(config.tokenUrl), body: {...form, 'client_id': config.clientId, 'scope': 'openid'});
+    final r = await _http.post(Uri.parse(config.tokenUrl), body: {...form, 'client_id': config.clientId, 'scope': scope});
     if (r.statusCode != 200) {
       if (form['grant_type'] == 'refresh_token' && (r.statusCode == 400 || r.statusCode == 401)) {
         await logout();

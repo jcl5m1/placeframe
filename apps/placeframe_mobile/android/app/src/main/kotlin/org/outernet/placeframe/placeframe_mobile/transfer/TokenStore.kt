@@ -98,7 +98,7 @@ class TokenStore(
         val rt = kv.get(K_REFRESH)
         val url = kv.get(K_TOKEN_URL)
         if (rt == null || url.isNullOrEmpty() || now() + SKEW_MS >= refreshExpiryMs) throw SignInNeeded()
-        val r = post(url, mapOf("grant_type" to "refresh_token", "refresh_token" to rt, "client_id" to (kv.get(K_CLIENT) ?: "placeframe-mobile"), "scope" to "openid"))
+        val r = post(url, mapOf("grant_type" to "refresh_token", "refresh_token" to rt, "client_id" to (kv.get(K_CLIENT) ?: "placeframe-mobile"), "scope" to SCOPE))
         if (r.code == 400 || r.code == 401) {
             // Keycloak refused the refresh token: the session ended.
             access = null
@@ -128,6 +128,9 @@ class TokenStore(
 
     companion object {
         const val SKEW_MS = 30_000L
+
+        // The OAuth scope of each refresh (the same value is Auth.scope in lib/auth.dart).
+        const val SCOPE = "openid"
         private const val K_REFRESH = "refresh_token"
         private const val K_REFRESH_EXPIRY = "refresh_expiry_ms"
         private const val K_TOKEN_URL = "token_url"
