@@ -58,7 +58,10 @@ services:
       MINIO_ACCESS_KEY: "${MINIO_API_ACCESS_KEY:?err}"
       MINIO_SECRET_KEY: "${MINIO_API_SECRET_KEY:?err}"
       LOCALIZATION_RECORD_DIR: /recordings
-      LOCALIZER_TRACK_URLS: "http://localizer:8000,http://localizer:8001,http://localizer:8002"
+      # Two localizer processes (task #530 from #482 L1: same 1970 x 201 / 2037 x 422 as three, single-frame poses equal,
+      # tracked p95 within 1.25x, about 4 GiB less). Rollback: the three-process line below and the localizer's entrypoint.
+      LOCALIZER_TRACK_URLS: "http://localizer:8000,http://localizer:8001"
+      # LOCALIZER_TRACK_URLS: "http://localizer:8000,http://localizer:8001,http://localizer:8002"
       # Reap leases whose worker stopped heart-beating (workers refresh every minute) after 10 min, so jobs
       # on preempted rented workers are re-queued quickly. Upstream default: 30.
       LEASE_TIMEOUT_MINUTES: "10"
@@ -137,8 +140,10 @@ services:
     # Memory cap (task #295): a process holds 2.3-3 GiB after its first request without maps (models, CUDA, buffers),
     # plus up to LOCALIZER_MAP_CACHE_GB of maps: 3 x 5 GiB at most. On 11-29, without a map limit, the idle processes
     # held about 17 GiB of swap.
-    mem_limit: 14g
-    memswap_limit: 16g
+    # Task #530 (#482 L1): 2 processes, 10g (3 processes peaked 11.4-12.0 GiB at 14g; 2 processes 8.29 GiB).
+    # Rollback (3 processes): mem_limit 14g, memswap_limit 16g.
+    mem_limit: 10g
+    memswap_limit: 12g
     logging: *bounded-logs
     extra_hosts: ["${PUBLIC_DOMAIN:?err}:172.17.0.1"]
     environment:
@@ -168,7 +173,9 @@ services:
     # (LOCALIZER_TRACK_URLS); single-frame requests use 8000. Each request is CPU-bound in Python, so one process
     # left a third of the GPU idle; with the feature cache (tracked.py), 3 processes gave 11.7 q/s at a median under
     # 0.5 s against 10.6 with 2 (home RTX 3090, in-process).
-    entrypoint: ["bash", "-c", "cd /app/docker/localizer && (uv run --no-sync uvicorn src.main:app --host 0.0.0.0 --port 8001 &) && (uv run --no-sync uvicorn src.main:app --host 0.0.0.0 --port 8002 &) && exec uv run --no-sync uvicorn src.main:app --host 0.0.0.0 --port 8000"]
+    # Task #530: two processes (8000, 8001). Rollback (three processes, with LOCALIZER_TRACK_URLS above):
+    # entrypoint: ["bash", "-c", "cd /app/docker/localizer && (uv run --no-sync uvicorn src.main:app --host 0.0.0.0 --port 8001 &) && (uv run --no-sync uvicorn src.main:app --host 0.0.0.0 --port 8002 &) && exec uv run --no-sync uvicorn src.main:app --host 0.0.0.0 --port 8000"]
+    entrypoint: ["bash", "-c", "cd /app/docker/localizer && (uv run --no-sync uvicorn src.main:app --host 0.0.0.0 --port 8001 &) && exec uv run --no-sync uvicorn src.main:app --host 0.0.0.0 --port 8000"]
     # Local extension, mounted over the image's source — no rebuild: POST /localization/track, localization of a
     # moving client with a per-session multi-hypothesis tracker (tracker.py) fed by per-place candidate poses
     # (tracked.py). The single-frame /localization is unchanged.
