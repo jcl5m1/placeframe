@@ -44,6 +44,14 @@ android {
     }
 }
 
+// The release smoke test (tool/sim_test, test release_smoke) talks plain HTTP to its test server on the host
+// (http://10.0.2.2:8170). A release build made with -Ppf_sim_cleartext=true
+// (flutter build apk --android-project-arg=pf_sim_cleartext=true) uses the debug manifest overlay, which allows plain
+// HTTP. All other release builds keep Android's default (HTTPS only). The R8 input is the same in the two builds.
+if (project.findProperty("pf_sim_cleartext") == "true") {
+    android.sourceSets.getByName("release").manifest.srcFile("src/debug/AndroidManifest.xml")
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17

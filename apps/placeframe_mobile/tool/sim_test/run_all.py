@@ -1289,6 +1289,10 @@ def t_upload_queue(rn: Runner):
 
     checks = []
     unsupported, _ = transfer("unsupported")
+    # The emulator's Android keeps its state between runs. A job that Android runs again after a process kill is under
+    # the app's job quota, and many test runs use it up: then that job waits until the app is open. Start with a
+    # full quota, as a phone with normal use has.
+    adb("shell", "cmd", "jobscheduler", "reset-execution-quota", PACKAGE)
     # 1. A plain upload: 20 MB is 3 pieces of 8 MB.
     sha1 = make("VID_sim_1.insv", 20 * mb)
     ids, err = enqueue("VID_sim_1.insv")
@@ -1317,6 +1321,8 @@ def t_upload_queue(rn: Runner):
     at_kill = upload("VID_sim_2.insv").get("offset", 0)
     time.sleep(3)
     dead = adb("shell", "pidof", PACKAGE).strip() != pid
+    wait_for(lambda: upload("VID_sim_2.insv").get("offset", 0) > at_kill + 8 * mb, 30)
+    (rn.out / "upload_queue_jobscheduler_after_kill.txt").write_text(adb("shell", "dumpsys", "jobscheduler", PACKAGE))
     done2 = wait_for(lambda: upload("VID_sim_2.insv").get("complete"), 300, 2)
     u2 = upload("VID_sim_2.insv")
     offsets = [p[0] for p in u2.get("pieces", [])]
@@ -1587,10 +1593,12 @@ def main() -> int:
         subprocess.run([FLUTTER, "build", "apk", "--debug", *defs], cwd=APP, check=True, env=env,
                        stdout=(out / "build.log").open("w"), stderr=subprocess.STDOUT)
     if not a.no_build and (only is None or "release_smoke" in only):
-        # The same Gradle and R8 settings as the APK for a phone; only the Dart defines are different.
+        # The same Gradle and R8 settings as the APK for a phone. Different: the Dart defines, and plain HTTP is
+        # allowed (the test server has no HTTPS; a release build refuses plain HTTP).
         print("building the release APK with the simulation input ...", flush=True)
         made = APP / "build" / "app" / "outputs" / "flutter-apk" / "app-release.apk"
-        subprocess.run([FLUTTER, "build", "apk", "--release", *defs, "--dart-define=PF_SIM_RELEASE=true"], cwd=APP,
+        subprocess.run([FLUTTER, "build", "apk", "--release", *defs, "--dart-define=PF_SIM_RELEASE=true",
+                        "--android-project-arg=pf_sim_cleartext=true"], cwd=APP,
                        check=True, env=env, stdout=(out / "build_release.log").open("w"), stderr=subprocess.STDOUT)
         SIM_RELEASE_APK.parent.mkdir(parents=True, exist_ok=True)
         made.replace(SIM_RELEASE_APK)
