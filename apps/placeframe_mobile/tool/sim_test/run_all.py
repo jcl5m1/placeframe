@@ -110,6 +110,38 @@ def window_focus() -> str:
     return " ".join(line.strip() for line in adb("shell", "dumpsys", "window").splitlines() if "mCurrentFocus" in line)
 
 
+# Google apps that no test uses. The Play Store of the emulator updates them by itself, and each update is a second
+# copy of the app in the data partition (6 GB): on 12-05 the partition had 0.8 GB free, and the app refused each
+# copy from a camera ("Not enough space on the phone": its rule keeps 2 GB free, SpaceRule in Copier.kt).
+# Not in the list: Google Play services, the Google app (speech recognition), the text-to-speech engine, the keyboard.
+UNUSED_APPS = ["com.google.android.youtube", "com.google.android.apps.youtube.music", "com.google.android.apps.maps",
+               "com.google.android.gm", "com.google.android.apps.photos", "com.google.android.apps.docs",
+               "com.google.android.calendar", "com.google.android.apps.messaging", "com.google.android.dialer",
+               "com.google.android.contacts", "com.google.android.deskclock", "com.google.android.apps.wellbeing",
+               "com.android.chrome", "com.google.android.apps.restore"]
+SPACE_MB = 2400  # the app's 2 GB that stay free, and the test recordings (42 MB from the camera, 80 MB uploads)
+
+
+def free_mb() -> int:
+    """The free space of the emulator's data partition in MB (0: not known)."""
+    line = adb("shell", "df", "-k", "/data/user/0").strip().splitlines()[-1].split()
+    return int(line[3]) // 1024 if len(line) > 3 and line[3].isdigit() else 0
+
+
+def make_space() -> int:
+    """Makes room on the emulator when it has less than SPACE_MB free: removes the Play Store updates of the Google
+    apps that no test uses (each app falls back to the version of the system image). Returns the free MB."""
+    free = free_mb()
+    if free >= SPACE_MB:
+        return free
+    for p in UNUSED_APPS:
+        adb("shell", "pm", "uninstall-system-updates", p, timeout=120)
+    adb("shell", "pm", "trim-caches", "4096M", timeout=120)
+    time.sleep(5)
+    print(f"emulator storage: {free} MB free, {free_mb()} MB after the updates of {len(UNUSED_APPS)} unused Google apps were removed", flush=True)
+    return free_mb()
+
+
 def install_apk(apk: Path) -> None:
     """Installs the APK unless the same one (by SHA-1) is installed already: an install writes its 200 MB again."""
     sha = hashlib.sha1(apk.read_bytes()).hexdigest()
@@ -1234,6 +1266,29 @@ def queue_rows(tmp: Path) -> list[dict]:
     return []
 
 
+def transfer_log(out: Path, since: int = 0) -> list[str]:
+    """The lines of the app's upload code (logcat tag PFTransfer) in logcat_system.txt, from line number [since]."""
+    lines = (out / "logcat_system.txt").read_text(errors="replace").splitlines()[since:]
+    return [line.split("PFTransfer:", 1)[1].strip() for line in lines if "PFTransfer:" in line]
+
+
+def system_log_lines(out: Path) -> int:
+    return len((out / "logcat_system.txt").read_text(errors="replace").splitlines())
+
+
+# The limit for "the upload continues after the app's process ended, with no app start".
+# Android 14 makes the upload job ready again after the process end, but it gives no time for the next start: the job
+# starts when the job scheduler looks at it the next time. In most runs that is at once; in the run of 12-05 it was
+# 340 s later (JobSchedulerService.onJobCompletedLocked sends no check for the new job). So the app has a watchdog job
+# (UploadScheduler in UploadJob.kt): a normal job that starts WATCH_DELAY_MS = 60 s after its last renewal and
+# continues the upload itself. Android starts a job at the end of its delay, and it does not hold a normal job back
+# while the app is in the "active" bucket (the user opened it in the last hours; the emulator test is that case).
+# The limit is: 60 s (the watchdog's delay) + 45 s (the start of the job and of the app's process on this emulator)
+# + 30 s (the rest of the 80 MB: 8 pieces with the test server's 1.5 s delay) = 135 s; the test allows 180 s.
+# On a phone that is not used for a day or more, Android can hold the watchdog back for up to 31 minutes more.
+KILL_RESTART_S = 180
+
+
 def default_network_metered() -> bool | None:
     """True when the phone's default network is metered (Android's connectivity service); None: no network.
     In the emulator, mobile data is metered and the Wi-Fi is not."""
@@ -1340,19 +1395,53 @@ def t_upload_queue(rn: Runner):
     enqueue("VID_sim_2.insv")
     started = wait_for(lambda: upload("VID_sim_2.insv").get("offset", 0) >= 16 * mb, 90)
     pid = adb("shell", "pidof", PACKAGE).strip()
+    mark2 = system_log_lines(rn.out)
     adb("shell", f"run-as {PACKAGE} kill -9 {pid}")
+    t_kill = time.time()
     at_kill = upload("VID_sim_2.insv").get("offset", 0)
     time.sleep(3)
     dead = adb("shell", "pidof", PACKAGE).strip() != pid
     wait_for(lambda: upload("VID_sim_2.insv").get("offset", 0) > at_kill + 8 * mb, 30)
     (rn.out / "upload_queue_jobscheduler_after_kill.txt").write_text(adb("shell", "dumpsys", "jobscheduler", PACKAGE))
-    done2 = wait_for(lambda: upload("VID_sim_2.insv").get("complete"), 300, 2)
+    done2 = wait_for(lambda: upload("VID_sim_2.insv").get("complete"), KILL_RESTART_S - (time.time() - t_kill), 2)
+    took2 = time.time() - t_kill
     u2 = upload("VID_sim_2.insv")
     offsets = [p[0] for p in u2.get("pieces", [])]
-    checks.append(("after a process kill the job starts again with no app start, and the upload continues",
+    starts2 = [line for line in transfer_log(rn.out, mark2) if "starts" in line]
+    checks.append((f"after a process kill the upload continues with no app start, in {KILL_RESTART_S} s (Android's upload job or the app's watchdog job)",
                    bool(started and dead and done2 and u2.get("sha256_now") == sha2 and len(offsets) == len(set(offsets)) == 10),
-                   f"killed at {at_kill // mb} MB, dead={dead}, complete={done2}, pieces={len(offsets)}"))
+                   f"killed at {at_kill // mb} MB, dead={dead}, complete={done2} after {took2:.0f} s, pieces={len(offsets)}, started by: {starts2}"))
     app_running = bool(adb("shell", "pidof", PACKAGE).strip())
+
+    # 2b. The case of 12-05 on purpose: Android does not start the upload job again. The test kills the process and
+    # cancels the upload job from the shell, so only the app's watchdog job can continue the upload. The app is not
+    # started. (The app in front first: the test command that adds a recording needs it.)
+    n = rn.log.line_count()
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    rn.log.wait_line("PF: selected", 40, since=n)
+    time.sleep(3)
+    sha2b = make("VID_sim_2b.insv", 80 * mb)
+    enqueue("VID_sim_2b.insv")
+    started2b = wait_for(lambda: upload("VID_sim_2b.insv").get("offset", 0) >= 16 * mb, 90)
+    pid = adb("shell", "pidof", PACKAGE).strip()
+    mark2b = system_log_lines(rn.out)
+    adb("shell", f"run-as {PACKAGE} kill -9 {pid}")
+    cancelled = adb("shell", "cmd", "jobscheduler", "cancel", PACKAGE, "51201").strip()
+    t_kill = time.time()
+    at_kill2b = upload("VID_sim_2b.insv").get("offset", 0)
+    time.sleep(5)
+    adb("shell", "cmd", "jobscheduler", "cancel", PACKAGE, "51201")  # also a job that Android started again at once
+    (rn.out / "upload_queue_jobscheduler_watchdog.txt").write_text(adb("shell", "dumpsys", "jobscheduler", PACKAGE))
+    done2b = wait_for(lambda: upload("VID_sim_2b.insv").get("complete"), KILL_RESTART_S - (time.time() - t_kill), 2)
+    took2b = time.time() - t_kill
+    u2b = upload("VID_sim_2b.insv")
+    offsets2b = [p[0] for p in u2b.get("pieces", [])]
+    log2b = transfer_log(rn.out, mark2b)
+    by_watchdog = any("upload watchdog" in line and "starts" in line for line in log2b)
+    checks.append((f"Android does not start the upload job again (cancelled by the test): the watchdog job continues the upload in {KILL_RESTART_S} s, with no app start",
+                   bool(started2b and done2b and by_watchdog and u2b.get("sha256_now") == sha2b and len(offsets2b) == len(set(offsets2b)) == 10),
+                   f"killed at {at_kill2b // mb} MB, cancel: {cancelled}, complete={done2b} after {took2b:.0f} s, pieces={len(offsets2b)}, "
+                   f"log: {[line for line in log2b if 'starts' in line or 'end' in line][-4:]}"))
 
     # The app in front again for the next steps.
     j = rn.log.mark()
@@ -1535,6 +1624,8 @@ def t_import_fake_camera(rn: Runner):
             e = rn.log.wait(j, lambda e: e["ev"] == "transfer" and e.get("method") == method, timeout)
             return (e or {}).get("result")
 
+        room = free_mb()
+        checks.append(("the emulator has room for the copy (the app keeps 2 GB free; else it refuses the import)", room >= SPACE_MB - 200, f"{room} MB free"))
         # 1. Open and connect.
         rn.tap_retry("Capture")
         time.sleep(1.5)
@@ -1728,6 +1819,8 @@ def t_import_folder(rn: Runner):
             post("/sim/command", {"op": "transfer", "method": method, "args": args or {}, "id": f"{method}-{time.time()}"})
             return rn.log.wait(j, lambda e: e["ev"] == "transfer" and e.get("method") == method, timeout) or {}
 
+        room = free_mb()
+        checks.append(("the emulator has room for the copy (the app keeps 2 GB free; else it refuses the import)", room >= SPACE_MB - 200, f"{room} MB free"))
         # 1. No camera answers: the screen shows the cable source.
         rn.tap_retry("Capture")
         time.sleep(1.5)
@@ -1964,6 +2057,7 @@ def main() -> int:
         time.sleep(20)  # booted, but the system services are still starting (2 GB guest)
         if only != {"release_smoke"}:
             install_apk(apk)
+        make_space()
         for cmd in (["settings", "put", "system", "screen_off_timeout", "1800000"], ["svc", "power", "stayon", "true"],
                     ["input", "keyevent", "KEYCODE_WAKEUP"], ["wm", "dismiss-keyguard"],
                     ["cmd", "media_session", "volume", "--stream", "3", "--set", "15"]):
