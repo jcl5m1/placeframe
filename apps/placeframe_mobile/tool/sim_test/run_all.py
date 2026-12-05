@@ -1596,6 +1596,9 @@ def t_import_fake_camera(rn: Runner):
         adb("shell", "pm", "revoke", PACKAGE, NOTIFICATIONS)
         adb("shell", "pm", "clear-permission-flags", PACKAGE, NOTIFICATIONS, "user-set", "user-fixed")
         dialog_comes = not notifications_granted()
+        # The folder of the test import_folder, if a run that was stopped left it: it has recordings with the same
+        # names, and this test checks that no copy of a recording is in a public folder.
+        adb("shell", "rm", "-rf", SIM_FOLDER)
         i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
         a = rn.speaker.offset()
         rn.wait_certain(i, 40)
@@ -2015,6 +2018,12 @@ def emulator_running() -> bool:
 
 
 def stop_emulator() -> None:
+    # The emulator is stopped hard. Without a sync the last changes of its storage are lost: on 12-05 the folder
+    # that import_folder had removed at its end was there again in the next run.
+    try:
+        adb("shell", "sync", timeout=60)
+    except (subprocess.TimeoutExpired, OSError):
+        pass
     subprocess.run(["docker", "rm", "-f", os.environ.get("PF_SIM_CONTAINER", "pf-sim-emulator")], capture_output=True)
 
 
