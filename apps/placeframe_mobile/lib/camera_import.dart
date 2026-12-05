@@ -326,8 +326,6 @@ class ImportEnv {
   final DateTime Function() now;
 }
 
-const _tall = Size(88, 88);
-
 enum _Step { connecting, failed, list, copying, ended }
 
 class ImportScreen extends StatefulWidget {
