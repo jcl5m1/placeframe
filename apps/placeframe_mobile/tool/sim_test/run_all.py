@@ -1362,6 +1362,23 @@ def t_upload_queue(rn: Runner):
     def row(name: str) -> dict:
         return next((r for r in queue_rows(rn.out / "upload_queue_db") if r["name"] == name), {})
 
+    def stopped_at(name: str, quiet: float = 8, timeout: float = 45) -> tuple[int, int, float]:
+        """Waits until the server's offset of the upload did not change for [quiet] seconds. Returns the offset at the
+        start and at the end of the quiet time (equal when the upload stopped; not equal after [timeout]) and the
+        seconds until the last change. The first version of the test read the offset 8 s and 16 s after the command:
+        on 12-05 the emulator needed 9 s from 'airplane-mode enable' to the cut of the connection, the upload sent
+        two more pieces, and the check failed with the row in the right state."""
+        t0 = time.time()
+        last, since = upload(name).get("offset", 0), time.time()
+        while time.time() - t0 < timeout:
+            time.sleep(1)
+            now = upload(name).get("offset", 0)
+            if now != last:
+                last, since = now, time.time()
+            elif time.time() - since >= quiet:
+                return last, now, since - t0
+        return last, upload(name).get("offset", 0) + 1, since - t0
+
     def has_copy(name: str) -> bool:
         return name in adb("shell", f"run-as {PACKAGE} ls no_backup/imports")
 
@@ -1451,14 +1468,14 @@ def t_upload_queue(rn: Runner):
     time.sleep(3)
 
     # 3. Airplane mode in the middle: the job stops, and continues when the network is back.
+    # A piece takes 3 s here (not 1.5 s), so the 64 MB after the command take 24 s or more: the emulator can need
+    # 10 s to cut the connection, and the upload must not be complete before that.
+    post("/sim/uploads", {"delay_ms": 3000})
     sha3 = make("VID_sim_3.insv", 80 * mb)
     enqueue("VID_sim_3.insv")
     wait_for(lambda: upload("VID_sim_3.insv").get("offset", 0) >= 16 * mb, 90)
     adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
-    time.sleep(8)
-    off_a = upload("VID_sim_3.insv").get("offset", 0)
-    time.sleep(8)
-    off_b = upload("VID_sim_3.insv").get("offset", 0)
+    off_a, off_b, cut3 = stopped_at("VID_sim_3.insv")
     r3 = row("VID_sim_3.insv")
     adb("shell", "cmd", "connectivity", "airplane-mode", "disable")
     done3 = wait_for(lambda: upload("VID_sim_3.insv").get("complete"), 300, 2)
@@ -1470,23 +1487,20 @@ def t_upload_queue(rn: Runner):
     checks.append(("airplane mode stops the upload: the row waits for the network, with no retry count and no error speech",
                    bool(16 * mb <= off_a == off_b < 80 * mb and r3.get("state") == "upload_waiting"
                         and r3.get("error_code") == "no_network" and r3.get("retries") == 0 and not errors3),
-                   f"offset {off_a // mb} MB = {off_b // mb} MB, state={r3.get('state')} code={r3.get('error_code')} "
-                   f"retries={r3.get('retries')} spoken={errors3}"))
+                   f"offset {off_a // mb} MB = {off_b // mb} MB (the last piece {cut3:.0f} s after the command), state={r3.get('state')} "
+                   f"code={r3.get('error_code')} retries={r3.get('retries')} spoken={errors3}"))
     checks.append(("the upload continues by itself when the network is back",
                    bool(done3 and u3.get("sha256_now") == sha3 and r3_end.get("state") == "processing" and r3_end.get("retries") == 0),
                    f"complete={done3} state={r3_end.get('state')} retries={r3_end.get('retries')}"))
 
     # 4. A metered network (Wi-Fi off: mobile data only). Android stops the upload job, and the row waits for Wi-Fi
     # with no retry count.
-    post("/sim/uploads", {"delay_ms": 1500})
+    post("/sim/uploads", {"delay_ms": 3000})
     sha4 = make("VID_sim_4.insv", 80 * mb)
     enqueue("VID_sim_4.insv")
     wait_for(lambda: upload("VID_sim_4.insv").get("offset", 0) >= 16 * mb, 90)
     metered = set_wifi(False)
-    time.sleep(8)
-    off_a = upload("VID_sim_4.insv").get("offset", 0)
-    time.sleep(8)
-    off_b = upload("VID_sim_4.insv").get("offset", 0)
+    off_a, off_b, _ = stopped_at("VID_sim_4.insv")
     r4 = row("VID_sim_4.insv")
     job = adb("shell", "dumpsys", "jobscheduler", PACKAGE)
     (rn.out / "upload_queue_jobscheduler_mobile_data.txt").write_text(job)
