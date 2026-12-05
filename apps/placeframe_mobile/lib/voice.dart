@@ -260,6 +260,9 @@ class Speaker {
       _guideId = null;
     }
     final start = queue.offer(c, now, progress: progress?.call());
+    // The awaited cue was cut and waits to be said again: the end of the cut utterance is not its end.
+    final a = _awaited;
+    if (start != null && a != null && queue.waiting(a)) _awaitedId = null;
     if (start != null) _start(start);
   }
 
