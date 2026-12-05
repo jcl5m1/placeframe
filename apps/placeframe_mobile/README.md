@@ -323,9 +323,9 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
   the upload protocol in memory (`UploadStubs` in `sim_server.py`; `POST /sim/uploads` sets failures, a slow
   network and the valid token). The test checks: the upload in 8 MB pieces with the same SHA-256, the copy
   deleted; the upload continues after a process kill; in airplane mode the row waits (`upload_waiting`, code
-  `no_network`, no retry count, no error speech) and continues when the network is back; on a metered network (the
-  emulator's Wi-Fi set to metered with `cmd netpolicy set metered-network`) a running upload and a new recording
-  wait, and continue on Wi-Fi that is not metered, or with the setting "Upload recordings on mobile data"; a `401`
+  `no_network`, no retry count, no error speech) and continues when the network is back; on mobile data (the emulator's
+  Wi-Fi off; its mobile data is metered) a running upload and a new recording wait, and continue on Wi-Fi, or with
+  the setting "Upload recordings on mobile data"; a `401`
   makes one token refresh; an ended session gives the sign-in state with one notification and one spoken line, and
   the row continues after the sign-in. The row states come from the app's database file (`run-as ... cat
   no_backup/transfer.db`): the answer of the channel method `queue` in the log is cut after about 1000 characters
