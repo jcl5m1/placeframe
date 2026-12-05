@@ -31,7 +31,7 @@ object St {
         SELECTED to setOf(COPYING, PAUSED, CANCELLED),
         COPYING to setOf(COPIED, COPY_WAITING, PAUSED, CANCELLED, FAILED),
         COPY_WAITING to setOf(COPYING, PAUSED, CANCELLED),
-        // copied -> processing: the server already has this recording (the check before the upload).
+        // copied -> uploaded: the server already has this recording (the check before the upload).
         COPIED to setOf(UPLOADING, UPLOAD_WAITING, UPLOADED, PAUSED, CANCELLED, FAILED),
         UPLOADING to setOf(UPLOADED, UPLOAD_WAITING, PAUSED, CANCELLED, FAILED),
         UPLOAD_WAITING to setOf(UPLOADING, COPIED, PAUSED, CANCELLED, FAILED),

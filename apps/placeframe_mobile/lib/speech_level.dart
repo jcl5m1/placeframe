@@ -49,6 +49,10 @@ const speechLevels = <String, SpeechLevel>{
   'guide': SpeechLevel.needed, // a step said for a button (start, Next, Back, Repeat), and the result
   'guide:auto': SpeechLevel.verbose, // the next step, said by itself when the app saw the step done
   'guide:confirm': SpeechLevel.verbose, // "Work item stopped."
+  // The upload of recordings (lib/import_queue.dart). A wait for Wi-Fi or for the server is not said at all.
+  'import': SpeechLevel.needed, // added to the list, uploaded, map ready, problems, "Sign in again to continue"
+  'import:progress': SpeechLevel.verbose, // "Uploading. 50 percent." at 25, 50 and 75 percent
+  'import:confirm': SpeechLevel.verbose, // "Paused.", "Cancelled.", "Removed."
 };
 
 SpeechLevel speechLevelOf(String key) {

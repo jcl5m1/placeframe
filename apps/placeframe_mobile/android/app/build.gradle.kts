@@ -31,6 +31,10 @@ android {
         manifestPlaceholders += mapOf("appAuthRedirectScheme" to "org.outernet.placeframe")
     }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
@@ -52,4 +56,12 @@ flutter {
 
 dependencies {
     implementation("com.google.ar:core:1.57.0")
+    // The recording upload queue (kotlin/.../transfer): HTTP client, encrypted token storage, the job state poll.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("androidx.security:security-crypto:1.1.0")
+    implementation("androidx.work:work-runtime:2.10.0")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
 }

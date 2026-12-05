@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'ar_frames.dart';
 import 'geo.dart';
 import 'guidance.dart';
+import 'import_queue.dart';
 import 'test_guide.dart';
 
 // Simulated AR input for the emulator tests (tool/sim_test): replaces the native ARCore session, which an emulator
@@ -58,6 +59,7 @@ class Sim {
   // accessibility tree, as TalkBack does (uiautomator cannot read a screen that redraws at 10 Hz).
   //   {"op": "tap", "label": "Choose destination"}   the first control whose label starts with it (then: contains)
   //   {"op": "labels", "match": "stop"}                logs the labels of the screen that contain match (all without)
+  //   {"op": "transfer", "method": "queue", "args": {}}  a method of the recording transfer channel
   static Timer? _commands;
   static SemanticsHandle? _semantics;
 
@@ -121,6 +123,17 @@ class Sim {
             if (label(n).isNotEmpty && label(n).toLowerCase().contains(match))
               {'label': label(n), 'tap': n.getSemanticsData().hasAction(SemanticsAction.tap)}
         ]});
+      case 'transfer':
+        // A method of the recording transfer channel by name (enqueue, queue, pause, settings ...), with the answer
+        // as an event: the tests add a file to the upload queue and read the queue this way.
+        final q = ImportQueue.instance;
+        if (q == null) {
+          event({'ev': 'transfer', 'id': cmd['id'], 'method': cmd['method'], 'error': 'no queue'});
+          break;
+        }
+        q.raw(cmd['method'] as String, (cmd['args'] as Map?)?.cast<String, dynamic>()).then(
+            (v) => event({'ev': 'transfer', 'id': cmd['id'], 'method': cmd['method'], 'result': v}),
+            onError: (Object e) => event({'ev': 'transfer', 'id': cmd['id'], 'method': cmd['method'], 'error': '$e'}));
       case 'tap':
         final want = (cmd['label'] as String).toLowerCase();
         final taps = [for (final e in nodes) if (e.$2.getSemanticsData().hasAction(SemanticsAction.tap)) e];

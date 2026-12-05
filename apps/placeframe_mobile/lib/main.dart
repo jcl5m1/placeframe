@@ -4,7 +4,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:geolocator/geolocator.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import 'api.dart';
 import 'ar_frames.dart';
@@ -15,6 +17,9 @@ import 'device_tests.dart';
 import 'devices_screen.dart';
 import 'floorplan.dart';
 import 'geo.dart';
+import 'guidance.dart';
+import 'import_queue.dart';
+import 'import_speech.dart';
 import 'issue_report.dart';
 import 'localization.dart';
 import 'login_screen.dart';
@@ -27,6 +32,7 @@ import 'sim.dart';
 import 'test_guide.dart';
 import 'tests_card.dart';
 import 'top_down.dart';
+import 'uploads_screen.dart';
 import 'voice_command.dart';
 import 'walk_replay.dart';
 
@@ -48,6 +54,17 @@ Future<void> main() async {
   PoiStore.defaultClient = MapperPoiClient(baseUrl: () => config.mapperUrl, token: auth.token);
   // Issue reports (#126) too.
   IssueReporter.instance = IssueReporter(baseUrl: () => config.mapperUrl, token: auth.token);
+  // The recording upload queue (lib/import_queue.dart): the queue and the upload job are native and run in the
+  // background; here the app reads the state.
+  if (Platform.isAndroid) {
+    final queue = ImportQueue();
+    try {
+      await queue.start();
+      ImportQueue.instance = queue;
+    } catch (e) {
+      debugPrint('PF: upload queue not available: $e');
+    }
+  }
   if (Sim.enabled) Sim.listen(config.serverUrl); // emulator tests (lib/sim.dart): commands from the test server
   runApp(PlaceframeApp(config: config, auth: auth, api: PlaceframeApi(config, auth)));
 }
@@ -84,10 +101,22 @@ class _PlaceframeAppState extends State<PlaceframeApp> {
           builder: (_) => DeviceTestScreen(test: test, client: client, started: started, afterGuide: true)));
     };
     if (widget.auth.loggedIn) _session.begin();
+    // The app's voice for the upload queue: uploaded, map ready, problems, and the sign-in line.
+    final queue = ImportQueue.instance;
+    if (queue != null) {
+      _importSpeech = ImportSpeech(queue, (text, key) {
+        final sp = _session.nav.speaker;
+        sp.say(Cue(sp.now, CueKind.info, text, priority: 3, key: key));
+      })
+        ..start();
+    }
   }
+
+  ImportSpeech? _importSpeech;
 
   @override
   void dispose() {
+    _importSpeech?.dispose();
     _session.dispose();
     super.dispose();
   }
@@ -805,6 +834,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
             label: const Text('Devices'),
             onPressed: () => Navigator.of(context)
                 .push(MaterialPageRoute<void>(builder: (_) => DevicesScreen(env: DevicesEnv.of(widget.session!))))),
+        const SizedBox(height: 12),
+      ],
+      // The recordings that upload to Placeframe in the background (lib/import_queue.dart).
+      if (ImportQueue.instance != null && widget.session != null) ...[
+        FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(88)),
+            icon: const Icon(Icons.cloud_upload_outlined),
+            label: const Text('Uploads'),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => UploadsScreen(
+                        env: UploadsEnv(
+                      queue: ImportQueue.instance!,
+                      say: (text, key) {
+                        final sp = widget.session!.nav.speaker;
+                        sp.say(Cue(sp.now, CueKind.info, text, priority: 3, key: key));
+                      },
+                      server: () => c.mapperUrl,
+                      user: () => c.username,
+                      mapId: () => widget.session!.selected.firstOrNull,
+                      debug: kDebugMode,
+                      askNotifications: () async {
+                        await Permission.notification.request();
+                      },
+                    ))))),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          value: ImportQueue.instance!.allowMetered,
+          onChanged: (v) async {
+            try {
+              await ImportQueue.instance!.setAllowMetered(v);
+            } catch (_) {}
+            if (mounted) setState(() {});
+          },
+          title: const Text('Upload recordings on mobile data'),
+          subtitle: const Text('Off: recordings upload only on Wi-Fi. On: they also upload on mobile data. A recording '
+              'is 2 to 10 gigabytes.'),
+        ),
         const SizedBox(height: 12),
       ],
       // Microphone first in Report an issue (#317): the microphone opens with the form, sent when the speech ends.

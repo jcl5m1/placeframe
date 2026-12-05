@@ -27,6 +27,9 @@ class UploadClient(private val base: String, private val tokens: TokenSource, ht
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .callTimeout(30 + PIECE / 100_000L, TimeUnit.SECONDS)
+        // No silent second try on a new connection: after each interruption the uploader asks the server
+        // for its offset.
+        .retryOnConnectionFailure(false)
         .build()
 
     fun check(name: String, size: Long): HttpReply {
