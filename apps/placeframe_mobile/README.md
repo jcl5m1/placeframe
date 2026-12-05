@@ -262,7 +262,8 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
       the call before; while a recording is copied, the source reads no header and no picture, and the list is
       the last list.
     - **Resume.** `open(path, offset)` seeks to the offset. A drive that Android gives as a stream with no random
-      access starts the file again (`Opened.offset` is 0).
+      access starts the file again (`Opened.offset` is 0); this case has no unit test (the test framework cannot
+      make such a file).
     - **The drive goes away in the middle of a copy.** The source waits up to 60 s for the drive (the app says
       "The camera's drive is not connected. Connect the cable again. The copy then continues by itself.") and
       continues from the bytes on the phone ("The camera's drive is connected again. The copy continues."). After
