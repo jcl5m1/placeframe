@@ -27,8 +27,21 @@ class Uploader(
     private val pieceSize: Int = UploadClient.PIECE,
     // False when the network that the upload uses is not there (airplane mode, Wi-Fi off, out of range).
     private val online: () -> Boolean = { true },
+    // A connection error and the loss of the network that Android reports up to this time later are one event.
+    private val lossWindowMs: Long = LOSS_WINDOW_MS,
 ) {
     private enum class RowEnd { DONE, AGAIN, FAILED, STOPPED, SIGN_IN }
+
+    // The row before the first connection error that counted as a retry while Android still reported the network.
+    // Android reports the loss of a network some time after the sockets fail (airplane mode on the emulator: the
+    // connection error came first, the report later than the 1.5 s that the job waits for it). Thus one question
+    // "is the network there?" at the time of the error is a race. The retry count is kept only if the network
+    // stays: when the network is reported as lost within [lossWindowMs] after the error, the row gets its old
+    // retry count back and waits for the network (no_network), as if the loss was known at the error.
+    private class Counted(val id: Long, val retries: Int, val nextTryMs: Long, val atMs: Long)
+
+    private var counted: Counted? = null
+    private var lost = false // the network was asked for at the connection error, and it is gone
 
     var uploaded = 0 // the rows that this run sent to the end
         private set
@@ -37,12 +50,13 @@ class Uploader(
     fun runQueue(server: String, user: String): QueueEnd {
         db.inStates(listOf(St.UPLOADED)).forEach(::cleanUp)
         while (true) {
-            if (stop()) return QueueEnd.STOPPED
+            if (stop()) return stopped(null)
             val row = db.nextUpload(server, user) ?: return QueueEnd.EMPTY
             val wait = row.nextTryMs - now()
             if (row.state == St.UPLOAD_WAITING && wait > 0) {
                 // The row is read again after the wait: the user can pause, cancel or retry it in this time.
-                if (!waiter.sleep(wait)) return QueueEnd.STOPPED
+                // Android stops the job in this wait when it reports the loss of the network.
+                if (!waiter.sleep(wait)) return stopped(null)
                 continue
             }
             val end = try {
@@ -51,13 +65,17 @@ class Uploader(
                 RowEnd.SIGN_IN
             } catch (e: IOException) {
                 // No network is a normal wait, not an error of the server or the connection: no retry count.
-                if (stop() || !online()) RowEnd.STOPPED else transient(row.id, "No connection to the server.")
+                if (stop()) {
+                    RowEnd.STOPPED
+                } else if (!online()) {
+                    lost = true
+                    RowEnd.STOPPED
+                } else {
+                    connectionError(row)
+                }
             }
             when (end) {
-                RowEnd.STOPPED -> {
-                    if (!online()) waitForNetwork(row.id)
-                    return QueueEnd.STOPPED
-                }
+                RowEnd.STOPPED -> return stopped(row.id)
                 RowEnd.SIGN_IN -> {
                     waitForSignIn(db, server, user)
                     return QueueEnd.SIGN_IN
@@ -229,7 +247,36 @@ class Uploader(
     // The network is gone in the middle of the upload. The row waits and continues by itself from the server's
     // offset when the job runs again. The retry count and the retry time do not change.
     private fun waitForNetwork(id: Long) {
-        db.move(id, listOf(St.UPLOADING), St.UPLOAD_WAITING) { error(Err.NO_NETWORK, "The phone has no network for the upload.") }
+        db.move(id, listOf(St.UPLOADING), St.UPLOAD_WAITING) { error(Err.NO_NETWORK, NO_NETWORK_TEXT) }
+    }
+
+    // A connection error while Android reports the network: a retry with backoff. The count is not final before
+    // the network stayed for [lossWindowMs] (see [counted]).
+    private fun connectionError(row: Row): RowEnd {
+        val c = counted
+        if (c == null || c.id != row.id || now() - c.atMs > lossWindowMs) counted = Counted(row.id, row.retries, row.nextTryMs, now())
+        return transient(row.id, "No connection to the server.")
+    }
+
+    // The job stops. When the network is gone: the row that was in the upload ([uploading]) waits for the network,
+    // and a retry that was counted for a connection error a short time before is taken back.
+    private fun stopped(uploading: Long?): QueueEnd {
+        val c = counted
+        counted = null
+        val recent = c != null && now() - c.atMs <= lossWindowMs
+        if ((uploading != null || recent) && (lost || !online())) {
+            if (uploading != null) waitForNetwork(uploading)
+            if (c != null && recent) {
+                db.get(c.id)?.takeIf { it.state == St.UPLOAD_WAITING && (it.errorCode == Err.NETWORK || it.errorCode == Err.NO_NETWORK) }?.let {
+                    db.update(c.id, St.UPLOAD_WAITING) {
+                        error(Err.NO_NETWORK, NO_NETWORK_TEXT)
+                        retries(c.retries)
+                        nextTryMs(c.nextTryMs)
+                    }
+                }
+            }
+        }
+        return QueueEnd.STOPPED
     }
 
     private fun transient(id: Long, text: String): RowEnd {
@@ -263,6 +310,11 @@ class Uploader(
 
     companion object {
         const val SIGN_IN_TEXT = "Sign in again to continue the upload."
+        const val NO_NETWORK_TEXT = "The phone has no network for the upload."
+
+        // Wi-Fi that goes out of range drops packets for some seconds before Android reports the loss; airplane
+        // mode is reported after 1 to 3 s. 30 s covers these, and the first two retry waits (5 s and 10 s).
+        const val LOSS_WINDOW_MS = 30_000L
 
         fun hex(b: ByteArray): String = b.joinToString("") { "%02x".format(it) }
 

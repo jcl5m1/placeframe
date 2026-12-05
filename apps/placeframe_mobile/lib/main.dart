@@ -19,7 +19,6 @@ import 'device_tests.dart';
 import 'devices_screen.dart';
 import 'floorplan.dart';
 import 'geo.dart';
-import 'guidance.dart';
 import 'import_queue.dart';
 import 'import_speech.dart';
 import 'issue_report.dart';

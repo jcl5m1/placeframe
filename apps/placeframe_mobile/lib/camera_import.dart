@@ -553,7 +553,10 @@ class _ImportScreenState extends State<ImportScreen> {
           final text = ImportText.dialog(e['detail'] as String? ?? '');
           _set(() => _status = text);
           _event('dialog', {'kind': e['detail']});
-          _env.sayAndWait(text, 'import').whenComplete(_cam.dialogSaid);
+          _env.sayAndWait(text, 'import').whenComplete(() {
+            _event('dialog_said', {'kind': e['detail']});
+            return _cam.dialogSaid();
+          });
         case 'drive_gone' || 'drive_back':
           // The drive went away in the middle of a copy; the native side waits for it.
           final text = e['state'] == 'drive_gone' ? ImportText.driveGone : ImportText.driveBack;

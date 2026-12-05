@@ -98,6 +98,18 @@ def clear_app() -> None:
     adb("shell", "rm", "-rf", f"/sdcard/Android/data/{PACKAGE}", f"/sdcard/Android/media/{PACKAGE}")
 
 
+NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
+
+
+def notifications_granted() -> bool:
+    return f"{NOTIFICATIONS}: granted=true" in adb("shell", "dumpsys", "package", PACKAGE)
+
+
+def window_focus() -> str:
+    """The window that has the input focus (for example the permission dialog of Android, or the app)."""
+    return " ".join(line.strip() for line in adb("shell", "dumpsys", "window").splitlines() if "mCurrentFocus" in line)
+
+
 def install_apk(apk: Path) -> None:
     """Installs the APK unless the same one (by SHA-1) is installed already: an install writes its 200 MB again."""
     sha = hashlib.sha1(apk.read_bytes()).hexdigest()
@@ -163,6 +175,10 @@ def room_goal(map_id: str, label: str) -> tuple[int, list[float]]:
 
 # ------------------------------------------------------------------------------------------------ the app's log
 
+SYSTEM_TAGS = ["PFTransfer:V", "JobScheduler:V", "JobServiceContext:V", "JobScheduler.Concurrency:V", "JobScheduler.Connectivity:V",
+               "JobScheduler.Quota:V", "ActivityManager:I", "ConnectivityService:I", "AndroidRuntime:E"]
+
+
 class Log:
     """adb logcat (flutter tag) into a file; the PF:EV lines parsed as they come."""
 
@@ -171,6 +187,10 @@ class Log:
         self.f = path.open("w")
         self.proc = subprocess.Popen([ADB, "-s", SERIAL, "logcat", "-v", "epoch", "flutter:I", "*:S"],
                                      stdout=subprocess.PIPE, text=True)
+        # The system's side of the same time, for the cause of a failure: the upload job (tag PFTransfer), Android's
+        # job scheduler, the start and the end of processes, the networks. Only warnings of the other tags.
+        self.system = subprocess.Popen([ADB, "-s", SERIAL, "logcat", "-v", "epoch", *SYSTEM_TAGS, "*:W"],
+                                       stdout=path.with_name("logcat_system.txt").open("w"), stderr=subprocess.DEVNULL)
         self.events: list[dict] = []
         self.lines: list[str] = []
         self.lock = threading.Lock()
@@ -223,6 +243,7 @@ class Log:
 
     def close(self):
         self.proc.terminate()
+        self.system.terminate()
         self.f.close()
 
 
@@ -434,9 +455,10 @@ class Runner:
         self.speaker = Speaker()
         self.results: list[dict] = []
 
-    def tap(self, label: str, timeout: float = 15) -> str | None:
+    def tap(self, label: str, timeout: float = 15, scroll: bool = False) -> str | None:
+        """scroll: when the screen has no such control, its list scrolls one step (lib/sim.dart), for the next try."""
         i = self.log.mark()
-        post("/sim/command", {"op": "tap", "label": label})
+        post("/sim/command", {"op": "tap", "label": label, "scroll": scroll})
         e = self.log.wait(i, lambda e: e["ev"] == "tap" and e.get("want") == label, timeout)
         return e.get("label") if e else None
 
@@ -447,9 +469,10 @@ class Runner:
         e = self.log.wait(i, lambda e: e["ev"] == "labels", 15)
         return [x["label"] for x in (e or {}).get("labels", [])]
 
-    def tap_retry(self, label: str, tries: int = 10) -> str | None:
+    def tap_retry(self, label: str, tries: int = 10, scroll: bool = False) -> str | None:
+        """scroll: a scroll-to. Each try that does not find the control scrolls the screen's list one step."""
         for _ in range(tries):
-            got = self.tap(label)
+            got = self.tap(label, scroll=scroll)
             if got:
                 return got
             time.sleep(1)
@@ -1476,6 +1499,14 @@ def t_import_fake_camera(rn: Runner):
     checks = []
     try:
         post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 1500})
+        # The first import of a new install: the notification permission is not given yet. The test's install gives
+        # all permissions (adb install -g), so this one is taken back here, with the marks of an answer of the user.
+        # Then Android shows its dialog as on a new phone. The other case (the permission is there, no dialog) is the
+        # second import at the end of this test.
+        adb("shell", "am", "force-stop", PACKAGE)
+        adb("shell", "pm", "revoke", PACKAGE, NOTIFICATIONS)
+        adb("shell", "pm", "clear-permission-flags", PACKAGE, NOTIFICATIONS, "user-set", "user-fixed")
+        dialog_comes = not notifications_granted()
         i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
         a = rn.speaker.offset()
         rn.wait_certain(i, 40)
@@ -1509,10 +1540,12 @@ def t_import_fake_camera(rn: Runner):
         time.sleep(1.5)
         opened = rn.tap_retry("Import from camera")
         # The first time Android asks for the notification permission: the app says which button to choose, then the
-        # dialog opens. The test chooses Allow in the dialog.
-        asked = cue("Android now asks to send notifications. Choose Allow.", 15)
+        # dialog opens. The test chooses Allow in the dialog. With the permission there already, the app must say
+        # nothing about notifications and Android shows no dialog.
+        line = "Android now asks to send notifications."
+        asked = cue(line, 15 if dialog_comes else 5)
         allowed = False
-        for _ in range(10):
+        for _ in range(10 if dialog_comes else 0):
             time.sleep(1.5)
             adb("shell", "uiautomator", "dump", "/sdcard/pf_ui.xml")
             ui = adb("shell", "cat", "/sdcard/pf_ui.xml")
@@ -1522,11 +1555,21 @@ def t_import_fake_camera(rn: Runner):
                 adb("shell", "input", "tap", str((x0 + x1) // 2), str((y0 + y1) // 2))
                 allowed = True
                 break
-        if not allowed:  # no dialog found: the permission by adb, so the test can go on
-            adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
+        time.sleep(1)
+        granted = notifications_granted()
+        if not granted:  # the dialog was not found: the permission by adb, so the rest of the test can go on
+            adb("shell", "pm", "grant", PACKAGE, NOTIFICATIONS)
+        focus = window_focus()
+        if "permissioncontroller" in focus:
+            # Only when Android's permission dialog is really open: BACK closes it. BACK with no dialog closes the
+            # Import screen (that was the failure of 12-05, when the permission was there and no dialog came).
             adb("shell", "input", "keyevent", "BACK")
-        checks.append(("before Android's notification dialog the app says 'Choose Allow', and the dialog has that button",
-                       bool(asked and allowed), f"cue={bool(asked)} dialog button found={allowed}"))
+        if dialog_comes:
+            checks.append(("before Android's notification dialog the app says 'Choose Allow', and the dialog has that button",
+                           bool(asked and allowed and granted), f"cue={bool(asked)} dialog button found={allowed} granted after={granted}"))
+        else:
+            checks.append(("the notification permission is there already: the app says no notification line, and no dialog opens",
+                           not asked and "permissioncontroller" not in focus, f"cue={bool(asked)} focus={focus}"))
         searching = cue("Turn the camera on and keep it near the phone", 15)
         found = cue("Found: X5. Connecting.", 20)
         connected = step("connected", 30)
@@ -1548,10 +1591,10 @@ def t_import_fake_camera(rn: Runner):
                        len(selected) == 3 and len(short) == 1 and len(pair) == 1, f"rows={rows}"))
 
         # 3. A new map, then Start. One connection drop in the middle of the first file.
-        new_map = rn.tap_retry("Create a new map")
+        new_map = rn.tap_retry("Create a new map", scroll=True)  # the list is longer than the screen
         post_url("http://127.0.0.1:8765/mock", {"drop_once": 2 * mb, "clear": True})
         j = rn.log.mark()
-        start = rn.tap_retry("Start import")
+        start = rn.tap_retry("Start import", scroll=True)  # at the bottom of the screen, no scroll needed
         started = cue("Copying 3 recordings from the camera", 15, j)
         copy_end = step("copy_end", 180, j)
         off = cue("All 3 recordings are on the phone. You can turn the camera off.", 15, j)
@@ -1608,6 +1651,13 @@ def t_import_fake_camera(rn: Runner):
         again = step("connected", 40, k)
         checks.append(("the next import shows the 3 recordings as done: 1 is new (the short one), none is selected",
                        bool(again and again.get("new") == 1 and again.get("selected") == 0), f"event={again}"))
+        # The second import: the notification permission is there, so no line about it and no dialog.
+        time.sleep(2)
+        lines2 = [e["text"] for e in rn.log.since(k) if e["ev"] == "cue" and e.get("text", "").startswith(line)]
+        focus2 = window_focus()
+        checks.append(("the next import, with the notification permission: no notification line, no dialog, the screen stays open",
+                       bool(again) and notifications_granted() and not lines2 and "permissioncontroller" not in focus2
+                       and bool(rn.labels("Start import")), f"lines={lines2} focus={focus2}"))
         public = adb("shell", "ls", "-R", f"/sdcard/Android/data/{PACKAGE}", "/sdcard/Download", "/sdcard/DCIM")
         checks.append(("no copy of a recording is in a public folder", "VID_2026" not in public, "none" if "VID_2026" not in public else public[-300:]))
     finally:
@@ -1650,7 +1700,7 @@ def t_import_folder(rn: Runner):
 
     try:
         post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
-        adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
+        adb("shell", "pm", "grant", PACKAGE, NOTIFICATIONS)
         i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
         a = rn.speaker.offset()
         rn.wait_certain(i, 40)
@@ -1682,18 +1732,28 @@ def t_import_folder(rn: Runner):
         rn.tap_retry("Capture")
         time.sleep(1.5)
         rn.tap_retry("Import from camera")
-        step("failed", 40)
+        failed = step("failed", 40)
+        # The user chooses the cable source at once, while the app still says the lines of the search with no result
+        # ("Turn the camera on ... Searching", then "No camera found ... choose Search again").
         j = rn.log.mark()
-        button = rn.tap_retry("Use a cable or a card")
+        button = rn.tap_retry("Use a cable or a card", scroll=True)
+        t_tap = next((e["_wall"] for e in rn.log.since(j) if e["ev"] == "tap" and e.get("label")), 0.0)  # the phone's clock
         cable = cue("Turn the camera on and connect it to the phone with the cable.", 15, j)
         # The emulator has no removable drive: after the search the app says the picker's buttons, then the picker opens.
         line = cue("The phone does not see the camera as a drive. Android now shows a folder list.", 30, j)
         dialog = rn.log.wait(j, lambda e: e["ev"] == "import" and e.get("step") == "dialog", 5)
+        old = [e["text"] for e in rn.log.since(j) if e["ev"] == "cue" and e.get("text", "").startswith(("No camera found", "Turn the camera on and keep"))]
         checks.append(("the button 'Use a cable or a card' is active, and the app says the cable step", bool(button and cable), f"button={button} cue={bool(cable)}"))
+        checks.append(("the cable step is said at once (in 3 s), and the old lines of the search are not said after the user's choice",
+                       bool(failed and cable and cable["_wall"] - t_tap < 3 and not old),
+                       f"cable step {(cable['_wall'] - t_tap) if cable else -1:.1f} s after the tap; old lines after it={old}"))
         checks.append(("before the folder picker the app says which buttons to choose", bool(line and dialog and dialog.get("kind") == "folder_picker_no_drive"),
                        (line or {}).get("text", "no cue")))
-        if line:
-            rn.log.wait(j, lambda e: e["ev"] == "tts_done" and e["id"] == line["id"], 30)
+        said_end = rn.log.wait(j, lambda e: e["ev"] == "tts_done" and e["id"] == line["id"], 40) if line else None
+        opened = rn.log.wait(j, lambda e: e["ev"] == "import" and e.get("step") == "dialog_said", 15)
+        checks.append(("Android's folder picker opens only after the line was said to its end",
+                       bool(said_end and said_end.get("how") == "done" and opened and opened["_wall"] >= said_end["_wall"] - 0.3),
+                       f"line end={said_end} picker asked {(opened['_wall'] - said_end['_wall']) if opened and said_end else None} s after it"))
         use = press("Use this folder")
         allow = press("Allow")
         checks.append(("Android's folder picker opens at the folder and has the buttons 'Use this folder' and 'Allow'", use and allow, f"use={use} allow={allow}"))
@@ -1710,9 +1770,9 @@ def t_import_folder(rn: Runner):
                        len(timed) == 1 and len(exact) >= 4 and len(pair) == 1, f"rows={rows}"))
 
         # 2. Copy and upload.
-        rn.tap_retry("Create a new map")
+        rn.tap_retry("Create a new map", scroll=True)  # the list is longer than the screen
         j = rn.log.mark()
-        rn.tap_retry("Start import")
+        rn.tap_retry("Start import", scroll=True)  # at the bottom of the screen, no scroll needed
         started = cue("Copying 3 recordings from the camera", 15, j)
         copy_end = step("copy_end", 180, j)
         checks.append(("the copy ends with all 3 recordings on the phone",

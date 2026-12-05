@@ -295,6 +295,102 @@ class UploaderTest {
         assertArrayEquals(bytes(piece * 3 + 100), mapper.uploads["u1"]!!.data)
     }
 
+    // The order of the emulator test upload_queue (12-05, airplane mode): the connection error comes first, and
+    // Android still reports the network. The row gets a retry with backoff. Android reports the loss in the retry
+    // wait and stops the job. The row had code=network retries=1 then; it must wait for the network with no count.
+    @Test
+    fun `a connection error first and the network loss report after it is a wait with no retry count`() {
+        val id = add()
+        mapper.answer("PATCH", MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        var stopped = false
+        val states = mutableListOf<String>()
+        db.onChange = { _, r -> if (r?.state == St.UPLOAD_WAITING) states += "${r.errorCode} ${r.retries}" }
+        val waiter = object : Waiter {
+            override fun sleep(ms: Long): Boolean {
+                sleeps += ms
+                clock += 2_000 // 2 s into the retry wait Android reports the loss and stops the job
+                online = false
+                stopped = true
+                return false
+            }
+        }
+        val u = Uploader(db, { UploadClient(it, tokens, OkHttpClient()) }, waiter, { stopped }, { clock }, { 0.5 }, piece, { online })
+        assertEquals(QueueEnd.STOPPED, u.runQueue(base, "ann"))
+        assertEquals(listOf(5_500L), sleeps)
+        assertEquals(listOf("network 1", "no_network 0"), states)
+        val r = row(id)
+        assertEquals(St.UPLOAD_WAITING, r.state)
+        assertEquals(Err.NO_NETWORK, r.errorCode)
+        assertEquals(0, r.retries)
+        assertEquals(0L, r.nextTryMs)
+        // The network is back: Android runs the job again, and the upload continues at once.
+        online = true
+        sleeps.clear()
+        assertEquals(QueueEnd.EMPTY, run())
+        assertEquals(emptyList<Long>(), sleeps)
+        assertEquals(St.PROCESSING, row(id).state)
+        assertEquals(0, row(id).retries)
+        assertArrayEquals(bytes(piece * 3 + 100), mapper.uploads["u1"]!!.data)
+    }
+
+    @Test
+    fun `two connection errors, then the loss report at the next try, take back both retry counts`() {
+        val id = add()
+        // The job is not stopped (a VPN: Android does not stop the job). Each try fails; Android reports the loss
+        // only at the third try, 15 s after the first error.
+        repeat(3) { mapper.answer("PATCH", MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)) }
+        val waiter = object : Waiter {
+            override fun sleep(ms: Long): Boolean {
+                sleeps += ms
+                clock += ms
+                if (sleeps.size == 2) online = false
+                return true
+            }
+        }
+        val u = Uploader(db, { UploadClient(it, tokens, OkHttpClient()) }, waiter, { false }, { clock }, { 0.0 }, piece, { online })
+        assertEquals(QueueEnd.STOPPED, u.runQueue(base, "ann"))
+        assertEquals(listOf(5_000L, 10_000L), sleeps)
+        val r = row(id)
+        assertEquals(St.UPLOAD_WAITING, r.state)
+        assertEquals(Err.NO_NETWORK, r.errorCode)
+        assertEquals(0, r.retries)
+        assertEquals(0L, r.nextTryMs)
+    }
+
+    @Test
+    fun `a connection error counts as a retry when the network stays`() {
+        val id = add()
+        // The job stops 40 s after the error for another reason, and the network is still there: the count stays.
+        mapper.answer("PATCH", MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        var stopped = false
+        val waiter = object : Waiter {
+            override fun sleep(ms: Long): Boolean {
+                stopped = true
+                return false
+            }
+        }
+        val u = Uploader(db, { UploadClient(it, tokens, OkHttpClient()) }, waiter, { stopped }, { clock }, { 0.5 }, piece, { online })
+        assertEquals(QueueEnd.STOPPED, u.runQueue(base, "ann"))
+        assertEquals(Err.NETWORK, row(id).errorCode)
+        assertEquals(1, row(id).retries)
+        // A network loss that is later than the window is not the cause of the error: the count stays.
+        db.move(id, listOf(St.UPLOAD_WAITING), St.COPIED) { nextTryMs(0) }
+        mapper.answer("GET", MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        stopped = false
+        val late = object : Waiter {
+            override fun sleep(ms: Long): Boolean {
+                clock += Uploader.LOSS_WINDOW_MS + 1_000
+                online = false
+                stopped = true
+                return false
+            }
+        }
+        val u2 = Uploader(db, { UploadClient(it, tokens, OkHttpClient()) }, late, { stopped }, { clock }, { 0.5 }, piece, { online })
+        assertEquals(QueueEnd.STOPPED, u2.runQueue(base, "ann"))
+        assertEquals(Err.NETWORK, row(id).errorCode)
+        assertEquals(2, row(id).retries)
+    }
+
     @Test
     fun `a job that Android stops while the network is there leaves the row in uploading`() {
         val id = add()

@@ -61,6 +61,7 @@ class Sim {
   // Test commands (GET <server>/sim/command, every 0.3 s): the tests press the app's controls through the
   // accessibility tree, as TalkBack does (uiautomator cannot read a screen that redraws at 10 Hz).
   //   {"op": "tap", "label": "Choose destination"}   the first control whose label starts with it (then: contains)
+  //   {"op": "tap", "label": "Start import", "scroll": true}   not found: scrolls the list one step for the next try
   //   {"op": "labels", "match": "stop"}                logs the labels of the screen that contain match (all without)
   //   {"op": "transfer", "method": "queue", "args": {}}  a method of the recording transfer channel
   //   {"op": "make_file", "name": "VID_x.insv", "size": 9437184}  a test recording in the app's private storage
@@ -151,11 +152,28 @@ class Sim {
             taps.where((e) => label(e.$2).toLowerCase().contains(want)).firstOrNull;
         // 'xy': the centre of the tapped control in screen pixels (the demo video marks the tap there).
         final c = hit == null ? null : _screenRect(hit.$2).center;
+        // 'scroll': true and no such control: the list scrolls one step (as TalkBack's scroll gesture), so the next
+        // try of the same tap can find a control that the list did not build yet. At the end of the list the
+        // direction changes.
+        var scrolled = false;
+        if (hit == null && cmd['scroll'] == true) {
+            bool can(SemanticsNode n, SemanticsAction a) => n.getSemanticsData().hasAction(a);
+            final lists = [for (final e in nodes) if (can(e.$2, SemanticsAction.scrollUp) || can(e.$2, SemanticsAction.scrollDown)) e];
+            if (lists.isNotEmpty) {
+              final (owner, node) = lists.first;
+              if (!can(node, SemanticsAction.scrollUp)) _scrollBack = true;
+              if (!can(node, SemanticsAction.scrollDown)) _scrollBack = false;
+              owner.performAction(node.id, _scrollBack ? SemanticsAction.scrollDown : SemanticsAction.scrollUp);
+              scrolled = true;
+            }
+        }
         event({'ev': 'tap', 'id': cmd['id'], 'want': cmd['label'], 'label': hit == null ? null : label(hit.$2),
-            if (c != null) 'xy': [c.dx, c.dy]});
+            if (c != null) 'xy': [c.dx, c.dy], if (scrolled) 'scrolled': true});
         if (hit != null) hit.$1.performAction(hit.$2.id, SemanticsAction.tap);
     }
   }
+
+  static bool _scrollBack = false; // the 'tap' command with 'scroll': the list is at its end, the next steps go back
 
   // One structured line for the tests: "PF:EV {json}" (logcat tag flutter).
   // Also tells the test guide (#236), which moves to the next step when the app does what the step asks.
