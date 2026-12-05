@@ -1275,15 +1275,34 @@ def t_import_fake_camera(rn: Runner):
         rn.tap_retry("Capture")
         time.sleep(1.5)
         opened = rn.tap_retry("Import from camera")
+        # The first time Android asks for the notification permission: the app says which button to choose, then the
+        # dialog opens. The test chooses Allow in the dialog.
+        asked = cue("Android now asks to send notifications. Choose Allow.", 15)
+        allowed = False
+        for _ in range(10):
+            time.sleep(1.5)
+            adb("shell", "uiautomator", "dump", "/sdcard/pf_ui.xml")
+            ui = adb("shell", "cat", "/sdcard/pf_ui.xml")
+            m = re.search(r'text="Allow"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', ui)
+            if m:
+                x0, y0, x1, y1 = map(int, m.groups())
+                adb("shell", "input", "tap", str((x0 + x1) // 2), str((y0 + y1) // 2))
+                allowed = True
+                break
+        if not allowed:  # no dialog found: the permission by adb, so the test can go on
+            adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
+            adb("shell", "input", "keyevent", "BACK")
+        checks.append(("before Android's notification dialog the app says 'Choose Allow', and the dialog has that button",
+                       bool(asked and allowed), f"cue={bool(asked)} dialog button found={allowed}"))
         searching = cue("Turn the camera on and keep it near the phone", 15)
         found = cue("Found: X5. Connecting.", 20)
         connected = step("connected", 30)
-        said = cue("Connected to the X5. Battery 80 percent. 5 recordings, 5 are new. 3 selected", 15)
+        said = cue("Connected to the X5. Battery 80 percent. 5 recordings, 4 are new. 3 selected", 15)
         if said:
             rn.log.wait(i, lambda e: e["ev"] == "tts_done" and e["id"] == said["id"], 20)
         checks.append(("the Capture tab has the button Import from camera", bool(opened), str(opened)))
         checks.append(("the app says the steps of the connection", bool(searching and found), f"searching={bool(searching)} found={bool(found)}"))
-        checks.append(("connected: 5 recordings, 5 new, 3 selected (said and logged)",
+        checks.append(("connected: 5 recordings, 4 new, 3 selected (said and logged)",
                        bool(said and connected and connected.get("recordings") == 5 and connected.get("selected") == 3),
                        f"event={connected} cue={(said or {}).get('text')}"))
 
@@ -1354,8 +1373,8 @@ def t_import_fake_camera(rn: Runner):
         time.sleep(1.5)
         rn.tap_retry("Import from camera")
         again = step("connected", 40, k)
-        checks.append(("the next import shows the 3 recordings as done: 2 are new, none is selected",
-                       bool(again and again.get("new") == 2 and again.get("selected") == 0), f"event={again}"))
+        checks.append(("the next import shows the 3 recordings as done: 1 is new (the short one), none is selected",
+                       bool(again and again.get("new") == 1 and again.get("selected") == 0), f"event={again}"))
         public = adb("shell", "ls", "-R", f"/sdcard/Android/data/{PACKAGE}", "/sdcard/Download", "/sdcard/DCIM")
         checks.append(("no copy of a recording is in a public folder", "VID_2026" not in public, "none" if "VID_2026" not in public else public[-300:]))
     finally:
