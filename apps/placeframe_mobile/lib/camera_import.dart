@@ -22,16 +22,19 @@ import 'sim.dart';
 // ---------------------------------------------------------------------------------------------------- the model
 
 class CameraInfo {
-  const CameraInfo({required this.model, this.serial = '', this.battery, this.waiting = 0, this.copying = false});
+  const CameraInfo(
+      {required this.model, this.source = '', this.serial = '', this.battery, this.waiting = 0, this.copying = false});
 
   factory CameraInfo.fromMap(Map<dynamic, dynamic> m) => CameraInfo(
       model: m['model'] as String? ?? 'camera',
+      source: m['source'] as String? ?? '',
       serial: m['serial'] as String? ?? '',
       battery: (m['battery_percent'] as num?)?.toInt(),
       waiting: (m['waiting'] as num?)?.toInt() ?? 0,
       copying: m['copying'] == true);
 
-  final String model, serial;
+  final String model, source, serial;
+  bool get cable => source == 'saf'; // a USB drive, a card or a folder: no battery state, no Wi-Fi
   final int? battery; // percent, null: not known
   final int waiting; // rows of this camera whose copy continues now
   final bool copying;
@@ -416,24 +419,34 @@ class _ImportScreenState extends State<ImportScreen> {
         await _env.askNotifications?.call();
       }
     } catch (_) {}
-    final first = _sources.where((s) => s.available).firstOrNull;
+    final first = _preferred;
     if (first == null) {
       return _fail('No camera source is in this build. A later version connects to the camera over Wi-Fi or by cable.');
     }
-    await _connect(first);
+    await _connect(first, auto: true);
   }
 
-  Future<void> _connect(CameraSourceInfo source) async {
+  // The source that the screen tries by itself: the test camera in a test, else the first one of this build.
+  CameraSourceInfo? get _preferred {
+    final ready = _sources.where((s) => s.available);
+    return ready.where((s) => s.id == 'fake').firstOrNull ?? ready.firstOrNull;
+  }
+
+  // [auto]: the screen opened; the user did not choose the source. The cable source then opens no folder picker
+  // when the phone sees no drive.
+  Future<void> _connect(CameraSourceInfo source, {bool auto = false}) async {
     if (!_open) return;
+    final cable = source.id == 'saf';
+    final searching = cable ? ImportText.cableSearching : ImportText.searching;
     _set(() {
       _step = _Step.connecting;
-      _status = ImportText.searching;
+      _status = searching;
       _error = null;
     });
-    _say(ImportText.searching);
+    _say(searching);
     _event('searching', {'source': source.id});
     try {
-      final info = await _cam.connect(source.id, options: _env.sourceOptions[source.id] ?? const {});
+      final info = await _cam.connect(source.id, options: {...?_env.sourceOptions[source.id], if (cable) 'auto': auto});
       _info = info;
       if (info.copying || info.waiting > 0) {
         // A copy of this camera was not complete: it continues by itself.
@@ -447,13 +460,20 @@ class _ImportScreenState extends State<ImportScreen> {
       }
       await _loadList();
     } on QueueException catch (e) {
-      _fail(switch (e.code) {
-        'camera_not_found' => ImportText.notFound,
-        'camera_gone' => ImportText.cameraGone,
+      _fail(switch ((cable, e.code)) {
+        (true, 'camera_not_found') => ImportText.cableNoDrive,
+        (true, 'camera_gone') => ImportText.cableGone,
+        (true, 'camera_permission') =>
+          e.message.startsWith('No folder') ? ImportText.cableNoFolder : ImportText.cablePermission,
+        (true, 'camera_refused') => ImportText.cableNoRecordings,
+        (_, 'camera_not_found') => ImportText.notFound,
+        (_, 'camera_gone') => ImportText.cameraGone,
         _ => ImportText.problem(e.message),
       });
     }
   }
+
+  String get _goneText => (_info?.cable ?? false) ? ImportText.cableGone : ImportText.cameraGone;
 
   void _fail(String text) {
     _say(text);
@@ -498,7 +518,13 @@ class _ImportScreenState extends State<ImportScreen> {
       _event('connected', {'model': info.model, 'recordings': recs.length, 'new': fresh, 'selected': _selected.length});
       unawaited(_loadThumbs(recs));
     } on QueueException catch (e) {
-      if (!quiet) _fail(e.code == 'camera_gone' ? ImportText.cameraGone : ImportText.problem(e.message));
+      if (!quiet) {
+        _fail(switch (e.code) {
+          'camera_gone' => _goneText,
+          'camera_permission' when (_info?.cable ?? false) => ImportText.cablePermission,
+          _ => ImportText.problem(e.message),
+        });
+      }
     }
   }
 
@@ -528,6 +554,12 @@ class _ImportScreenState extends State<ImportScreen> {
           _set(() => _status = text);
           _event('dialog', {'kind': e['detail']});
           _env.sayAndWait(text, 'import').whenComplete(_cam.dialogSaid);
+        case 'drive_gone' || 'drive_back':
+          // The drive went away in the middle of a copy; the native side waits for it.
+          final text = e['state'] == 'drive_gone' ? ImportText.driveGone : ImportText.driveBack;
+          _say(text);
+          _event(e['state'] as String);
+          if (_step == _Step.copying) _set(() => _status = text);
       }
     } else if (e['type'] == 'phase' && e['phase'] == 'copy_done' && _step == _Step.copying) {
       // The app's voice says the end (ImportSpeech); the screen shows the same text.
@@ -578,7 +610,7 @@ class _ImportScreenState extends State<ImportScreen> {
       final bytes = oldestFirst.take(r.ids.length).fold(0, (s, c) => s + c.size);
       final text = [
         if (r.skipped.isNotEmpty) ImportText.notAllFit(r.ids.length, r.missingBytes),
-        ImportText.started(r.ids.length, bytes),
+        ImportText.started(r.ids.length, bytes, cable: _info?.cable ?? false),
       ].join(' ');
       _say(text);
       _event('started', {'count': r.ids.length, 'skipped': r.skipped.length});
@@ -663,7 +695,7 @@ class _ImportScreenState extends State<ImportScreen> {
         const SizedBox(height: 8),
         if (_step == _Step.failed)
           _button('Search again', 'Looks for the camera again', () {
-            final s = _sources.where((s) => s.available).firstOrNull;
+            final s = _preferred;
             if (s != null) _connect(s);
           }, filled: true, icon: Icons.refresh),
         for (final s in _sources.where((s) => s.id == 'saf')) ...[

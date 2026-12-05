@@ -23,8 +23,11 @@ abstract final class ImportText {
     'notifications': 'Android now asks to send notifications. Choose Allow.',
     'bluetooth_permission': 'Android now asks to find devices that are near. Choose Allow.',
     'wifi_join': 'Android now asks to connect to the camera. Choose Connect.',
-    'folder_picker': "The Android folder picker opens now. Go to the camera's drive, choose Use this folder, then choose "
-        'Allow.',
+    'folder_picker': "Android now shows a folder list. Choose the camera's drive, then choose Use this folder, then choose "
+        "Allow. If the list shows the camera's drive already, choose Use this folder at once.",
+    'folder_picker_no_drive': 'The phone does not see the camera as a drive. Android now shows a folder list. If the '
+        "camera's drive is in the list, choose it. For recordings in a folder of this phone, open that folder. Then "
+        'choose Use this folder, then choose Allow. To stop, choose Back.',
   };
   static String dialog(String kind) => dialogs[kind] ?? 'An Android dialog opens now. Choose Allow.';
 
@@ -42,10 +45,10 @@ abstract final class ImportText {
 
   // Camera to phone at about 25 megabytes each second.
   static int copyMinutes(int bytes) => (bytes / (25 * 1000 * 1000) / 60).ceil().clamp(1, 100000);
-  static String started(int n, int bytes) {
+  static String started(int n, int bytes, {bool cable = false}) {
     final m = copyMinutes(bytes);
     return 'Copying ${recordings(n)} from the camera. About ${m == 1 ? '1 minute' : '$m minutes'}. '
-        'Keep the camera on and near the phone.';
+        '${cable ? 'Keep the camera on and the cable connected.' : 'Keep the camera on and near the phone.'}';
   }
 
   static String notAllFit(int fit, int missingBytes) => 'Not enough space on the phone for all recordings: '
@@ -77,6 +80,24 @@ abstract final class ImportText {
   // Errors, each with what to do.
   static const notFound = 'No camera found. Turn the camera on, keep it near the phone, and choose Search again.';
   static const cameraGone = 'The camera is not connected. Turn the camera on and choose Search again.';
+
+  // The cable source ("Use a cable or a card"): the camera is a USB drive, or a card is in a card reader.
+  static const cableSearching =
+      "Turn the camera on and connect it to the phone with the cable. Searching for the camera's drive.";
+  // What the camera shows is from the Insta360 manual for the X5 and X4 ("File Transfer" mode starts at the first
+  // cable connection and the camera keeps the last mode). That the camera asks on its screen is an inference.
+  static const cableNoDrive = 'The phone does not see the camera as a drive. Turn the camera on and connect the cable '
+      "again. If the camera's screen asks for a USB mode, choose File Transfer. Then choose Use a cable or a card.";
+  static const cableNoFolder = 'No folder was chosen. Choose Use a cable or a card to try again.';
+  static const cableNoRecordings = "This folder has no Insta360 recordings. Choose Use a cable or a card, then choose "
+      "the camera's drive or its DCIM folder.";
+  static const cablePermission =
+      'Android does not allow the folder any more. Choose Use a cable or a card and choose the folder again.';
+  static const cableGone = "The camera's drive is not connected. Connect the cable again and choose Search again.";
+  // In the middle of a copy: the copy waits about one minute for the drive.
+  static const driveGone = "The camera's drive is not connected. Connect the cable again. The copy then continues by itself.";
+  static const driveBack = "The camera's drive is connected again. The copy continues.";
+
   static String notInBuild(String label) => '$label is not in this build.';
   static const nothingSelected = 'No recording is selected. Select a recording first.';
   static const chooseMap = 'Choose a map first, or choose Create a new map.';

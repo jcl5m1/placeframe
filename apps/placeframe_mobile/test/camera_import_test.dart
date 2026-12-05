@@ -427,6 +427,117 @@ void main() {
     });
   });
 
+  group('the cable source', () {
+    late FakeTransfer fake;
+    late ImportQueue queue;
+    late List<String> said;
+
+    setUp(() {
+      fake = FakeTransfer();
+      said = [];
+      fake.sources = [
+        {'id': 'insta360', 'label': 'Insta360 camera over Wi-Fi', 'available': false, 'note': 'Not in this build.'},
+        {'id': 'saf', 'label': 'Use a cable or a card', 'available': true, 'note': null},
+      ];
+      fake.cameraInfo = {'source': 'saf', 'model': 'X5', 'serial': 'card-3A1F-0B2C', 'battery_percent': null, 'waiting': 0, 'copying': false};
+      fake.rec('VID_20261205_140500_00_003.insv', at(5, 14, 5), size: 6 << 30);
+      fake.rec('VID_20261204_090000_00_001.insv', at(4, 9, 0), size: 1 << 30, seconds: 20);
+      fake.serverCheckBody = '[]';
+    });
+
+    Future<void> open(WidgetTester tester) async {
+      queue = fake.queue();
+      await queue.start();
+      addTearDown(queue.dispose);
+      tester.view.physicalSize = const Size(1080, 12000);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+          home: ImportScreen(
+              key: UniqueKey(),
+              env: ImportEnv(
+                  camera: CameraImport(queue),
+                  say: (text, key) => said.add(text),
+                  sayAndWait: (text, key) async => said.add(text),
+                  server: () => 'https://pf.test/mapper/api',
+                  user: () => 'ann',
+                  maps: () async => [],
+                  mapInUse: () => 'm1',
+                  now: () => now))));
+      await tester.pumpAndSettle();
+    }
+
+    test('the texts say which buttons to choose in the folder picker', () {
+      expect(ImportText.dialog('folder_picker'), "Android now shows a folder list. Choose the camera's drive, then choose Use this "
+          "folder, then choose Allow. If the list shows the camera's drive already, choose Use this folder at once.");
+      expect(ImportText.dialog('folder_picker_no_drive'), startsWith('The phone does not see the camera as a drive. Android now shows a folder list.'));
+      expect(ImportText.dialog('folder_picker_no_drive'), endsWith('Then choose Use this folder, then choose Allow. To stop, choose Back.'));
+      expect(ImportText.cableNoDrive, contains('choose File Transfer'));
+      expect(ImportText.started(2, 3 << 30, cable: true), 'Copying 2 recordings from the camera. About 3 minutes. Keep the camera on and the cable connected.');
+    });
+
+    testWidgets('the screen says the cable step, then the picker line, then the picker opens, then the list', (tester) async {
+      fake.connectEvents = ['searching', 'found'];
+      fake.connectDialog = 'folder_picker';
+      await open(tester);
+      expect(said, [
+        ImportText.cableSearching,
+        'Found: X5. Connecting.',
+        ImportText.dialog('folder_picker'),
+        'Connected to the X5. 2 recordings, 2 are new. 1 selected, 6.0 gigabytes.',
+      ]);
+      // The screen opened by itself: the native side opens no picker when the phone sees no drive.
+      expect((fake.lastConnect!['options'] as Map)['auto'], isTrue);
+      // The picker opens only after the app said its line.
+      expect(fake.calls.indexOf('dialogSaid'), greaterThan(fake.calls.indexOf('connect')));
+      await tester.tap(find.text('Start import'));
+      await tester.pumpAndSettle();
+      expect(said.last, 'Copying 1 recording from the camera. About 5 minutes. Keep the camera on and the cable connected.');
+
+      // The drive goes away in the middle of the copy and comes back.
+      fake.cameraEvent('drive_gone');
+      await tester.pump();
+      expect(said.last, ImportText.driveGone);
+      expect(find.text(ImportText.driveGone), findsOneWidget);
+      fake.cameraEvent('drive_back');
+      await tester.pump();
+      expect(said.last, ImportText.driveBack);
+      fake.events.add({'type': 'phase', 'phase': 'copy_done', 'reason': 'camera_gone', 'copied': 0, 'waiting': 1, 'failed': 0, 'total': 1, 'cable': true});
+      await tester.pump();
+      expect(find.text('The camera is not connected. 0 of 1 recording are on the phone. Connect the cable again and open Import to continue.'), findsOneWidget);
+    });
+
+    testWidgets('each problem has a text that says what to do', (tester) async {
+      fake.connectEvents = ['searching'];
+      final cases = {
+        PlatformException(code: 'camera_not_found', message: 'The phone does not see the camera as a drive.'): ImportText.cableNoDrive,
+        PlatformException(code: 'camera_permission', message: 'No folder was chosen.'): ImportText.cableNoFolder,
+        PlatformException(code: 'camera_permission', message: 'Android does not allow the folder any more.'): ImportText.cablePermission,
+        PlatformException(code: 'camera_refused', message: 'This folder has no Insta360 recordings.'): ImportText.cableNoRecordings,
+        PlatformException(code: 'camera_gone', message: "The camera's drive is not connected."): ImportText.cableGone,
+      };
+      for (final c in cases.entries) {
+        fake.connectError = c.key;
+        await open(tester);
+        expect(said.last, c.value);
+        expect(find.text(c.value), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      }
+      // The button is the user's own choice: the native side waits for a drive and opens the picker.
+      fake.connectError = null;
+      await open(tester);
+      fake.connectError = PlatformException(code: 'camera_gone', message: 'gone');
+      await tester.pumpWidget(const SizedBox());
+      await open(tester);
+      fake.connectError = null;
+      await tester.tap(find.bySemanticsLabel('Use a cable or a card'));
+      await tester.pumpAndSettle();
+      expect((fake.lastConnect!['options'] as Map)['auto'], isFalse);
+      expect(said.last, startsWith('Connected to the X5.'));
+      expect(tester.getSize(find.bySemanticsLabel('Start import, 1 recording, 6.0 gigabytes')).height, greaterThanOrEqualTo(88));
+    });
+  });
+
   group('the end of the copy is said one time', () {
     testWidgets('at once in front, and after the app is opened again', (tester) async {
       final fake = FakeTransfer();

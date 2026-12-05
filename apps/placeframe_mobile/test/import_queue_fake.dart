@@ -37,6 +37,7 @@ class FakeTransfer {
   PlatformException? connectError; // set: connect fails with it
   Map<String, dynamic>? copyNotice;
   Map<String, dynamic>? lastEnqueueCamera;
+  Map<String, dynamic>? lastConnect;
   int skipLast = 0; // enqueueCamera: this many of the newest recordings do not fit
 
   Map<String, dynamic> rec(String name, int ms, {int size = 2 << 30, double? seconds = 720, bool supported = true, String? queue}) {
@@ -107,6 +108,7 @@ class FakeTransfer {
       case 'sources':
         return sources;
       case 'connect':
+        lastConnect = args;
         for (final e in connectEvents) {
           cameraEvent(e, e == 'searching' ? null : cameraInfo['model'] as String);
         }
