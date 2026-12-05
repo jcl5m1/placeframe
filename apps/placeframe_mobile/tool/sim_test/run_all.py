@@ -1080,6 +1080,30 @@ def queue_rows(tmp: Path) -> list[dict]:
     return []
 
 
+def default_network_metered() -> bool | None:
+    """True when the phone's default network is metered (Android's connectivity service); None: no network."""
+    text = adb("shell", "dumpsys", "connectivity", timeout=60)
+    m = re.search(r"Active default network: (\d+)", text)
+    if not m:
+        return None
+    line = next((ln for ln in text.splitlines() if "NetworkAgentInfo{" in ln and f"network{{{m.group(1)}}}" in ln), None)
+    return None if line is None else "NOT_METERED" not in line
+
+
+def set_wifi_metered(on: bool) -> bool | None:
+    """Sets the emulator's Wi-Fi network to metered or not metered (Settings > Network details > Metered on a
+    phone). Returns what the default network is after it: True = metered."""
+    listed = adb("shell", "cmd", "netpolicy", "list", "wifi-networks").strip().splitlines()
+    ssid = listed[0].split(";")[0].strip().strip('"') if listed else "AndroidWifi"
+    adb("shell", "cmd", "netpolicy", "set", "metered-network", ssid, "true" if on else "false")
+    end = time.time() + 20
+    while time.time() < end:
+        if default_network_metered() is on:
+            break
+        time.sleep(1)
+    return default_network_metered()
+
+
 def t_upload_queue(rn: Runner):
     """The recording upload queue: a file in the app's storage is added by the test command (no camera), uploads to
     the test server in pieces, continues after a process kill and after airplane mode, waits on a metered network
@@ -1206,24 +1230,55 @@ def t_upload_queue(rn: Runner):
                    bool(done3 and u3.get("sha256_now") == sha3 and r3_end.get("state") == "processing" and r3_end.get("retries") == 0),
                    f"complete={done3} state={r3_end.get('state')} retries={r3_end.get('retries')}"))
 
-    # 4. A metered network (mobile data only): the upload waits; with the setting it goes on mobile data.
-    post("/sim/uploads", {"delay_ms": 300})
-    adb("shell", "svc", "wifi", "disable")
-    time.sleep(8)
-    make("VID_sim_4.insv", 20 * mb)
+    # 4. A metered network. The emulator's Wi-Fi is set to metered (cmd netpolicy), as a phone's hotspot or mobile
+    # data is: Android then stops the upload job, and the row waits for Wi-Fi with no retry count.
+    post("/sim/uploads", {"delay_ms": 1500})
+    sha4 = make("VID_sim_4.insv", 80 * mb)
     enqueue("VID_sim_4.insv")
-    time.sleep(20)
-    waits = not upload("VID_sim_4.insv").get("offset")
+    wait_for(lambda: upload("VID_sim_4.insv").get("offset", 0) >= 16 * mb, 90)
+    metered = set_wifi_metered(True)
+    time.sleep(10)
+    off_a = upload("VID_sim_4.insv").get("offset", 0)
+    time.sleep(8)
+    off_b = upload("VID_sim_4.insv").get("offset", 0)
     r4 = row("VID_sim_4.insv")
     job = adb("shell", "dumpsys", "jobscheduler", PACKAGE)
+    checks.append(("the network becomes metered in the middle of an upload: the row waits for Wi-Fi, with no retry count",
+                   bool(metered and 16 * mb <= off_a == off_b < 80 * mb and r4.get("state") == "upload_waiting"
+                        and r4.get("error_code") == "no_network" and r4.get("retries") == 0),
+                   f"network metered={metered} offset {off_a // mb} MB = {off_b // mb} MB state={r4.get('state')} "
+                   f"code={r4.get('error_code')} retries={r4.get('retries')} job_unmetered={'UNMETERED' in job or 'NOT_METERED' in job}"))
+    # A recording that is added on the metered network does not start.
+    post("/sim/uploads", {"delay_ms": 300})
+    make("VID_sim_4b.insv", 20 * mb)
+    enqueue("VID_sim_4b.insv")
+    time.sleep(15)
+    r4b = row("VID_sim_4b.insv")
+    waits = not upload("VID_sim_4.insv").get("complete") and not upload("VID_sim_4b.insv").get("offset")
+    checks.append(("on a metered network a new recording waits (Wi-Fi only by default)",
+                   bool(metered and waits and r4b.get("state") == "copied" and r4b.get("retries") == 0),
+                   f"network metered={metered} offset={upload('VID_sim_4b.insv').get('offset')} state={r4b.get('state')}"))
+    # Wi-Fi that is not metered again: the two uploads continue by themselves.
+    unmetered = not set_wifi_metered(False)
+    done4 = wait_for(lambda: upload("VID_sim_4.insv").get("complete") and upload("VID_sim_4b.insv").get("complete"), 300, 2)
+    u4 = upload("VID_sim_4.insv")
+    offsets4 = [p[0] for p in u4.get("pieces", [])]
+    checks.append(("on Wi-Fi that is not metered the uploads continue by themselves, from the server's offset",
+                   bool(unmetered and done4 and u4.get("sha256_now") == sha4 and len(offsets4) == len(set(offsets4)) == 10),
+                   f"network metered={not unmetered} complete={bool(done4)} pieces={len(offsets4)}"))
+    # With the setting 'Upload recordings on mobile data' the upload uses the metered network.
+    metered = set_wifi_metered(True)
+    make("VID_sim_4c.insv", 20 * mb)
+    enqueue("VID_sim_4c.insv")
+    time.sleep(12)
+    held = not upload("VID_sim_4c.insv").get("offset")
     _, serr = transfer("settings", {"allow_metered": True})
-    done4 = wait_for(lambda: upload("VID_sim_4.insv").get("complete"), 120, 2)
-    checks.append(("on mobile data the upload waits (Wi-Fi only by default)", bool(waits and r4.get("state") == "copied"),
-                   f"offset={upload('VID_sim_4.insv').get('offset')} state={r4.get('state')} job_unmetered={'UNMETERED' in job or 'NOT_METERED' in job}"))
-    checks.append(("with 'Upload recordings on mobile data' it uploads on mobile data", bool(done4), f"complete={done4} err={serr}"))
+    done4c = wait_for(lambda: upload("VID_sim_4c.insv").get("complete"), 120, 2)
+    checks.append(("with 'Upload recordings on mobile data' it uploads on the metered network",
+                   bool(metered and held and done4c), f"network metered={metered} waited before={held} complete={done4c} err={serr}"))
     transfer("settings", {"allow_metered": False})
-    adb("shell", "svc", "wifi", "enable")
-    time.sleep(10)
+    set_wifi_metered(False)
+    time.sleep(5)
 
     # 5. The access token is not valid any more (401): one refresh, then the upload goes on.
     before = uploads()["refreshes"]
