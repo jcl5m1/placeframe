@@ -129,7 +129,7 @@ def localize_candidates(
     descriptor_tensors["query"] = query_descriptors.to(localize.DEVICE)
     sizes["query"] = (image.height, image.width)
     pairs = [(str(i), "query") for i in image_ids]
-    matches = localize.local_feature_matcher(pairs, keypoints, descriptor_tensors, sizes, MATCH_BATCH_SIZE)
+    matches = localize.match_with_oom_retry(pairs, keypoints, descriptor_tensors, sizes, MATCH_BATCH_SIZE)
 
     width, height, *params = canonicalize_intrinsics(camera, QUERY_SHORTER_SIDE)
     colmap_camera = ColmapCamera(width=width, height=height, model="PINHOLE", params=params)

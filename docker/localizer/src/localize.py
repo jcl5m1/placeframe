@@ -158,7 +158,7 @@ def localize_image_against_reconstruction(
     # Match features between query and database images
     pairs = [(str(image_id), "query") for image_id in matched_image_ids]
 
-    match_indices = local_feature_matcher(pairs, keypoints, descriptors, sizes, len(pairs))
+    match_indices = match_with_oom_retry(pairs, keypoints, descriptors, sizes, len(pairs))
     _gpu_sync()
     timings["matching"] = perf_counter() - t
 
@@ -284,3 +284,22 @@ def localize_image_against_reconstruction(
     print(transform.model_dump_json(indent=2))
     print(metrics.model_dump_json(indent=2))
     return transform, metrics, landmarks
+
+
+def match_with_oom_retry(pairs, keypoints, descriptors, sizes, batch_size: int, matcher=None):
+    """LightGlue matching; on CUDA out of memory, the cached GPU memory is freed and the pairs are matched again in
+    smaller batches (a quarter each time, down to 1) instead of failing the request with 500 (task #445: in the
+    12-04/12-05 offline tests two single frames failed on a 2.24 GiB block for all their pairs in one batch while the
+    process's other requests held GPU memory). The answer is the same pairs' matches; only the batching differs."""
+    import torch
+
+    match = matcher or local_feature_matcher
+    while True:
+        try:
+            return match(pairs, keypoints, descriptors, sizes, batch_size)
+        except torch.OutOfMemoryError:
+            if batch_size <= 1:
+                raise
+            torch.cuda.empty_cache()
+            batch_size = max(1, batch_size // 4)
+            print(f"localize: CUDA out of memory while matching {len(pairs)} pairs; again in batches of {batch_size}")
