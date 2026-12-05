@@ -1688,7 +1688,10 @@ def t_import_fake_camera(rn: Runner):
         start = rn.tap_retry("Start import", scroll=True)  # at the bottom of the screen, no scroll needed
         started = cue("Copying 3 recordings from the camera", 15, j)
         copy_end = step("copy_end", 180, j)
-        off = cue("All 3 recordings are on the phone. You can turn the camera off.", 15, j)
+        # The line waits in the speech queue behind the lines "Uploaded: <file name> ..." of the small test recordings
+        # (their upload ends before the copy of the last one; each such line takes 13 s). It is never dropped
+        # (Cue.keep), so the limit is the time of two such lines and a margin, not the 15 s of the first version.
+        off = cue("All 3 recordings are on the phone. You can turn the camera off.", 60, j)
         mock = get_url("http://127.0.0.1:8765/mock")
         ranges = [r for r in mock["requests"] if r.get("range")]
         checks.append(("Start: the app says how many recordings it copies", bool(new_map and start and started), (started or {}).get("text", "no cue")))
@@ -1729,7 +1732,10 @@ def t_import_fake_camera(rn: Runner):
             post("/sim/uploads", {"job": {"id": u["id"], "state": "succeeded", "map_name": "Lakehouse import"}})
         transfer("refresh")
         ready = cue("Map ready: Lakehouse import", 30, k)
-        rows_now = transfer("queue") or []
+        # The queue from the app's database file: the answer of the channel method 'queue' in the log is cut after
+        # about 1000 characters (three rows are longer), so it gave no rows.
+        time.sleep(2)
+        rows_now = queue_rows(rn.out / "import_fake_camera_db")
         checks.append(("a finished job on the server gives 'Map ready' (said, and in the queue)",
                        bool(ready) and sum(1 for r in rows_now if r.get("state") == "done") == 3,
                        f"cue={(ready or {}).get('text')} states={[r.get('state') for r in rows_now]}"))
