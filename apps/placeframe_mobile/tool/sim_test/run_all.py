@@ -1057,6 +1057,137 @@ def t_pair_device(rn: Runner):
     ], ev, (a, rn.speaker.offset()))
 
 
+REFLECTION_ERRORS = ("NoSuchMethodException", "ClassNotFoundException", "NoSuchFieldException", "NoClassDefFoundError",
+                     "NoSuchMethodError", "InstantiationException", "AbstractMethodError")
+
+
+def crash_report(pid: str) -> tuple[str, list[str]]:
+    """Android's crash log (FATAL EXCEPTION of each process) and the app's log lines that show a class or a method
+    that R8 removed (a library can catch such an error and go on without the feature)."""
+    crash = adb("logcat", "-b", "crash", "-d", timeout=60)
+    lines = adb("logcat", "-d", f"--pid={pid}", timeout=120).splitlines() if pid else []
+    return crash, [ln for ln in lines if any(x in ln for x in REFLECTION_ERRORS)]
+
+
+def started_apk(apk: Path) -> str:
+    """Installs [apk] on a clean emulator (the app's old data removed) with all permissions, and starts it."""
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("uninstall", PACKAGE, timeout=120)
+    adb("shell", "rm", "-f", "/data/local/tmp/pf_sim_apk.sha1")  # the next debug test installs its APK again
+    adb("install", "-g", str(apk), check=True, timeout=300)
+    adb("logcat", "-b", "crash", "-c")
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    return str(apk)
+
+
+def t_release_smoke(rn: Runner, sim_apk: Path, install_apk: Path | None):
+    """The release build starts and its upload queue works. Release builds go through R8, which removes and renames
+    classes; debug builds do not. A class that a library makes by name (WorkManager's Room database, a worker, a
+    service of the manifest) can be gone only in the release build, and the app then stops at the start (#512).
+    Part 1: a release APK with the simulation input (PF_SIM, PF_SIM_RELEASE) starts, signs in (the token store with
+    its encrypted preferences), lists the maps, opens Settings > Uploads, adds a small recording and uploads it to
+    the test server (the queue database, the upload job service, a token refresh, WorkManager's job poll).
+    Part 2 (--install-apk): the APK that will go on a phone starts and stays up for 20 s. Run this test before
+    each install on a phone."""
+    mb = 1 << 20
+    checks = []
+    i = rn.log.mark()
+    n = rn.log.line_count()
+    post("/sim/scenario", {"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
+    post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
+    started_apk(sim_apk)
+    first = rn.log.wait_line("PF: auto-login ok", 60, since=n) and rn.log.wait_line("PF: selected", 40, since=n)
+    time.sleep(5)
+    pid = adb("shell", "pidof", PACKAGE).strip()
+    crash, missing = crash_report(pid)
+    tdir = rn.out / "release_smoke"
+    tdir.mkdir(parents=True, exist_ok=True)
+    (tdir / "crash_at_start.txt").write_text(crash)
+    checks.append(("the release APK starts: the test user is signed in, the maps are listed, the app runs",
+                   bool(first and pid), f"first screen={bool(first)} pid={pid or 'none'}"))
+    checks.append(("no FATAL EXCEPTION at the start", "FATAL EXCEPTION" not in crash,
+                   "none" if "FATAL EXCEPTION" not in crash else crash[crash.index("FATAL EXCEPTION"):][:600]))
+
+    def command(body: dict, ev: str, timeout: float = 30) -> dict:
+        j = rn.log.mark()
+        post("/sim/command", body)
+        return rn.log.wait(j, lambda e: e["ev"] == ev, timeout) or {}
+
+    if first and pid:
+        # The Uploads screen, with the empty queue (the queue database is read).
+        nav = [rn.tap_retry("Settings", 5), rn.tap_retry("Uploads", 5)]
+        time.sleep(2)
+        empty = rn.labels("recordings")
+        checks.append(("Settings > Uploads opens and shows the empty list", bool(all(nav) and any("No recordings" in x for x in empty)),
+                       f"taps={nav} labels={empty}"))
+        # A recording of 9 MB (2 pieces), made by the app. The access token is not valid any more, so the upload
+        # job must refresh it with the refresh token from the encrypted preferences.
+        size = 9 * mb
+        blob = bytearray((k * 31 + 7) & 0xFF for k in range(size))
+        blob[4:8] = b"ftyp"
+        before = json.loads(urllib.request.urlopen(SERVER + "/sim/uploads", timeout=10).read())["refreshes"]
+        post("/sim/uploads", {"token": "sim-token-2"})
+        made = command({"op": "make_file", "name": "VID_smoke_1.insv", "size": size}, "make_file")
+        added = command({"op": "transfer", "method": "enqueue", "id": "smoke", "args": {
+            "paths": [made.get("path", "")], "target": {"new_map": True}, "server": DEFINES["PF_MAPPER_URL"],
+            "user": DEFINES["PF_USER"]}}, "transfer")
+
+        def upload() -> dict:
+            ups = json.loads(urllib.request.urlopen(SERVER + "/sim/uploads", timeout=10).read())
+            return {**next((u for u in ups["uploads"] if u["filename"] == "VID_smoke_1.insv"), {}), "refreshes": ups["refreshes"]}
+
+        end = time.time() + 120
+        while time.time() < end and not upload().get("complete"):
+            time.sleep(1)
+        u = upload()
+        checks.append(("a recording added in the release build uploads (queue database, upload job service)",
+                       bool(added.get("result") and u.get("complete") and u.get("sha256_now") == hashlib.sha256(blob).hexdigest()),
+                       f"file={made.get('path') or made.get('error')} ids={added.get('result')} err={added.get('error')} "
+                       f"complete={u.get('complete')} pieces={len(u.get('pieces', []))}"))
+        checks.append(("the upload job refreshed the token (the token store reads its encrypted preferences)",
+                       u["refreshes"] - before == 1, f"refreshes={u['refreshes'] - before}"))
+        time.sleep(4)
+        rows = command({"op": "transfer", "method": "queue", "id": "smoke-q"}, "transfer").get("result") or []
+        shown = rn.labels("VID_smoke_1")
+        jobs = adb("shell", "dumpsys", "jobscheduler", PACKAGE)
+        checks.append(("the row is in processing and the Uploads screen shows it",
+                       bool(rows and rows[0].get("state") == "processing" and shown),
+                       f"state={rows[0].get('state') if rows else None} labels={shown}"))
+        checks.append(("WorkManager has the job state poll scheduled (its database opened)",
+                       "androidx.work.impl.background.systemjob.SystemJobService" in jobs,
+                       "SystemJobService job found" if "SystemJobService" in jobs else "no WorkManager job"))
+        pid2 = adb("shell", "pidof", PACKAGE).strip()
+        crash, missing = crash_report(pid2)
+        (tdir / "crash_after_upload.txt").write_text(crash)
+        (tdir / "missing_classes.txt").write_text("\n".join(missing))
+        checks.append(("no FATAL EXCEPTION after the upload, and the app still runs with the same process",
+                       "FATAL EXCEPTION" not in crash and pid2 == pid,
+                       f"pid {pid} -> {pid2 or 'none'}" + ("" if "FATAL EXCEPTION" not in crash else " " + crash[crash.index("FATAL EXCEPTION"):][:600])))
+        checks.append(("the app's log has no class or method that is missing (removed by R8)", not missing,
+                       "none" if not missing else " | ".join(missing[:5])[:800]))
+    events = rn.log.since(i)
+
+    if install_apk is not None:
+        # The APK for the phone has no simulation input: it shows the sign-in screen. It must start and stay up.
+        started_apk(install_apk)
+        time.sleep(20)
+        pid = adb("shell", "pidof", PACKAGE).strip()
+        top = adb("shell", "dumpsys", "activity", "activities")
+        resumed = any(PACKAGE in ln for ln in top.splitlines() if "ResumedActivity" in ln)
+        crash, missing = crash_report(pid)
+        (tdir / "crash_install_apk.txt").write_text(crash)
+        checks.append((f"the APK for the phone starts and stays up for 20 s ({install_apk.name})",
+                       bool(pid and resumed and "FATAL EXCEPTION" not in crash),
+                       f"pid={pid or 'none'} resumed={resumed}" + ("" if "FATAL EXCEPTION" not in crash else " " + crash[crash.index("FATAL EXCEPTION"):][:600])))
+        checks.append(("the log of the APK for the phone has no class or method that is missing", not missing,
+                       "none" if not missing else " | ".join(missing[:5])[:800]))
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("uninstall", PACKAGE, timeout=120)  # the debug tests must not run on the release APK
+    post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
+    rn.record("release_smoke", checks, events, None, expect_speech=False,
+              extra={"sim_apk": str(sim_apk), "install_apk": str(install_apk) if install_apk else None})
+
+
 def queue_rows(tmp: Path) -> list[dict]:
     """The rows of the app's recording queue, read from its database file (no_backup/transfer.db) through run-as
     (debug builds). The channel method 'queue' is not used for this: its answer comes through the log, where a line
@@ -1323,137 +1454,6 @@ def t_upload_queue(rn: Runner):
     post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
     rn.record("upload_queue", checks, rn.log.since(i), (a, rn.speaker.offset()), expect_speech=False,
               extra={"app_running_after_kill": app_running})
-
-
-REFLECTION_ERRORS = ("NoSuchMethodException", "ClassNotFoundException", "NoSuchFieldException", "NoClassDefFoundError",
-                     "NoSuchMethodError", "InstantiationException", "AbstractMethodError")
-
-
-def crash_report(pid: str) -> tuple[str, list[str]]:
-    """Android's crash log (FATAL EXCEPTION of each process) and the app's log lines that show a class or a method
-    that R8 removed (a library can catch such an error and go on without the feature)."""
-    crash = adb("logcat", "-b", "crash", "-d", timeout=60)
-    lines = adb("logcat", "-d", f"--pid={pid}", timeout=120).splitlines() if pid else []
-    return crash, [ln for ln in lines if any(x in ln for x in REFLECTION_ERRORS)]
-
-
-def started_apk(apk: Path) -> str:
-    """Installs [apk] on a clean emulator (the app's old data removed) with all permissions, and starts it."""
-    adb("shell", "am", "force-stop", PACKAGE)
-    adb("uninstall", PACKAGE, timeout=120)
-    adb("shell", "rm", "-f", "/data/local/tmp/pf_sim_apk.sha1")  # the next debug test installs its APK again
-    adb("install", "-g", str(apk), check=True, timeout=300)
-    adb("logcat", "-b", "crash", "-c")
-    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
-    return str(apk)
-
-
-def t_release_smoke(rn: Runner, sim_apk: Path, install_apk: Path | None):
-    """The release build starts and its upload queue works. Release builds go through R8, which removes and renames
-    classes; debug builds do not. A class that a library makes by name (WorkManager's Room database, a worker, a
-    service of the manifest) can be gone only in the release build, and the app then stops at the start (#512).
-    Part 1: a release APK with the simulation input (PF_SIM, PF_SIM_RELEASE) starts, signs in (the token store with
-    its encrypted preferences), lists the maps, opens Settings > Uploads, adds a small recording and uploads it to
-    the test server (the queue database, the upload job service, a token refresh, WorkManager's job poll).
-    Part 2 (--install-apk): the APK that will go on a phone starts and stays up for 20 s. Run this test before
-    each install on a phone."""
-    mb = 1 << 20
-    checks = []
-    i = rn.log.mark()
-    n = rn.log.line_count()
-    post("/sim/scenario", {"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
-    post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
-    started_apk(sim_apk)
-    first = rn.log.wait_line("PF: auto-login ok", 60, since=n) and rn.log.wait_line("PF: selected", 40, since=n)
-    time.sleep(5)
-    pid = adb("shell", "pidof", PACKAGE).strip()
-    crash, missing = crash_report(pid)
-    tdir = rn.out / "release_smoke"
-    tdir.mkdir(parents=True, exist_ok=True)
-    (tdir / "crash_at_start.txt").write_text(crash)
-    checks.append(("the release APK starts: the test user is signed in, the maps are listed, the app runs",
-                   bool(first and pid), f"first screen={bool(first)} pid={pid or 'none'}"))
-    checks.append(("no FATAL EXCEPTION at the start", "FATAL EXCEPTION" not in crash,
-                   "none" if "FATAL EXCEPTION" not in crash else crash[crash.index("FATAL EXCEPTION"):][:600]))
-
-    def command(body: dict, ev: str, timeout: float = 30) -> dict:
-        j = rn.log.mark()
-        post("/sim/command", body)
-        return rn.log.wait(j, lambda e: e["ev"] == ev, timeout) or {}
-
-    if first and pid:
-        # The Uploads screen, with the empty queue (the queue database is read).
-        nav = [rn.tap_retry("Settings", 5), rn.tap_retry("Uploads", 5)]
-        time.sleep(2)
-        empty = rn.labels("recordings")
-        checks.append(("Settings > Uploads opens and shows the empty list", bool(all(nav) and any("No recordings" in x for x in empty)),
-                       f"taps={nav} labels={empty}"))
-        # A recording of 9 MB (2 pieces), made by the app. The access token is not valid any more, so the upload
-        # job must refresh it with the refresh token from the encrypted preferences.
-        size = 9 * mb
-        blob = bytearray((k * 31 + 7) & 0xFF for k in range(size))
-        blob[4:8] = b"ftyp"
-        before = json.loads(urllib.request.urlopen(SERVER + "/sim/uploads", timeout=10).read())["refreshes"]
-        post("/sim/uploads", {"token": "sim-token-2"})
-        made = command({"op": "make_file", "name": "VID_smoke_1.insv", "size": size}, "make_file")
-        added = command({"op": "transfer", "method": "enqueue", "id": "smoke", "args": {
-            "paths": [made.get("path", "")], "target": {"new_map": True}, "server": DEFINES["PF_MAPPER_URL"],
-            "user": DEFINES["PF_USER"]}}, "transfer")
-
-        def upload() -> dict:
-            ups = json.loads(urllib.request.urlopen(SERVER + "/sim/uploads", timeout=10).read())
-            return {**next((u for u in ups["uploads"] if u["filename"] == "VID_smoke_1.insv"), {}), "refreshes": ups["refreshes"]}
-
-        end = time.time() + 120
-        while time.time() < end and not upload().get("complete"):
-            time.sleep(1)
-        u = upload()
-        checks.append(("a recording added in the release build uploads (queue database, upload job service)",
-                       bool(added.get("result") and u.get("complete") and u.get("sha256_now") == hashlib.sha256(blob).hexdigest()),
-                       f"file={made.get('path') or made.get('error')} ids={added.get('result')} err={added.get('error')} "
-                       f"complete={u.get('complete')} pieces={len(u.get('pieces', []))}"))
-        checks.append(("the upload job refreshed the token (the token store reads its encrypted preferences)",
-                       u["refreshes"] - before == 1, f"refreshes={u['refreshes'] - before}"))
-        time.sleep(4)
-        rows = command({"op": "transfer", "method": "queue", "id": "smoke-q"}, "transfer").get("result") or []
-        shown = rn.labels("VID_smoke_1")
-        jobs = adb("shell", "dumpsys", "jobscheduler", PACKAGE)
-        checks.append(("the row is in processing and the Uploads screen shows it",
-                       bool(rows and rows[0].get("state") == "processing" and shown),
-                       f"state={rows[0].get('state') if rows else None} labels={shown}"))
-        checks.append(("WorkManager has the job state poll scheduled (its database opened)",
-                       "androidx.work.impl.background.systemjob.SystemJobService" in jobs,
-                       "SystemJobService job found" if "SystemJobService" in jobs else "no WorkManager job"))
-        pid2 = adb("shell", "pidof", PACKAGE).strip()
-        crash, missing = crash_report(pid2)
-        (tdir / "crash_after_upload.txt").write_text(crash)
-        (tdir / "missing_classes.txt").write_text("\n".join(missing))
-        checks.append(("no FATAL EXCEPTION after the upload, and the app still runs with the same process",
-                       "FATAL EXCEPTION" not in crash and pid2 == pid,
-                       f"pid {pid} -> {pid2 or 'none'}" + ("" if "FATAL EXCEPTION" not in crash else " " + crash[crash.index("FATAL EXCEPTION"):][:600])))
-        checks.append(("the app's log has no class or method that is missing (removed by R8)", not missing,
-                       "none" if not missing else " | ".join(missing[:5])[:800]))
-    events = rn.log.since(i)
-
-    if install_apk is not None:
-        # The APK for the phone has no simulation input: it shows the sign-in screen. It must start and stay up.
-        started_apk(install_apk)
-        time.sleep(20)
-        pid = adb("shell", "pidof", PACKAGE).strip()
-        top = adb("shell", "dumpsys", "activity", "activities")
-        resumed = any(PACKAGE in ln for ln in top.splitlines() if "ResumedActivity" in ln)
-        crash, missing = crash_report(pid)
-        (tdir / "crash_install_apk.txt").write_text(crash)
-        checks.append((f"the APK for the phone starts and stays up for 20 s ({install_apk.name})",
-                       bool(pid and resumed and "FATAL EXCEPTION" not in crash),
-                       f"pid={pid or 'none'} resumed={resumed}" + ("" if "FATAL EXCEPTION" not in crash else " " + crash[crash.index("FATAL EXCEPTION"):][:600])))
-        checks.append(("the log of the APK for the phone has no class or method that is missing", not missing,
-                       "none" if not missing else " | ".join(missing[:5])[:800]))
-    adb("shell", "am", "force-stop", PACKAGE)
-    adb("uninstall", PACKAGE, timeout=120)  # the debug tests must not run on the release APK
-    post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
-    rn.record("release_smoke", checks, events, None, expect_speech=False,
-              extra={"sim_apk": str(sim_apk), "install_apk": str(install_apk) if install_apk else None})
 
 
 TESTS = ["startup", "session", "where_am_i", "menus_keep_tracking", "voice_help", "poi_list", "stt_room", "stt_poi", "stt_stairs",
