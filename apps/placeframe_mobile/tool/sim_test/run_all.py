@@ -31,6 +31,7 @@ import json
 import math
 import os
 import re
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -1056,6 +1057,181 @@ def t_pair_device(rn: Runner):
     ], ev, (a, rn.speaker.offset()))
 
 
+REFLECTION_ERRORS = ("NoSuchMethodException", "ClassNotFoundException", "NoSuchFieldException", "NoClassDefFoundError",
+                     "NoSuchMethodError", "InstantiationException", "AbstractMethodError")
+
+
+def crash_report(pid: str) -> tuple[str, list[str]]:
+    """Android's crash log (FATAL EXCEPTION of each process) and the app's log lines that show a class or a method
+    that R8 removed (a library can catch such an error and go on without the feature)."""
+    crash = adb("logcat", "-b", "crash", "-d", timeout=60)
+    lines = adb("logcat", "-d", f"--pid={pid}", timeout=120).splitlines() if pid else []
+    return crash, [ln for ln in lines if any(x in ln for x in REFLECTION_ERRORS)]
+
+
+def started_apk(apk: Path) -> str:
+    """Installs [apk] on a clean emulator (the app's old data removed) with all permissions, and starts it."""
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("uninstall", PACKAGE, timeout=120)
+    adb("shell", "rm", "-f", "/data/local/tmp/pf_sim_apk.sha1")  # the next debug test installs its APK again
+    adb("install", "-g", str(apk), check=True, timeout=300)
+    adb("logcat", "-b", "crash", "-c")
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    return str(apk)
+
+
+def t_release_smoke(rn: Runner, sim_apk: Path, install_apk: Path | None):
+    """The release build starts and its upload queue works. Release builds go through R8, which removes and renames
+    classes; debug builds do not. A class that a library makes by name (WorkManager's Room database, a worker, a
+    service of the manifest) can be gone only in the release build, and the app then stops at the start (#512).
+    Part 1: a release APK with the simulation input (PF_SIM, PF_SIM_RELEASE) starts, signs in (the token store with
+    its encrypted preferences), lists the maps, opens Settings > Uploads, adds a small recording and uploads it to
+    the test server (the queue database, the upload job service, a token refresh, WorkManager's job poll).
+    Part 2 (--install-apk): the APK that will go on a phone starts and stays up for 20 s. Run this test before
+    each install on a phone."""
+    mb = 1 << 20
+    checks = []
+    i = rn.log.mark()
+    n = rn.log.line_count()
+    post("/sim/scenario", {"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
+    post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
+    started_apk(sim_apk)
+    first = rn.log.wait_line("PF: auto-login ok", 60, since=n) and rn.log.wait_line("PF: selected", 40, since=n)
+    time.sleep(5)
+    pid = adb("shell", "pidof", PACKAGE).strip()
+    crash, missing = crash_report(pid)
+    tdir = rn.out / "release_smoke"
+    tdir.mkdir(parents=True, exist_ok=True)
+    (tdir / "crash_at_start.txt").write_text(crash)
+    checks.append(("the release APK starts: the test user is signed in, the maps are listed, the app runs",
+                   bool(first and pid), f"first screen={bool(first)} pid={pid or 'none'}"))
+    checks.append(("no FATAL EXCEPTION at the start", "FATAL EXCEPTION" not in crash,
+                   "none" if "FATAL EXCEPTION" not in crash else crash[crash.index("FATAL EXCEPTION"):][:600]))
+
+    def command(body: dict, ev: str, timeout: float = 30) -> dict:
+        j = rn.log.mark()
+        post("/sim/command", body)
+        return rn.log.wait(j, lambda e: e["ev"] == ev, timeout) or {}
+
+    if first and pid:
+        # The Uploads screen, with the empty queue (the queue database is read).
+        nav = [rn.tap_retry("Settings", 5), rn.tap_retry("Uploads", 5)]
+        time.sleep(2)
+        empty = rn.labels("recordings")
+        checks.append(("Settings > Uploads opens and shows the empty list", bool(all(nav) and any("No recordings" in x for x in empty)),
+                       f"taps={nav} labels={empty}"))
+        # A recording of 9 MB (2 pieces), made by the app. The access token is not valid any more, so the upload
+        # job must refresh it with the refresh token from the encrypted preferences.
+        size = 9 * mb
+        blob = bytearray((k * 31 + 7) & 0xFF for k in range(size))
+        blob[4:8] = b"ftyp"
+        before = json.loads(urllib.request.urlopen(SERVER + "/sim/uploads", timeout=10).read())["refreshes"]
+        post("/sim/uploads", {"token": "sim-token-2"})
+        made = command({"op": "make_file", "name": "VID_smoke_1.insv", "size": size}, "make_file")
+        added = command({"op": "transfer", "method": "enqueue", "id": "smoke", "args": {
+            "paths": [made.get("path", "")], "target": {"new_map": True}, "server": DEFINES["PF_MAPPER_URL"],
+            "user": DEFINES["PF_USER"]}}, "transfer")
+
+        def upload() -> dict:
+            ups = json.loads(urllib.request.urlopen(SERVER + "/sim/uploads", timeout=10).read())
+            return {**next((u for u in ups["uploads"] if u["filename"] == "VID_smoke_1.insv"), {}), "refreshes": ups["refreshes"]}
+
+        end = time.time() + 120
+        while time.time() < end and not upload().get("complete"):
+            time.sleep(1)
+        u = upload()
+        checks.append(("a recording added in the release build uploads (queue database, upload job service)",
+                       bool(added.get("result") and u.get("complete") and u.get("sha256_now") == hashlib.sha256(blob).hexdigest()),
+                       f"file={made.get('path') or made.get('error')} ids={added.get('result')} err={added.get('error')} "
+                       f"complete={u.get('complete')} pieces={len(u.get('pieces', []))}"))
+        checks.append(("the upload job refreshed the token (the token store reads its encrypted preferences)",
+                       u["refreshes"] - before == 1, f"refreshes={u['refreshes'] - before}"))
+        time.sleep(4)
+        rows = command({"op": "transfer", "method": "queue", "id": "smoke-q"}, "transfer").get("result") or []
+        shown = rn.labels("VID_smoke_1")
+        jobs = adb("shell", "dumpsys", "jobscheduler", PACKAGE)
+        checks.append(("the row is in processing and the Uploads screen shows it",
+                       bool(rows and rows[0].get("state") == "processing" and shown),
+                       f"state={rows[0].get('state') if rows else None} labels={shown}"))
+        checks.append(("WorkManager has the job state poll scheduled (its database opened)",
+                       "androidx.work.impl.background.systemjob.SystemJobService" in jobs,
+                       "SystemJobService job found" if "SystemJobService" in jobs else "no WorkManager job"))
+        pid2 = adb("shell", "pidof", PACKAGE).strip()
+        crash, missing = crash_report(pid2)
+        (tdir / "crash_after_upload.txt").write_text(crash)
+        (tdir / "missing_classes.txt").write_text("\n".join(missing))
+        checks.append(("no FATAL EXCEPTION after the upload, and the app still runs with the same process",
+                       "FATAL EXCEPTION" not in crash and pid2 == pid,
+                       f"pid {pid} -> {pid2 or 'none'}" + ("" if "FATAL EXCEPTION" not in crash else " " + crash[crash.index("FATAL EXCEPTION"):][:600])))
+        checks.append(("the app's log has no class or method that is missing (removed by R8)", not missing,
+                       "none" if not missing else " | ".join(missing[:5])[:800]))
+    events = rn.log.since(i)
+
+    if install_apk is not None:
+        # The APK for the phone has no simulation input: it shows the sign-in screen. It must start and stay up.
+        started_apk(install_apk)
+        time.sleep(20)
+        pid = adb("shell", "pidof", PACKAGE).strip()
+        top = adb("shell", "dumpsys", "activity", "activities")
+        resumed = any(PACKAGE in ln for ln in top.splitlines() if "ResumedActivity" in ln)
+        crash, missing = crash_report(pid)
+        (tdir / "crash_install_apk.txt").write_text(crash)
+        checks.append((f"the APK for the phone starts and stays up for 20 s ({install_apk.name})",
+                       bool(pid and resumed and "FATAL EXCEPTION" not in crash),
+                       f"pid={pid or 'none'} resumed={resumed}" + ("" if "FATAL EXCEPTION" not in crash else " " + crash[crash.index("FATAL EXCEPTION"):][:600])))
+        checks.append(("the log of the APK for the phone has no class or method that is missing", not missing,
+                       "none" if not missing else " | ".join(missing[:5])[:800]))
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("uninstall", PACKAGE, timeout=120)  # the debug tests must not run on the release APK
+    post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
+    rn.record("release_smoke", checks, events, None, expect_speech=False,
+              extra={"sim_apk": str(sim_apk), "install_apk": str(install_apk) if install_apk else None})
+
+
+def queue_rows(tmp: Path) -> list[dict]:
+    """The rows of the app's recording queue, read from its database file (no_backup/transfer.db) through run-as
+    (debug builds). The channel method 'queue' is not used for this: its answer comes through the log, where a line
+    is cut after about 1000 characters (two rows are longer), and the test command needs the network (no answer in
+    airplane mode)."""
+    tmp.mkdir(parents=True, exist_ok=True)
+    for _ in range(4):
+        for suffix in ("", "-wal"):
+            r = subprocess.run([ADB, "-s", SERIAL, "exec-out", f"run-as {PACKAGE} cat no_backup/transfer.db{suffix}"],
+                               capture_output=True, timeout=30)
+            (tmp / f"transfer.db{suffix}").write_bytes(r.stdout if r.returncode == 0 else b"")
+        (tmp / "transfer.db-shm").unlink(missing_ok=True)
+        try:
+            con = sqlite3.connect(tmp / "transfer.db")
+            con.row_factory = sqlite3.Row
+            rows = [dict(r) for r in con.execute("SELECT * FROM transfer ORDER BY id")]
+            con.close()
+            return rows
+        except sqlite3.Error:  # the app wrote between the two copies: read again
+            time.sleep(0.5)
+    return []
+
+
+def default_network_metered() -> bool | None:
+    """True when the phone's default network is metered (Android's connectivity service); None: no network.
+    In the emulator, mobile data is metered and the Wi-Fi is not."""
+    text = adb("shell", "dumpsys", "connectivity", timeout=60)
+    m = re.search(r"Active default network: (\d+)", text)
+    if not m:
+        return None
+    line = next((ln for ln in text.splitlines() if "NetworkAgentInfo{" in ln and f"network{{{m.group(1)}}}" in ln), None)
+    return None if line is None else "IS_UNMETERED" not in line
+
+
+def set_wifi(on: bool) -> bool | None:
+    """Wi-Fi on or off; with it off the emulator has mobile data only. Waits until Android's default network is the
+    new one (Wi-Fi needs about 10 s to connect) and returns if that network is metered."""
+    adb("shell", "svc", "wifi", "enable" if on else "disable")
+    end = time.time() + 45
+    while time.time() < end and default_network_metered() is on:
+        time.sleep(1)
+    return default_network_metered()
+
+
 def t_upload_queue(rn: Runner):
     """The recording upload queue: a file in the app's storage is added by the test command (no camera), uploads to
     the test server in pieces, continues after a process kill and after airplane mode, waits on a metered network
@@ -1106,14 +1282,17 @@ def t_upload_queue(rn: Runner):
         return False
 
     def row(name: str) -> dict:
-        rows, _ = transfer("queue")
-        return next((r for r in rows or [] if r["name"] == name), {})
+        return next((r for r in queue_rows(rn.out / "upload_queue_db") if r["name"] == name), {})
 
     def has_copy(name: str) -> bool:
         return name in adb("shell", f"run-as {PACKAGE} ls no_backup/imports")
 
     checks = []
     unsupported, _ = transfer("unsupported")
+    # The emulator's Android keeps its state between runs. A job that Android runs again after a process kill is under
+    # the app's job quota, and many test runs use it up: then that job waits until the app is open. Start with a
+    # full quota, as a phone with normal use has.
+    adb("shell", "cmd", "jobscheduler", "reset-execution-quota", PACKAGE)
     # 1. A plain upload: 20 MB is 3 pieces of 8 MB.
     sha1 = make("VID_sim_1.insv", 20 * mb)
     ids, err = enqueue("VID_sim_1.insv")
@@ -1128,7 +1307,7 @@ def t_upload_queue(rn: Runner):
                    u1.get("sha256_now") == sha1 and u1.get("sha256") == sha1 and u1.get("client") == "app",
                    f"client={u1.get('client')} sha_ok={u1.get('sha256_ok')}"))
     checks.append(("the row is in processing and the copy on the phone is deleted",
-                   r1.get("state") == "processing" and not has_copy("VID_sim_1.insv"), f"state={r1.get('state')} has_copy={r1.get('has_copy')}"))
+                   r1.get("state") == "processing" and not has_copy("VID_sim_1.insv"), f"state={r1.get('state')} local_path={r1.get('local_path')}"))
     said_up = rn.log.wait(i, lambda e: e["ev"] == "cue" and e.get("text", "").startswith("Uploaded: VID_sim_1.insv"), 10)
     checks.append(("the app says 'Uploaded' (the app is open)", bool(said_up), said_up["text"] if said_up else "no cue"))
 
@@ -1142,6 +1321,8 @@ def t_upload_queue(rn: Runner):
     at_kill = upload("VID_sim_2.insv").get("offset", 0)
     time.sleep(3)
     dead = adb("shell", "pidof", PACKAGE).strip() != pid
+    wait_for(lambda: upload("VID_sim_2.insv").get("offset", 0) > at_kill + 8 * mb, 30)
+    (rn.out / "upload_queue_jobscheduler_after_kill.txt").write_text(adb("shell", "dumpsys", "jobscheduler", PACKAGE))
     done2 = wait_for(lambda: upload("VID_sim_2.insv").get("complete"), 300, 2)
     u2 = upload("VID_sim_2.insv")
     offsets = [p[0] for p in u2.get("pieces", [])]
@@ -1170,28 +1351,69 @@ def t_upload_queue(rn: Runner):
     adb("shell", "cmd", "connectivity", "airplane-mode", "disable")
     done3 = wait_for(lambda: upload("VID_sim_3.insv").get("complete"), 300, 2)
     u3 = upload("VID_sim_3.insv")
-    checks.append(("airplane mode stops the upload (the row waits, no failure); it continues when the network is back",
-                   bool(off_a == off_b and r3.get("state") in ("uploading", "upload_waiting") and done3 and u3.get("sha256_now") == sha3),
-                   f"offset {off_a // mb} MB = {off_b // mb} MB, state {r3.get('state')}, complete={done3}"))
+    time.sleep(2)
+    r3_end = row("VID_sim_3.insv")
+    errors3 = [e["text"] for e in rn.log.since(j) if e["ev"] == "cue" and "VID_sim_3" in e.get("text", "")
+               and not e["text"].startswith("Uploaded")]
+    checks.append(("airplane mode stops the upload: the row waits for the network, with no retry count and no error speech",
+                   bool(16 * mb <= off_a == off_b < 80 * mb and r3.get("state") == "upload_waiting"
+                        and r3.get("error_code") == "no_network" and r3.get("retries") == 0 and not errors3),
+                   f"offset {off_a // mb} MB = {off_b // mb} MB, state={r3.get('state')} code={r3.get('error_code')} "
+                   f"retries={r3.get('retries')} spoken={errors3}"))
+    checks.append(("the upload continues by itself when the network is back",
+                   bool(done3 and u3.get("sha256_now") == sha3 and r3_end.get("state") == "processing" and r3_end.get("retries") == 0),
+                   f"complete={done3} state={r3_end.get('state')} retries={r3_end.get('retries')}"))
 
-    # 4. A metered network (mobile data only): the upload waits; with the setting it goes on mobile data.
-    post("/sim/uploads", {"delay_ms": 300})
-    adb("shell", "svc", "wifi", "disable")
-    time.sleep(8)
-    make("VID_sim_4.insv", 20 * mb)
+    # 4. A metered network (Wi-Fi off: mobile data only). Android stops the upload job, and the row waits for Wi-Fi
+    # with no retry count.
+    post("/sim/uploads", {"delay_ms": 1500})
+    sha4 = make("VID_sim_4.insv", 80 * mb)
     enqueue("VID_sim_4.insv")
-    time.sleep(20)
-    waits = not upload("VID_sim_4.insv").get("offset")
+    wait_for(lambda: upload("VID_sim_4.insv").get("offset", 0) >= 16 * mb, 90)
+    metered = set_wifi(False)
+    time.sleep(8)
+    off_a = upload("VID_sim_4.insv").get("offset", 0)
+    time.sleep(8)
+    off_b = upload("VID_sim_4.insv").get("offset", 0)
     r4 = row("VID_sim_4.insv")
     job = adb("shell", "dumpsys", "jobscheduler", PACKAGE)
+    (rn.out / "upload_queue_jobscheduler_mobile_data.txt").write_text(job)
+    checks.append(("Wi-Fi goes away in the middle of an upload (mobile data only): the row waits for Wi-Fi, with no retry count",
+                   bool(metered and 16 * mb <= off_a == off_b < 80 * mb and r4.get("state") == "upload_waiting"
+                        and r4.get("error_code") == "no_network" and r4.get("retries") == 0),
+                   f"network metered={metered} offset {off_a // mb} MB = {off_b // mb} MB state={r4.get('state')} "
+                   f"code={r4.get('error_code')} retries={r4.get('retries')} job_unmetered={'UNMETERED' in job or 'NOT_METERED' in job}"))
+    # A recording that is added on mobile data does not start.
+    post("/sim/uploads", {"delay_ms": 300})
+    make("VID_sim_4b.insv", 20 * mb)
+    enqueue("VID_sim_4b.insv")
+    time.sleep(20)
+    r4b = row("VID_sim_4b.insv")
+    waits = not upload("VID_sim_4.insv").get("complete") and not upload("VID_sim_4b.insv").get("offset")
+    checks.append(("on mobile data a new recording waits (Wi-Fi only by default)",
+                   bool(metered and waits and r4b.get("state") == "copied" and r4b.get("retries") == 0),
+                   f"network metered={metered} offset={upload('VID_sim_4b.insv').get('offset')} state={r4b.get('state')}"))
+    # Wi-Fi again: the two uploads continue by themselves.
+    unmetered = set_wifi(True) is False
+    done4 = wait_for(lambda: upload("VID_sim_4.insv").get("complete") and upload("VID_sim_4b.insv").get("complete"), 300, 2)
+    u4 = upload("VID_sim_4.insv")
+    offsets4 = [p[0] for p in u4.get("pieces", [])]
+    checks.append(("on Wi-Fi the uploads continue by themselves, from the server's offset",
+                   bool(unmetered and done4 and u4.get("sha256_now") == sha4 and len(offsets4) == len(set(offsets4)) == 10),
+                   f"network metered={not unmetered} complete={bool(done4)} pieces={len(offsets4)}"))
+    # With the setting 'Upload recordings on mobile data' the upload uses mobile data.
+    metered = set_wifi(False)
+    make("VID_sim_4c.insv", 20 * mb)
+    enqueue("VID_sim_4c.insv")
+    time.sleep(15)
+    held = not upload("VID_sim_4c.insv").get("offset")
     _, serr = transfer("settings", {"allow_metered": True})
-    done4 = wait_for(lambda: upload("VID_sim_4.insv").get("complete"), 120, 2)
-    checks.append(("on mobile data the upload waits (Wi-Fi only by default)", bool(waits and r4.get("state") == "copied"),
-                   f"offset={upload('VID_sim_4.insv').get('offset')} state={r4.get('state')} job_unmetered={'UNMETERED' in job or 'NOT_METERED' in job}"))
-    checks.append(("with 'Upload recordings on mobile data' it uploads on mobile data", bool(done4), f"complete={done4} err={serr}"))
+    done4c = wait_for(lambda: upload("VID_sim_4c.insv").get("complete"), 120, 2)
+    checks.append(("with 'Upload recordings on mobile data' it uploads on mobile data",
+                   bool(metered and held and done4c), f"network metered={metered} waited before={held} complete={done4c} err={serr}"))
     transfer("settings", {"allow_metered": False})
-    adb("shell", "svc", "wifi", "enable")
-    time.sleep(10)
+    set_wifi(True)
+    time.sleep(5)
 
     # 5. The access token is not valid any more (401): one refresh, then the upload goes on.
     before = uploads()["refreshes"]
@@ -1220,6 +1442,17 @@ def t_upload_queue(rn: Runner):
     checks.append(("one notification and one spoken line 'Sign in again to continue the upload'",
                    bool(said and len(lines) == 1 and notes.count("Sign in again to continue the upload") >= 1),
                    f"cues={len(lines)} in notifications={notes.count('Sign in again to continue the upload')}"))
+    # 7. The user signs in again (the app starts again and signs the test user in): the row continues by itself.
+    post("/sim/uploads", {"refuse_refresh": False})
+    n = rn.log.line_count()
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    rn.log.wait_line("PF: auto-login ok", 40, since=n)
+    done6 = wait_for(lambda: upload("VID_sim_6.insv").get("complete"), 120, 2)
+    time.sleep(2)
+    r6b = row("VID_sim_6.insv")
+    checks.append(("after the sign-in the row continues by itself", bool(done6 and r6b.get("state") == "processing"),
+                   f"complete={done6} state={r6b.get('state')} code={r6b.get('error_code')}"))
     public = adb("shell", "ls", "-R", f"/sdcard/Android/data/{PACKAGE}", "/sdcard/Download", "/sdcard/DCIM")
     checks.append(("no copy of a recording is in a public folder", "VID_sim_" not in public, "none" if "VID_sim_" not in public else public[-300:]))
     post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
@@ -1398,10 +1631,13 @@ def get_url(url: str) -> dict:
 TESTS = ["startup", "session", "where_am_i", "menus_keep_tracking", "voice_help", "poi_list", "stt_room", "stt_poi", "stt_stairs",
          "stt_late", "feedback", "feedback_only", "feedback_form", "pair_device", "upload_queue", "import_fake_camera", "map_loading",
          "walked_lakehouse",
-         "walked_fairhills_stairs"]
+         "walked_fairhills_stairs", "release_smoke"]
+# The release APK with the simulation input, for the test release_smoke only. It is kept apart from Flutter's output
+# folder, so nobody installs it on a phone as "the release APK".
+SIM_RELEASE_APK = APP / "build" / "pf_sim" / "app-release-sim.apk"
 
 
-def run_tests(rn: Runner, log: Log, only: set[str] | None):
+def run_tests(rn: Runner, log: Log, only: set[str] | None, install_apk: Path | None = None):
     def want(n):
         return only is None or n in only
 
@@ -1436,6 +1672,8 @@ def run_tests(rn: Runner, log: Log, only: set[str] | None):
                                                      "fairhills_2026-11-17_bc5550", FAIRHILLS, 31.0, 48.6,
                                                      _goal("fairhills_2026-11-17_bc5550", 2),
                                                      _offline("fairhills_2026-11-17_bc5550", 2), stairs=True)),
+        # The last test: it replaces the debug APK on the emulator with the release APK.
+        ("release_smoke", lambda: t_release_smoke(rn, SIM_RELEASE_APK, install_apk)),
     ]
     for n, f in steps:
         if not want(n):
@@ -1503,6 +1741,7 @@ def main() -> int:
     ap.add_argument("--no-build", action="store_true", help="use the APK already built")
     ap.add_argument("--keep-emulator", action="store_true", help="leave the emulator running at the end")
     ap.add_argument("--only", help="comma-separated: " + ",".join(TESTS))
+    ap.add_argument("--install-apk", type=Path, help="release_smoke: the APK that will go on a phone; it must start too")
     ap.add_argument("--out", type=Path)
     a = ap.parse_args()
     under_heavy([str(Path(__file__).resolve()), *sys.argv[1:]])
@@ -1512,11 +1751,27 @@ def main() -> int:
     apk = APP / "build" / "app" / "outputs" / "flutter-apk" / "app-debug.apk"
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=APP, capture_output=True, text=True).stdout.strip()
     env = dict(os.environ, JAVA_HOME=str(HOME / "sdk" / "jdk"), ANDROID_HOME=str(SDK))
-    if not a.no_build:
+    only = set(a.only.split(",")) if a.only else None
+    if only and only - set(TESTS):
+        ap.error(f"unknown test: {', '.join(sorted(only - set(TESTS)))}")
+    if a.install_apk and not a.install_apk.is_file():
+        ap.error(f"no such APK: {a.install_apk}")
+    defs = [f"--dart-define={k}={v}" for k, v in DEFINES.items()]
+    if not a.no_build and only != {"release_smoke"}:
         print("building the debug APK with the simulation input ...", flush=True)
-        defs = [f"--dart-define={k}={v}" for k, v in DEFINES.items()]
         subprocess.run([FLUTTER, "build", "apk", "--debug", *defs], cwd=APP, check=True, env=env,
                        stdout=(out / "build.log").open("w"), stderr=subprocess.STDOUT)
+    if not a.no_build and (only is None or "release_smoke" in only):
+        # The same Gradle and R8 settings as the APK for a phone. Different: the Dart defines, and plain HTTP is
+        # allowed (the test server has no HTTPS; a release build refuses plain HTTP).
+        print("building the release APK with the simulation input ...", flush=True)
+        made = APP / "build" / "app" / "outputs" / "flutter-apk" / "app-release.apk"
+        subprocess.run([FLUTTER, "build", "apk", "--release", *defs, "--dart-define=PF_SIM_RELEASE=true",
+                        "--android-project-arg=pf_sim_cleartext=true"], cwd=APP,
+                       check=True, env=env, stdout=(out / "build_release.log").open("w"), stderr=subprocess.STDOUT)
+        SIM_RELEASE_APK.parent.mkdir(parents=True, exist_ok=True)
+        made.replace(SIM_RELEASE_APK)
+        made.with_name(made.name + ".sha1").unlink(missing_ok=True)
     srv = sim_server.serve(SERVER_PORT, out / "requests.jsonl")
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     print("starting the emulator ...", flush=True)
@@ -1524,7 +1779,8 @@ def main() -> int:
     log = None
     try:
         time.sleep(20)  # booted, but the system services are still starting (2 GB guest)
-        install_apk(apk)
+        if only != {"release_smoke"}:
+            install_apk(apk)
         for cmd in (["settings", "put", "system", "screen_off_timeout", "1800000"], ["svc", "power", "stayon", "true"],
                     ["input", "keyevent", "KEYCODE_WAKEUP"], ["wm", "dismiss-keyguard"],
                     ["cmd", "media_session", "volume", "--stream", "3", "--set", "15"]):
@@ -1534,13 +1790,13 @@ def main() -> int:
                 print("slow: adb shell", *cmd, flush=True)
         log = Log(out / "logcat.txt")
         rn = Runner(out, log)
-        run_tests(rn, log, set(a.only.split(",")) if a.only else None)
+        run_tests(rn, log, only, a.install_apk.resolve() if a.install_apk else None)
         log.close()
         log = None
         if not a.keep_emulator:
             stop_emulator()
         rn.transcribe_all()
-        meta = {"started": started, "apk": str(apk), "commit": commit, "serial": SERIAL,
+        meta = {"started": started, "apk": str(SIM_RELEASE_APK if only == {"release_smoke"} else apk), "commit": commit, "serial": SERIAL,
                 "image": "system-images;android-34;google_apis_playstore;x86_64"}
         write_report(out, rn.results, meta)
         print()

@@ -30,6 +30,9 @@ void main() {
     expect(s(row('uploading', uploaded: 640)), 'Uploading, 64 percent');
     expect(s(row('upload_waiting', uploaded: 500, code: 'network', text: 'No connection to the server.')),
         'Waits for the connection, 50 percent uploaded');
+    expect(s(row('upload_waiting', uploaded: 500, code: 'no_network')), 'Waits for Wi-Fi, 50 percent uploaded');
+    expect(s(row('upload_waiting', uploaded: 500, code: 'no_network'), metered: true),
+        'Waits for the network, 50 percent uploaded');
     expect(s(row('upload_waiting', code: 'server_busy', text: 'the server is short of disk space')),
         'Waits for the server: the server is short of disk space');
     expect(s(row('upload_waiting', code: 'sign_in')), 'Sign in again to continue the upload');

@@ -25,6 +25,8 @@ class Uploader(
     private val now: () -> Long = System::currentTimeMillis,
     private val random: () -> Double = Math::random,
     private val pieceSize: Int = UploadClient.PIECE,
+    // False when the network that the upload uses is not there (airplane mode, Wi-Fi off, out of range).
+    private val online: () -> Boolean = { true },
 ) {
     private enum class RowEnd { DONE, AGAIN, FAILED, STOPPED, SIGN_IN }
 
@@ -48,10 +50,14 @@ class Uploader(
             } catch (e: SignInNeeded) {
                 RowEnd.SIGN_IN
             } catch (e: IOException) {
-                transient(row.id, "No connection to the server.")
+                // No network is a normal wait, not an error of the server or the connection: no retry count.
+                if (stop() || !online()) RowEnd.STOPPED else transient(row.id, "No connection to the server.")
             }
             when (end) {
-                RowEnd.STOPPED -> return QueueEnd.STOPPED
+                RowEnd.STOPPED -> {
+                    if (!online()) waitForNetwork(row.id)
+                    return QueueEnd.STOPPED
+                }
                 RowEnd.SIGN_IN -> {
                     waitForSignIn(db, server, user)
                     return QueueEnd.SIGN_IN
@@ -218,6 +224,12 @@ class Uploader(
     private fun hold(id: Long, code: String, text: String, ms: Long): RowEnd {
         db.move(id, listOf(St.UPLOADING), St.UPLOAD_WAITING) { error(code, text); nextTryMs(now() + ms) }
         return RowEnd.AGAIN
+    }
+
+    // The network is gone in the middle of the upload. The row waits and continues by itself from the server's
+    // offset when the job runs again. The retry count and the retry time do not change.
+    private fun waitForNetwork(id: Long) {
+        db.move(id, listOf(St.UPLOADING), St.UPLOAD_WAITING) { error(Err.NO_NETWORK, "The phone has no network for the upload.") }
     }
 
     private fun transient(id: Long, text: String): RowEnd {
