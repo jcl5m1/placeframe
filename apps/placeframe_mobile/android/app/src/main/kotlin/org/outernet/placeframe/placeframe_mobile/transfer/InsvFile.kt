@@ -129,12 +129,12 @@ object InsvTrailer {
         if (start < 0) return null
         var pos = end - 72
         var index: Pair<Long, Int>? = null
-        repeat(MAX_STEPS) {
-            if (pos - 6 < start) return@repeat
+        for (step in 0 until MAX_STEPS) {
+            if (pos - 6 < start) break
             val h = le(f.read(pos - 6, 6))
             val id = h.get(1).toInt() and 0xff
             val size = h.getInt(2).toLong() and 0xffffffffL
-            if (size == 0L || size > pos - 6 - start) return@repeat
+            if (size == 0L || size > pos - 6 - start) break
             val at = pos - 6 - size
             if (id == INFO) return if (size <= MAX_INFO) f.read(at, size.toInt()) else null
             if (id == 0 && index == null && size <= MAX_INFO) index = at to size.toInt()
