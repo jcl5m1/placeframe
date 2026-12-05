@@ -125,10 +125,11 @@ object UploadScheduler {
         }
     }
 
-    // No row can upload any more (or the network rule changed): no watchdog.
-    fun unwatch(context: Context) {
+    // No row can upload any more (or the network rule changed): no watchdog. [running]: the job of the caller,
+    // which ends by itself (a cancel of a running job is a stop by Android).
+    fun unwatch(context: Context, running: Int? = null) {
         val js = context.getSystemService(JobScheduler::class.java)
-        WATCH_IDS.forEach(js::cancel)
+        WATCH_IDS.filter { it != running }.forEach(js::cancel)
     }
 }
 
@@ -282,11 +283,11 @@ class UploadJobService : JobService() {
         when (end) {
             QueueEnd.SIGN_IN -> {
                 Transfers.signInNeeded()
-                UploadScheduler.unwatch(this)
+                UploadScheduler.unwatch(this, params.jobId)
                 jobFinished(params, false)
             }
             QueueEnd.EMPTY -> {
-                UploadScheduler.unwatch(this)
+                UploadScheduler.unwatch(this, params.jobId)
                 jobFinished(params, false)
                 // A row that came at the same moment as the end of the job.
                 if (db.nextUpload(server, user) != null) UploadScheduler.ensure(this, restart = true)
