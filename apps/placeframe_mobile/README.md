@@ -184,7 +184,7 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
     "Found: X5. Connecting.", then "Connected to the X5. Battery 80 percent. 5 recordings, 3 are new. 3 selected,
     14.8 gigabytes." Before each Android system dialog the app says what comes and which button to choose
     ("Android now asks to connect to the camera. Choose Connect."), and the dialog opens only after the line is
-    said. The button **Use a cable or a card** is shown and says "not in this build" until #515.
+    said. The button **Use a cable or a card** starts the cable source (see **Cable or card** below).
   - **The list**: newest first. Each recording is one sentence for TalkBack: "Today 14:05, 12 minutes, 6.2
     gigabytes, new, selected." The states are **New**, **Copying to this phone**, **Copy not complete**, **On
     this phone**, **Uploading**, **Uploaded**, **Map ready** and **Not supported yet** (a recording that the
@@ -226,6 +226,57 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
     controls on `POST /mock`). Debug builds have the source `fake` (`FakeCameraSource`, default address
     `http://10.0.2.2:8765`, or `--dart-define=PF_FAKE_CAMERA=http://host:port`); the screen uses it only in a
     `PF_SIM` build or with that define. Release builds do not have it.
+  - **Cable or card** (work item #515, `transfer/SafCameraSource.kt`, source id `saf`): the camera as a USB drive,
+    a card in a card reader, or a folder on the phone, read through Android's folder picker (Storage Access
+    Framework). It needs no camera SDK.
+    - **The flow.** The app says "Turn the camera on and connect it to the phone with the cable. Searching for the
+      camera's drive." When Android has mounted a removable drive: "Found: (the drive's name). Connecting.", then
+      "Android now shows a folder list. Choose the camera's drive, then choose Use this folder, then choose Allow.
+      If the list shows the camera's drive already, choose Use this folder at once." The picker opens only after
+      the line is said, at the drive when Android can do that. The app keeps the read permission of the chosen
+      folder: the next import of the same card opens no picker. Then: "Connected to the X5. 5 recordings, 3 are
+      new. 3 selected, 14.8 gigabytes." (The model is read from the newest recording; a drive without it is "the
+      camera drive", a folder of the phone is "the folder (name)". The battery is not known.)
+    - **No drive.** When the screen opens by itself and the phone sees no drive, no picker opens: the app says "The
+      phone does not see the camera as a drive. Turn the camera on and connect the cable again. If the camera's
+      screen asks for a USB mode, choose File Transfer. Then choose Use a cable or a card." The button waits 10 s
+      for a drive and then opens the picker with its own line (so a folder on the phone can be chosen).
+      "File Transfer" is the mode name in the Insta360 manual for the X5 and X4, which says that the first cable
+      connection starts this mode and that the camera keeps the last mode. That the camera asks on its screen,
+      and what the X3 shows, are inferences until the test with the real cameras (#517).
+    - **Files of one recording on an Insta360 card (X3, X5).** `DCIM/Camera01/VID_<date>_<time>_00_<number>.insv`
+      is the recording: one file (on the X5 with two video tracks, one for each lens). `LRV_<date>_<time>_.._<number>.lrv`
+      is a small copy of it: the app uses it only for the row's picture, and matches it by date, time and number.
+      `IMG_*.insp` are photos: not listed. A recording of two files (`_00_` and `_10_`, older cameras and some
+      modes) is one row, "Not supported yet".
+    - **Where the app looks.** In the chosen folder, and: when it has a `DCIM` folder, in `DCIM` and in each folder
+      of `DCIM`; else in each folder of the chosen folder. Thus the drive, `DCIM`, `Camera01` and a plain folder
+      of recordings all work. A chosen folder with no `.insv` file is refused ("This folder has no Insta360
+      recordings.") and not kept.
+    - **Time, length, model.** The time of a recording is the time in its file name (`VID_YYYYMMDD_HHMMSS`, read as
+      the phone's local time), so it is the same in each list; the server's upload fingerprint needs that. A file
+      with another name uses the drive's file time. The length comes from the MP4 header (`moov` > `mvhd`) and the
+      model from the Insta360 data block at the file's end (`transfer/InsvFile.kt`): a few small reads for each
+      file, one time for each file name and size.
+    - **One file at a time.** The camera in USB drive mode fails on parallel reads. `open()` closes the stream of
+      the call before; while a recording is copied, the source reads no header and no picture, and the list is
+      the last list.
+    - **Resume.** `open(path, offset)` seeks to the offset. A drive that Android gives as a stream with no random
+      access starts the file again (`Opened.offset` is 0).
+    - **The drive goes away in the middle of a copy.** The source waits up to 60 s for the drive (the app says
+      "The camera's drive is not connected. Connect the cable again. The copy then continues by itself.") and
+      continues from the bytes on the phone ("The camera's drive is connected again. The copy continues."). After
+      60 s the rows go to `copy_waiting`, and the app says "The camera is not connected. 1 of 3 recordings is on
+      the phone. Connect the cable again and open Import to continue." The next connection of the same card
+      continues the copy with no picker.
+    - **Problems**: no folder chosen, a folder with no recordings, and a permission that Android took away each
+      have a text that says what to do (`ImportText.cable...`).
+    - **Queue name.** The row's `camera_serial` is `card-<Android's volume id>` for a drive and `folder-<hash>` for a
+      folder of the phone, so the same card is the same camera for the duplicate rule and for the resume.
+    - **Tests**: `InsvFileTest` and `SafCameraSourceTest` (a test documents provider stands in for the drive), the
+      group "the cable source" in `test/camera_import_test.dart`, and the emulator test `import_folder`
+      (`tool/sim_test/run_all.py`: a folder of the emulator's storage stands in for the drive, and the test presses
+      "Use this folder" and "Allow" in Android's own windows).
 - **Capture**: record frames + AR poses + the best GPS fix while walking, then upload (`POST /capture_sessions`),
   build (`POST /reconstructions`), follow the build status and create a map when it succeeds. The capture includes
   `location.json`, so Placeframe places the new map on the globe and **Nearby** finds it.
