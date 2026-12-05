@@ -109,6 +109,9 @@ String rowStatus(QueueRow r, {required bool allowMetered}) {
       if (r.errorCode == 'server_busy' || r.errorCode == 'other_device') {
         return 'Waits for the server: ${r.errorText ?? ''}'.trim();
       }
+      if (r.errorCode == 'no_network') {
+        return '${allowMetered ? 'Waits for the network' : 'Waits for Wi-Fi'}, ${r.percent} percent uploaded';
+      }
       return 'Waits for the connection, ${r.percent} percent uploaded';
     case RowState.uploaded:
       return 'Uploaded';

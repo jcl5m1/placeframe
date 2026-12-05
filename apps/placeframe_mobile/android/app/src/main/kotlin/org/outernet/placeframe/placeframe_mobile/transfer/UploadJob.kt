@@ -142,7 +142,15 @@ class UploadJobService : JobService() {
                 Notifier.showProgress(this, row, waiting)
             }
         }
-        val uploader = Uploader(db, { Transfers.client(it, http) }, waiter, stop)
+        // Asked after a connection error or a stop. Android reports the loss of a network a short time after the
+        // socket error, thus the answer waits for that report. The upload's network is the job's network, or the
+        // phone's network when a VPN is on.
+        val online = {
+            if (!stoppedBySystem) Thread.sleep(NETWORK_REPORT_MS)
+            val used = if (network != null && !vpn) cm.getNetworkCapabilities(network) else active()
+            NetworkRule.allows(has(used), allowMetered)
+        }
+        val uploader = Uploader(db, { Transfers.client(it, http) }, waiter, stop, online = online)
         val end = try {
             uploader.runQueue(server, user)
         } catch (e: Exception) {
@@ -175,6 +183,7 @@ class UploadJobService : JobService() {
     companion object {
         private val lock = Any()
         private var woken = false
+        private const val NETWORK_REPORT_MS = 1500L
 
         // Ends the job's wait: the user changed a row (retry, resume, a new recording) or the job must stop.
         fun wake() = synchronized(lock) {
