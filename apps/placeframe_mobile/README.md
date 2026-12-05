@@ -348,6 +348,26 @@ Issue reports carry the app's git commit when the build passes it: `--dart-defin
 Gradle uses a 2 GB heap and no daemon (`android/gradle.properties`). On a shared host, cap the build's memory,
 for example `systemd-run --user -p MemoryMax=6G --working-directory=$PWD flutter build apk --debug`.
 
+### Release build: R8 rules and the smoke test
+
+`flutter build apk --release` runs R8 (the Flutter Gradle plugin sets minify and resource shrink for release, with
+`proguard-android-optimize.txt`, Flutter's rules and `android/app/proguard-rules.pro`). Debug builds do not run R8,
+so the unit tests and the debug emulator tests cannot see a class that R8 removed.
+
+- Android Gradle plugin 9 runs R8 in strict full mode: a rule `-keep class X` with no members keeps the class but
+  not its constructor without parameters. Room 2.6.1 (it comes with WorkManager 2.10.0) has only such a rule, and
+  Room makes `WorkDatabase_Impl` by name. Without our rule the release APK stopped at the start
+  (`NoSuchMethodException: androidx.work.impl.WorkDatabase_Impl.<init> []`, work item #512).
+- `android/app/proguard-rules.pro` has the rules for the classes that are made by name: Room databases,
+  `androidx.startup` initializers, WorkManager workers and input mergers, and the app's services, receivers,
+  providers and activities (the upload job is stored by Android with its class name).
+- When you add a library, or a class that is made by name (reflection, the manifest, a stored class name), add its
+  rule there and read `build/app/outputs/mapping/release/configuration.txt` (all rules) and `usage.txt` (what R8
+  removed).
+- **A release smoke test is required before each install on a phone**:
+  `tool/sim_test/run_all.sh --only release_smoke --install-apk <the APK for the phone>`. It must pass for the
+  commit that is installed. See "Release smoke test" below.
+
 iOS needs a Mac with Xcode (or a cloud build service) and an Apple developer account to install on a device;
 ARKit world tracking requires an iPhone/iPad with an A12 chip or newer.
 
@@ -360,7 +380,8 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
 ```
 
 - **The app under test** is the real debug APK, built with `--dart-define=PF_SIM=true` (and the test server as
-  `PF_SERVER` / `PF_MAPPER_URL`). `PF_SIM` exists only in debug builds (`kDebugMode`); release builds are unchanged.
+  `PF_SERVER` / `PF_MAPPER_URL`). `PF_SIM` exists only in debug builds (`kDebugMode`); release builds are unchanged
+  (the only exception is the release smoke test's own APK, built with `PF_SIM_RELEASE=true`).
   With it, `lib/sim.dart` replaces ARCore (an emulator has none): when localization starts (by itself after the
   sign-in) it plays a scenario from
   the test server, either a **recorded phone walk** (placeframe-insta360 `research/spoken_directions/tracks`: the
@@ -405,9 +426,27 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
   storage and adds them with the test command `{"op": "transfer", "method": "enqueue", ...}`. The test server has
   the upload protocol in memory (`UploadStubs` in `sim_server.py`; `POST /sim/uploads` sets failures, a slow
   network and the valid token). The test checks: the upload in 8 MB pieces with the same SHA-256, the copy
-  deleted; the upload continues after a process kill and after airplane mode; it waits on mobile data until the
-  setting allows it; a `401` makes one token refresh; an ended session gives the sign-in state with one
-  notification and one spoken line.
+  deleted; the upload continues after a process kill; in airplane mode the row waits (`upload_waiting`, code
+  `no_network`, no retry count, no error speech) and continues when the network is back; on mobile data (the emulator's
+  Wi-Fi off; its mobile data is metered) a running upload and a new recording wait, and continue on Wi-Fi, or with
+  the setting "Upload recordings on mobile data"; a `401`
+  makes one token refresh; an ended session gives the sign-in state with one notification and one spoken line, and
+  the row continues after the sign-in. The row states come from the app's database file (`run-as ... cat
+  no_backup/transfer.db`): the answer of the channel method `queue` in the log is cut after about 1000 characters
+  (two rows are longer), and a test command gets no answer in airplane mode.
+- **Release smoke test** (`release_smoke`, work item #512; the last test of a full run, or `--only release_smoke`):
+  builds a release APK with the simulation input (`PF_SIM=true`, `PF_SIM_RELEASE=true`, and
+  `--android-project-arg=pf_sim_cleartext=true`: plain HTTP to the test server, which a normal release build
+  refuses; the same R8 settings as the APK for a phone), installs it on a clean emulator and checks: the app starts, signs the test user
+  in and lists the maps; Android's crash log has no `FATAL EXCEPTION`; Settings > Uploads opens; a 9 MB recording
+  that the app makes (test command `make_file`: a release build has no `run-as`) uploads to the test server after
+  one token refresh (the queue database, the upload job service, the token store's encrypted preferences); the row
+  is in `processing`; WorkManager has its job scheduled; the app's log has no missing class or method
+  (`NoSuchMethodException`, `ClassNotFoundException` ...). With `--install-apk PATH` it also installs the APK that
+  will go on a phone (no simulation input: it shows the sign-in screen), and checks that it starts and stays up
+  for 20 s with no `FATAL EXCEPTION`. The smoke APK is moved to `build/pf_sim/app-release-sim.apk`, away from
+  Flutter's output folder: do not install it on a phone. Not covered: ARCore, the camera and the real sign-in
+  (Keycloak in the browser) in a release build; these need a phone.
 - **What is checked** comes from the app's `PF:EV {json}` log lines (cues with text, kind and priority; TTS start
   and end; route requests, routes, re-routes, errors; speech results and the matched destination; certainty and
   guidance state). They are also useful in device logs (`adb logcat | grep PF:EV`).

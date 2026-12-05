@@ -75,8 +75,10 @@ class UploaderTest {
             }
         }
         val stop = { stopAfterPieces >= 0 && mapper.calls.count { it.startsWith("PATCH") } >= stopAfterPieces }
-        return Uploader(db, { UploadClient(it, tokens, OkHttpClient()) }, waiter, stop, { clock }, { 0.5 }, piece)
+        return Uploader(db, { UploadClient(it, tokens, OkHttpClient()) }, waiter, stop, { clock }, { 0.5 }, piece, { online })
     }
+
+    private var online = true
 
     private fun bytes(n: Int, seed: Int = 1): ByteArray = ByteArray(n) { (it * 31 + seed).toByte() }.also {
         "ftyp".toByteArray().copyInto(it, 4)
@@ -268,6 +270,38 @@ class UploaderTest {
         assertEquals(St.PROCESSING, row(id).state)
         assertArrayEquals(bytes(piece * 3 + 100), mapper.uploads["u1"]!!.data)
         assertTrue(mapper.calls.contains("GET /uploads/u1"))
+    }
+
+    @Test
+    fun `a lost network in the middle of the upload is a wait with no retry count, and the upload continues later`() {
+        val id = add()
+        // Airplane mode: the connection of the first piece closes, and the phone has no network.
+        mapper.answer("PATCH", MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        online = false
+        assertEquals(QueueEnd.STOPPED, run())
+        val r = row(id)
+        assertEquals(St.UPLOAD_WAITING, r.state)
+        assertEquals(Err.NO_NETWORK, r.errorCode)
+        assertEquals(0, r.retries)
+        assertEquals(0L, r.nextTryMs)
+        assertEquals(emptyList<Long>(), sleeps)
+        assertTrue(File(r.localPath!!).exists())
+        // The network is back: Android runs the job again.
+        online = true
+        assertEquals(QueueEnd.EMPTY, run())
+        assertEquals(St.PROCESSING, row(id).state)
+        assertNull(row(id).errorCode)
+        assertEquals(0, row(id).retries)
+        assertArrayEquals(bytes(piece * 3 + 100), mapper.uploads["u1"]!!.data)
+    }
+
+    @Test
+    fun `a job that Android stops while the network is there leaves the row in uploading`() {
+        val id = add()
+        stopAfterPieces = 2
+        assertEquals(QueueEnd.STOPPED, run())
+        assertEquals(St.UPLOADING, row(id).state)
+        assertNull(row(id).errorCode)
     }
 
     @Test

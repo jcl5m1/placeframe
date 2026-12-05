@@ -9,7 +9,7 @@ object St {
     const val COPY_WAITING = "copy_waiting" // the camera is gone
     const val COPIED = "copied" // the full file is on the phone: ready for the upload
     const val UPLOADING = "uploading"
-    const val UPLOAD_WAITING = "upload_waiting" // waits for the server, for a retry time or for a sign-in
+    const val UPLOAD_WAITING = "upload_waiting" // waits for the server, the network, a retry time or a sign-in
     const val UPLOADED = "uploaded" // the server has the full file; the copy is not cleaned up yet
     const val PROCESSING = "processing" // the server's job builds the map
     const val DONE = "done"
@@ -54,6 +54,7 @@ object Err {
     const val SIGN_IN = "sign_in" // the session ended: the row waits until the user signs in again
     const val SERVER_BUSY = "server_busy" // 429 or 507: the server said to wait
     const val NETWORK = "network" // no answer, or a 5xx answer: backoff
+    const val NO_NETWORK = "no_network" // the phone lost the network that the upload can use: a wait, not an error
     const val REFUSED = "refused" // 400, 413, 415 and other permanent answers
     const val FILE_GONE = "file_gone" // the copy on the phone is not there
     const val FILE_CHANGED = "file_changed" // the copy's size is not the size in the queue
