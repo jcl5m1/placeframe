@@ -31,6 +31,7 @@ import json
 import math
 import os
 import re
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -1056,6 +1057,29 @@ def t_pair_device(rn: Runner):
     ], ev, (a, rn.speaker.offset()))
 
 
+def queue_rows(tmp: Path) -> list[dict]:
+    """The rows of the app's recording queue, read from its database file (no_backup/transfer.db) through run-as
+    (debug builds). The channel method 'queue' is not used for this: its answer comes through the log, where a line
+    is cut after about 1000 characters (two rows are longer), and the test command needs the network (no answer in
+    airplane mode)."""
+    tmp.mkdir(parents=True, exist_ok=True)
+    for _ in range(4):
+        for suffix in ("", "-wal"):
+            r = subprocess.run([ADB, "-s", SERIAL, "exec-out", f"run-as {PACKAGE} cat no_backup/transfer.db{suffix}"],
+                               capture_output=True, timeout=30)
+            (tmp / f"transfer.db{suffix}").write_bytes(r.stdout if r.returncode == 0 else b"")
+        (tmp / "transfer.db-shm").unlink(missing_ok=True)
+        try:
+            con = sqlite3.connect(tmp / "transfer.db")
+            con.row_factory = sqlite3.Row
+            rows = [dict(r) for r in con.execute("SELECT * FROM transfer ORDER BY id")]
+            con.close()
+            return rows
+        except sqlite3.Error:  # the app wrote between the two copies: read again
+            time.sleep(0.5)
+    return []
+
+
 def t_upload_queue(rn: Runner):
     """The recording upload queue: a file in the app's storage is added by the test command (no camera), uploads to
     the test server in pieces, continues after a process kill and after airplane mode, waits on a metered network
@@ -1106,8 +1130,7 @@ def t_upload_queue(rn: Runner):
         return False
 
     def row(name: str) -> dict:
-        rows, _ = transfer("queue")
-        return next((r for r in rows or [] if r["name"] == name), {})
+        return next((r for r in queue_rows(rn.out / "upload_queue_db") if r["name"] == name), {})
 
     def has_copy(name: str) -> bool:
         return name in adb("shell", f"run-as {PACKAGE} ls no_backup/imports")
@@ -1128,7 +1151,7 @@ def t_upload_queue(rn: Runner):
                    u1.get("sha256_now") == sha1 and u1.get("sha256") == sha1 and u1.get("client") == "app",
                    f"client={u1.get('client')} sha_ok={u1.get('sha256_ok')}"))
     checks.append(("the row is in processing and the copy on the phone is deleted",
-                   r1.get("state") == "processing" and not has_copy("VID_sim_1.insv"), f"state={r1.get('state')} has_copy={r1.get('has_copy')}"))
+                   r1.get("state") == "processing" and not has_copy("VID_sim_1.insv"), f"state={r1.get('state')} local_path={r1.get('local_path')}"))
     said_up = rn.log.wait(i, lambda e: e["ev"] == "cue" and e.get("text", "").startswith("Uploaded: VID_sim_1.insv"), 10)
     checks.append(("the app says 'Uploaded' (the app is open)", bool(said_up), said_up["text"] if said_up else "no cue"))
 
@@ -1170,9 +1193,18 @@ def t_upload_queue(rn: Runner):
     adb("shell", "cmd", "connectivity", "airplane-mode", "disable")
     done3 = wait_for(lambda: upload("VID_sim_3.insv").get("complete"), 300, 2)
     u3 = upload("VID_sim_3.insv")
-    checks.append(("airplane mode stops the upload (the row waits, no failure); it continues when the network is back",
-                   bool(off_a == off_b and r3.get("state") in ("uploading", "upload_waiting") and done3 and u3.get("sha256_now") == sha3),
-                   f"offset {off_a // mb} MB = {off_b // mb} MB, state {r3.get('state')}, complete={done3}"))
+    time.sleep(2)
+    r3_end = row("VID_sim_3.insv")
+    errors3 = [e["text"] for e in rn.log.since(j) if e["ev"] == "cue" and "VID_sim_3" in e.get("text", "")
+               and not e["text"].startswith("Uploaded")]
+    checks.append(("airplane mode stops the upload: the row waits for the network, with no retry count and no error speech",
+                   bool(16 * mb <= off_a == off_b < 80 * mb and r3.get("state") == "upload_waiting"
+                        and r3.get("error_code") == "no_network" and r3.get("retries") == 0 and not errors3),
+                   f"offset {off_a // mb} MB = {off_b // mb} MB, state={r3.get('state')} code={r3.get('error_code')} "
+                   f"retries={r3.get('retries')} spoken={errors3}"))
+    checks.append(("the upload continues by itself when the network is back",
+                   bool(done3 and u3.get("sha256_now") == sha3 and r3_end.get("state") == "processing" and r3_end.get("retries") == 0),
+                   f"complete={done3} state={r3_end.get('state')} retries={r3_end.get('retries')}"))
 
     # 4. A metered network (mobile data only): the upload waits; with the setting it goes on mobile data.
     post("/sim/uploads", {"delay_ms": 300})
@@ -1220,6 +1252,17 @@ def t_upload_queue(rn: Runner):
     checks.append(("one notification and one spoken line 'Sign in again to continue the upload'",
                    bool(said and len(lines) == 1 and notes.count("Sign in again to continue the upload") >= 1),
                    f"cues={len(lines)} in notifications={notes.count('Sign in again to continue the upload')}"))
+    # 7. The user signs in again (the app starts again and signs the test user in): the row continues by itself.
+    post("/sim/uploads", {"refuse_refresh": False})
+    n = rn.log.line_count()
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    rn.log.wait_line("PF: auto-login ok", 40, since=n)
+    done6 = wait_for(lambda: upload("VID_sim_6.insv").get("complete"), 120, 2)
+    time.sleep(2)
+    r6b = row("VID_sim_6.insv")
+    checks.append(("after the sign-in the row continues by itself", bool(done6 and r6b.get("state") == "processing"),
+                   f"complete={done6} state={r6b.get('state')} code={r6b.get('error_code')}"))
     public = adb("shell", "ls", "-R", f"/sdcard/Android/data/{PACKAGE}", "/sdcard/Download", "/sdcard/DCIM")
     checks.append(("no copy of a recording is in a public folder", "VID_sim_" not in public, "none" if "VID_sim_" not in public else public[-300:]))
     post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
