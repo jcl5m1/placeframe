@@ -152,6 +152,28 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
     (`POST /uploads/check`, `POST /uploads`, `PATCH` and `GET /uploads/{id}`; placeframe-insta360
     `docs/client_api.md` section 10). After each interruption the server's offset decides where the upload
     continues. A notification shows the progress and has **Pause**.
+  - **A lost network** is a wait (`upload_waiting`, code `no_network`), not a retry. Android reports the loss of
+    a network some time after the sockets fail, so a connection error can come while Android still reports the
+    network: the row then gets a retry with backoff first. When the loss is reported within 30 s after the error
+    (Android stops the job in the retry wait, or the next try finds no network), `Uploader` takes the retry count
+    back and the row waits for the network (`Uploader.LOSS_WINDOW_MS`).
+  - **After a process end** (Android stops the app's process for memory, or the app has a failure, in the middle
+    of an upload): Android 14 makes the upload job ready again, but it gives no time for the next start. The job
+    starts when the job scheduler looks at it the next time: mostly at once, but 340 s later in one emulator run
+    (`JobSchedulerService.onJobCompletedLocked` sends no check for the new job), and the app cannot schedule a
+    user-initiated job from the background. So the app has **watchdog jobs** (`UploadScheduler` in
+    `transfer/UploadJob.kt`, job ids 51202 and 51203): a normal job with a start delay of 60 s that the running
+    upload schedules again every 20 s. While the upload runs, the watchdog never starts. When the process is
+    gone, the watchdog starts after its delay and continues the upload itself (one run of a normal job is 10
+    minutes at most; Android then runs it again). When Android starts the upload job, that job takes over. When
+    the user opens the app and Android has the upload job but does not run it, the app schedules the job again,
+    and Android starts it at once. **What the user sees after a background kill:** the progress notification
+    goes away; about 1 to 2 minutes later it is back and the upload continues from the server's offset, with no
+    action of the user. If the user did not open the app for a day or more, Android can hold the watchdog back
+    for up to 31 minutes more (job batching for apps that are not in the "active" bucket). In battery saver and
+    in Doze, Android holds all jobs until the phone is in use again. A force stop in Android's settings cancels
+    all jobs: the upload continues when the user opens the app. After a phone restart Android starts the upload
+    job itself (the job is persisted).
   - **Answers of the server**: `409` continue from the server's offset; `422` send the piece again; `401` one token
     refresh, then the request again; `404` a new upload from the start; `429` and `507` wait (`Retry-After`, else
     5 minutes); `400`, `413`, `415` permanent failure with the server's text; `5xx` and network errors wait 5 s,
@@ -184,7 +206,10 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
     "Found: X5. Connecting.", then "Connected to the X5. Battery 80 percent. 5 recordings, 3 are new. 3 selected,
     14.8 gigabytes." Before each Android system dialog the app says what comes and which button to choose
     ("Android now asks to connect to the camera. Choose Connect."), and the dialog opens only after the line is
-    said. The button **Use a cable or a card** starts the cable source (see **Cable or card** below).
+    said (the app waits for the end of the speech; the limit is the speaking time of the line, `sayTimeout`).
+    The line for the notification permission is said only when Android will show that dialog: not when the
+    permission is there, not on Android 12 and older, and not after the user refused two times (Android shows no
+    dialog then). The button **Use a cable or a card** starts the cable source (see **Cable or card** below).
   - **The list**: newest first. Each recording is one sentence for TalkBack: "Today 14:05, 12 minutes, 6.2
     gigabytes, new, selected." The states are **New**, **Copying to this phone**, **Copy not complete**, **On
     this phone**, **Uploading**, **Uploaded**, **Map ready** and **Not supported yet** (a recording that the
@@ -217,6 +242,16 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   - **Speech**: all texts are in `ImportText` (`lib/import_speech.dart`). The cue key `import` is always said;
     `import:progress` ("Copying VID_1.insv. 50 percent.") and `import:confirm` ("Selected. 3 selected.") only with
     Verbose speech. A normal wait (the search for the camera, the wait for Wi-Fi or for the server) is not said.
+    Two rules (`importCue`): (1) a text with the key `import` is never dropped because it waited in the speech
+    queue (`Cue.keep`; the queue drops other texts after 8 s): it tells the user what to do. (2) Each such text of
+    the Import screen is the screen's new state and cancels the screen's older texts (the rule of #283: a
+    message that is not true any more is not said): one that waits is removed, one that is being said is cut.
+    Example: the user chooses **Use a cable or a card** while the app says "No camera found. ... choose Search
+    again."; the app stops that line and says the cable step at once. The text of the step is also the first
+    line of the screen (a live region), so TalkBack can read it again.
+  - **Start import** is a bar at the bottom of the screen in the list step (as **Stop localizing** on the Localize
+    tab): the list of recordings and options is longer than the screen, and the primary button must not be below
+    it. TalkBack finds it by touch at the bottom edge; it is the last control in the swipe order.
   - **`CameraSource`** (`transfer/CameraSource.kt`): `connect(listener)`, `info()`, `list()`, `open(path, offset)`,
     `thumbnail(path)`, `disconnect()`. All calls block and run on one thread; a problem is a `CameraException`
     with a code of `CameraErr`. A new source adds one line to `Cameras.factories` (`transfer/CopyService.kt`). The
@@ -426,7 +461,10 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
   storage and adds them with the test command `{"op": "transfer", "method": "enqueue", ...}`. The test server has
   the upload protocol in memory (`UploadStubs` in `sim_server.py`; `POST /sim/uploads` sets failures, a slow
   network and the valid token). The test checks: the upload in 8 MB pieces with the same SHA-256, the copy
-  deleted; the upload continues after a process kill; in airplane mode the row waits (`upload_waiting`, code
+  deleted; the upload continues after a process kill with no app start in 180 s (`KILL_RESTART_S`: the watchdog
+  job's delay of 60 s, the start of the process, the rest of the upload; the result says if Android's upload
+  job or the watchdog continued); the same when the test also cancels Android's upload job, so only the watchdog
+  can continue; in airplane mode the row waits (`upload_waiting`, code
   `no_network`, no retry count, no error speech) and continues when the network is back; on mobile data (the emulator's
   Wi-Fi off; its mobile data is metered) a running upload and a new recording wait, and continue on Wi-Fi, or with
   the setting "Upload recordings on mobile data"; a `401`
@@ -434,6 +472,18 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
   the row continues after the sign-in. The row states come from the app's database file (`run-as ... cat
   no_backup/transfer.db`): the answer of the channel method `queue` in the log is cut after about 1000 characters
   (two rows are longer), and a test command gets no answer in airplane mode.
+- **Import tests** (`import_fake_camera` #514, `import_folder` #515). `import_fake_camera` takes the notification
+  permission back before the first import (`pm revoke`; the test install gives all permissions), so Android shows
+  its real dialog: the test checks the spoken line before it and chooses Allow. The second import in the same
+  test has the permission: no line, no dialog. `import_folder` chooses **Use a cable or a card** while the app
+  still says the lines of the search, and checks that the cable step is said in 3 s, that the old lines are not
+  said after it, and that Android's folder picker opens only after its line ended. The taps use the scroll-to
+  of the test command (`{"op": "tap", ..., "scroll": true}`: a tap that finds no control scrolls the list one
+  step). **Storage:** the app keeps 2 GB free, and the Play Store of the emulator fills the 6 GB data partition
+  with updates of Google apps (0.8 GB free on 12-05: the app refused each copy). `run_all.py` removes the
+  updates of the Google apps that no test uses when less than 2.4 GB are free (`make_space`).
+- **System log**: each run also writes `logcat_system.txt` (the upload code's tag `PFTransfer`, Android's job
+  scheduler, process starts and ends, networks, and warnings of all tags), next to `logcat.txt` (the app's lines).
 - **Release smoke test** (`release_smoke`, work item #512; the last test of a full run, or `--only release_smoke`):
   builds a release APK with the simulation input (`PF_SIM=true`, `PF_SIM_RELEASE=true`, and
   `--android-project-arg=pf_sim_cleartext=true`: plain HTTP to the test server, which a normal release build
