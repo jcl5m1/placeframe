@@ -1403,7 +1403,8 @@ def t_upload_queue(rn: Runner):
                    f"client={u1.get('client')} sha_ok={u1.get('sha256_ok')}"))
     checks.append(("the row is in processing and the copy on the phone is deleted",
                    r1.get("state") == "processing" and not has_copy("VID_sim_1.insv"), f"state={r1.get('state')} local_path={r1.get('local_path')}"))
-    said_up = rn.log.wait(i, lambda e: e["ev"] == "cue" and e.get("text", "").startswith("Uploaded: VID_sim_1.insv"), 10)
+    # The short line with no file name (#529): one recording in the round.
+    said_up = rn.log.wait(i, lambda e: e["ev"] == "cue" and e.get("text", "") == "Uploaded. Placeframe now builds the map.", 10)
     checks.append(("the app says 'Uploaded' (the app is open)", bool(said_up), said_up["text"] if said_up else "no cue"))
 
     # 2. A process kill in the middle: Android starts the job again and the upload continues from the server's offset.
@@ -1705,9 +1706,9 @@ def t_import_fake_camera(rn: Runner):
         start = rn.tap_retry("Start import", scroll=True)  # at the bottom of the screen, no scroll needed
         started = cue("Copying 3 recordings from the camera", 15, j)
         copy_end = step("copy_end", 180, j)
-        # The line waits in the speech queue behind the lines "Uploaded: <file name> ..." of the small test recordings
-        # (their upload ends before the copy of the last one; each such line takes 13 s). It is never dropped
-        # (Cue.keep), so the limit is the time of two such lines and a margin, not the 15 s of the first version.
+        # The line can wait in the speech queue behind an "Uploaded 1 of 3." line of the small test recordings (their
+        # upload ends before the copy of the last one). It is never dropped (Cue.keep). The limit is from the time
+        # when these lines named the file (13 s each); the short lines (#529) take about 2 s.
         off = cue("All 3 recordings are on the phone. You can turn the camera off.", 60, j)
         mock = get_url("http://127.0.0.1:8765/mock")
         ranges = [r for r in mock["requests"] if r.get("range")]
@@ -1753,9 +1754,11 @@ def t_import_fake_camera(rn: Runner):
         # about 1000 characters (three rows are longer), so it gave no rows.
         time.sleep(2)
         rows_now = queue_rows(rn.out / "import_fake_camera_db")
-        checks.append(("a finished job on the server gives 'Map ready' (said, and in the queue)",
-                       bool(ready) and sum(1 for r in rows_now if r.get("state") == "done") == 3,
-                       f"cue={(ready or {}).get('text')} states={[r.get('state') for r in rows_now]}"))
+        # One line for the map, not one for each of its 3 recordings (#529).
+        readies = [e["text"] for e in rn.log.since(k) if e["ev"] == "cue" and e.get("text", "").startswith("Map ready")]
+        checks.append(("a finished job on the server gives 'Map ready' one time for the map (said, and in the queue)",
+                       bool(ready) and len(readies) == 1 and sum(1 for r in rows_now if r.get("state") == "done") == 3,
+                       f"cue={(ready or {}).get('text')} said={readies} states={[r.get('state') for r in rows_now]}"))
 
         # 6. Import again: the recordings show as on the server, and nothing new is selected but the rest.
         k = rn.log.mark()
