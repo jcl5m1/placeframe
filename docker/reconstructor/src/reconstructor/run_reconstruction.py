@@ -56,7 +56,7 @@ from torch import Tensor, cuda, from_numpy, inference_mode  # type: ignore
 
 from . import checkpoints
 from .colmap import run_colmap_reconstruction
-from .memory_log import StageMemory
+from .memory_log import StageMemory, release_memory
 from .merge_new import BASE_MODEL_FILES, MergeRequest, image_rig, read_merge_request, split_pairs
 from .metrics_builder import MetricsBuilder
 from .options_builder import OptionsBuilder
@@ -368,6 +368,7 @@ def _run_reconstruction(
     del descriptors
     if cuda.is_available():
         cuda.empty_cache()
+    release_memory("after_matching")  # the descriptors' free heap pages (task #484)
 
     # Run COLMAP reconstruction
     sfm_output_path = WORK_DIR / "sfm_output"

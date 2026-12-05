@@ -45,6 +45,7 @@ from scipy.spatial.transform import Rotation
 
 from .metrics_builder import MetricsBuilder
 from .options_builder import OptionsBuilder
+from .memory_log import release_memory
 from .merge_new import MERGE_NEW, MergeRequest, merge_new_mapping
 from .prior_mapper import prior_pose_mapping
 from .progress_publisher import ReconstructionPublisher
@@ -212,6 +213,8 @@ def run_colmap_reconstruction(
     metrics.build_verified_matches_metrics(colmap_db_path, pairs)
 
     progress = _IncrementalMappingProgress(publisher)
+    # The verification's matches and threads are gone: give their free heap pages back before the mapper (task #484).
+    release_memory("mapper_start")
 
     # Phase total is the candidate image count — an upper bound, since COLMAP may drop images that
     # fail to register or get filtered after bundle adjustment.
