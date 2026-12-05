@@ -16,7 +16,9 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 // The platform channel of the recording transfer: placeframe/transfer (methods) and placeframe/transfer/events.
 // The screens read the queue and send the user's commands here. The token methods (auth.*) are here too, because
@@ -34,12 +36,33 @@ import java.util.concurrent.Executors
 //   pickLocalFile                    -> {path, name, size, modified_ms} of a file that the user picked (a copy in
 //                                       the app's storage), or null
 //   auth.restore, auth.set, auth.token, auth.logout
+// Import from a camera (CameraSource.kt, Copier.kt, CopyService.kt):
+//   sources                          -> [{id, label, available, note}]: the sources of this build
+//   connect {source, options}        -> {model, serial, firmware, battery_percent, waiting}; waiting = the rows of
+//                                       this camera whose copy continues now. Events "camera" tell each step.
+//   dialogSaid                       the app said the line for the system dialog that comes next
+//   list {server, user}              -> {recordings: [{path, name, size, modified_ms, duration_s, supported, note,
+//                                       has_thumbnail, queue_state, row_id}], free_bytes}
+//   thumbnail {path}                 -> JPEG bytes or null
+//   serverCheck {server, files: [{name, size}]} -> the JSON text of the server's answer to POST /uploads/check
+//   enqueueCamera {paths, target: {map_id | new_map, folder}, new_name, replace, keep_copy, server, user}
+//                                    -> {ids, skipped: [name], missing_bytes}. The copy starts; recordings that
+//                                       do not fit on the phone are skipped (the newest ones).
+//   disconnect
+//   takeCopyNotice                   -> the last "phase copy_done" event that was not said yet, one time, or null
 // Events: {type: row, row}, {type: removed, id}, {type: sign_in_needed}, {type: job, id, ok, text},
-//         {type: phase, phase: upload_done, count}
+//         {type: phase, phase: upload_done, count},
+//         {type: camera, state: searching | found | connecting | dialog | connected | disconnected, detail},
+//         {type: phase, phase: copy_started, count, bytes},
+//         {type: phase, phase: copy_done, reason: done | camera_gone | storage_full | stopped, copied, waiting,
+//          failed, total, cable}
 class TransferPlugin(private val activity: Activity, messenger: BinaryMessenger) : MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
     private val tokenIo = Executors.newSingleThreadExecutor()
+    private val cameraIo = Executors.newSingleThreadExecutor() // all calls to the camera, one at a time
+    @Volatile private var dialogSaid: CountDownLatch? = null
+    private var recordings: List<Recording> = emptyList() // the last list of the connected camera
     private var pick: MethodChannel.Result? = null
 
     init {
@@ -67,6 +90,8 @@ class TransferPlugin(private val activity: Activity, messenger: BinaryMessenger)
                 main.post { result.success(v) }
             } catch (e: Refused) {
                 main.post { result.error(e.code, e.message, null) }
+            } catch (e: CameraException) {
+                main.post { result.error(e.code, e.message, null) }
             } catch (e: SignInNeeded) {
                 main.post { result.error("sign_in", e.message, null) }
             } catch (e: IOException) {
@@ -89,11 +114,18 @@ class TransferPlugin(private val activity: Activity, messenger: BinaryMessenger)
                 val r = db.get(id)
                 if (r != null) db.move(id, listOf(St.PAUSED), if (r.localPath != null && r.copiedBytes >= r.size) St.COPIED else St.SELECTED)
                 UploadScheduler.ensure(context)
+                CopyService.ensure(context)
             }
             "retry" -> background {
                 val r = db.get(id)
                 if (r?.errorCode == Err.SIGN_IN && !Transfers.tokens.signedIn) throw Refused("sign_in", Uploader.SIGN_IN_TEXT)
-                db.move(id, listOf(St.FAILED, St.UPLOAD_WAITING), St.COPIED) { error(null, null); retries(0); nextTryMs(0) }
+                if (r?.state == St.FAILED && r.errorCode == Err.BAD_COPY) {
+                    // The copy from the camera failed: it starts again when the camera is connected.
+                    db.move(id, listOf(St.FAILED), St.SELECTED) { error(null, null) }
+                    CopyService.ensure(context)
+                } else {
+                    db.move(id, listOf(St.FAILED, St.UPLOAD_WAITING), St.COPIED) { error(null, null); retries(0); nextTryMs(0) }
+                }
                 UploadScheduler.ensure(context)
             }
             "cancel" -> background {
@@ -128,6 +160,33 @@ class TransferPlugin(private val activity: Activity, messenger: BinaryMessenger)
                 null
             }
             "takeSignInNotice" -> result.success(Transfers.takeSignInNotice())
+            "takeCopyNotice" -> result.success(Transfers.takeCopyNotice())
+            "sources" -> result.success(Cameras.sources(context))
+            "dialogSaid" -> {
+                dialogSaid?.countDown()
+                result.success(null)
+            }
+            "connect" -> background(cameraIo) { connect(context, call) }
+            "list" -> background(cameraIo) { list(call) }
+            "thumbnail" -> background(cameraIo) {
+                val path = call.argument<String>("path") ?: ""
+                if (CopyService.running) null else synchronized(Cameras.lock) { Cameras.source?.thumbnail(path) }
+            }
+            "serverCheck" -> background {
+                val files = (call.argument<List<Map<String, Any?>>>("files") ?: emptyList()).map { (it["name"] as String) to (it["size"] as Number).toLong() }
+                val reply = Transfers.client(call.argument<String>("server")?.trimEnd('/') ?: "").checkAll(files)
+                if (reply.code != 200) throw IOException(UploadClient.detail(reply))
+                reply.body
+            }
+            "enqueueCamera" -> background(cameraIo) { enqueueCamera(context, call) }
+            "disconnect" -> background(cameraIo) {
+                // A running copy keeps the camera: it disconnects at its end.
+                if (!CopyService.running) {
+                    Cameras.disconnect()
+                    Transfers.emit(mapOf("type" to "camera", "state" to "disconnected"))
+                }
+                null
+            }
             "pickLocalFile" -> {
                 if (pick != null) return result.error("busy", "The file picker is open already.", null)
                 pick = result
@@ -171,6 +230,119 @@ class TransferPlugin(private val activity: Activity, messenger: BinaryMessenger)
     }
 
     private class Refused(val code: String, message: String) : Exception(message)
+
+    private fun connect(context: Context, call: MethodCall): Map<String, Any?> {
+        if (!UploadScheduler.supported()) throw Refused("needs_android_14", NEEDS_14)
+        val id = call.argument<String>("source") ?: ""
+        fun event(state: String, detail: String? = null) = Transfers.emit(mapOf("type" to "camera", "state" to state, "detail" to detail))
+        val connected = Cameras.source
+        val known = Cameras.info
+        // A copy runs: the camera is connected already and busy.
+        if (connected != null && known != null && (CopyService.running || connected.id == id)) {
+            if (!CopyService.running) {
+                try {
+                    return infoMap(context, connected, synchronized(Cameras.lock) { connected.info() }.also { Cameras.info = it })
+                } catch (e: CameraException) {
+                    Cameras.disconnect()
+                }
+            } else {
+                return infoMap(context, connected, known)
+            }
+        }
+        Cameras.disconnect()
+        val source = Cameras.make(context, id, call.argument<Map<String, Any?>>("options") ?: emptyMap())
+        val info = source.connect(object : CameraSource.Listener {
+            override fun step(step: String, detail: String?) = event(step, detail)
+
+            override fun beforeDialog(kind: String) {
+                // The app says what comes and which button to choose, then answers dialogSaid.
+                val latch = CountDownLatch(1)
+                dialogSaid = latch
+                event("dialog", kind)
+                latch.await(DIALOG_WAIT_S, TimeUnit.SECONDS)
+                dialogSaid = null
+            }
+        })
+        Cameras.source = source
+        Cameras.info = info
+        event("connected", info.model)
+        return infoMap(context, source, info)
+    }
+
+    private fun infoMap(context: Context, source: CameraSource, info: CameraInfo): Map<String, Any?> {
+        // Rows that waited for this camera continue now.
+        val waiting = Transfers.db.inStates(Copier.COPY_STATES).count { it.source == source.id && (it.cameraSerial ?: "") == info.serial }
+        if (waiting > 0) main.post { CopyService.ensure(context) }
+        return mapOf(
+            "source" to source.id, "model" to info.model, "serial" to info.serial, "firmware" to info.firmware,
+            "battery_percent" to info.batteryPercent, "waiting" to waiting, "copying" to CopyService.running,
+        )
+    }
+
+    private fun connected(): Pair<CameraSource, CameraInfo> {
+        val source = Cameras.source
+        val info = Cameras.info
+        if (source == null || info == null) throw CameraException(CameraErr.GONE, Copier.CAMERA_GONE_TEXT)
+        return source to info
+    }
+
+    private fun list(call: MethodCall): Map<String, Any?> {
+        val (source, info) = connected()
+        val server = call.argument<String>("server")?.trimEnd('/') ?: ""
+        val user = call.argument<String>("user") ?: ""
+        // While a copy runs the camera is busy: the last list is shown.
+        if (!CopyService.running) recordings = synchronized(Cameras.lock) { source.list() }
+        val rows = Transfers.db.all().filter {
+            it.server == server && it.user == user && (it.cameraSerial ?: "") == info.serial && it.state !in listOf(St.CANCELLED, St.FAILED, St.JOB_FAILED)
+        }
+        return mapOf(
+            "free_bytes" to AndroidSpace(activity).free(),
+            "recordings" to recordings.map { r ->
+                val row = rows.lastOrNull { it.name == r.name && it.size == r.size }
+                mapOf(
+                    "path" to r.path, "name" to r.name, "size" to r.size, "modified_ms" to r.modifiedMs, "duration_s" to r.durationS,
+                    "supported" to r.supported, "note" to r.note, "has_thumbnail" to (source.thumbnail(r.path) != null),
+                    "queue_state" to row?.state, "row_id" to row?.id,
+                )
+            },
+        )
+    }
+
+    // The Start button: the chosen recordings become queue rows (state selected), oldest first, and the copy starts.
+    private fun enqueueCamera(context: Context, call: MethodCall): Map<String, Any?> {
+        if (!UploadScheduler.supported()) throw Refused("needs_android_14", NEEDS_14)
+        val (source, info) = connected()
+        val server = call.argument<String>("server")?.trimEnd('/') ?: ""
+        val user = call.argument<String>("user") ?: ""
+        if (server.isEmpty() || user.isEmpty()) throw Refused("no_account", "Sign in first.")
+        val paths = call.argument<List<String>>("paths") ?: emptyList()
+        val chosen = recordings.filter { it.path in paths && it.supported }.sortedBy { it.modifiedMs }
+        if (chosen.isEmpty()) throw Refused("nothing", "No recording is selected.")
+        val free = AndroidSpace(context).free()
+        val sizes = chosen.map { it.size }
+        val fit = SpaceRule.fit(sizes, free)
+        val missing = SpaceRule.missing(sizes, free)
+        if (fit == 0) throw Refused(Err.NO_SPACE, "Not enough space on the phone: ${missing / 1_000_000} megabytes are missing.")
+        val target = call.argument<Map<String, Any?>>("target") ?: emptyMap()
+        val mapId = target["map_id"] as? String
+        val batch = UUID.randomUUID().toString().replace("-", "").take(12)
+        val ids = chosen.take(fit).map { r ->
+            Transfers.db.insert(
+                Row(
+                    batch = batch, source = source.id, cameraSerial = info.serial, cameraModel = info.model, cameraPath = r.path,
+                    name = r.name, size = r.size, modifiedMs = r.modifiedMs, server = server, user = user,
+                    target = Target(
+                        mapId = mapId, newMap = mapId == null, group = if (mapId == null) batch else null,
+                        folder = target["folder"] as? String ?: "", newName = call.argument<String>("new_name") ?: "",
+                        replace = call.argument<Boolean>("replace") ?: false,
+                    ),
+                    keepCopy = call.argument<Boolean>("keep_copy") ?: false, state = St.SELECTED,
+                ),
+            )
+        }
+        main.post { CopyService.ensure(context) }
+        return mapOf("ids" to ids, "skipped" to chosen.drop(fit).map { it.name }, "missing_bytes" to missing)
+    }
 
     private fun enqueue(context: Context, call: MethodCall): List<Long> {
         if (!UploadScheduler.supported()) throw Refused("needs_android_14", NEEDS_14)
@@ -268,5 +440,6 @@ class TransferPlugin(private val activity: Activity, messenger: BinaryMessenger)
     companion object {
         const val PICK_REQUEST = 5120
         const val NEEDS_14 = "Needs Android 14"
+        const val DIALOG_WAIT_S = 8L // at most this long for the app's spoken line before a system dialog
     }
 }

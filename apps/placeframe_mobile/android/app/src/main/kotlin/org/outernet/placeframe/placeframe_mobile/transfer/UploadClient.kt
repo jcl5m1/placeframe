@@ -37,6 +37,13 @@ class UploadClient(private val base: String, private val tokens: TokenSource, ht
         return call("POST", "/uploads/check", JSONObject().put("files", files).toString().toRequestBody(JSON))
     }
 
+    // The check for many files in one request: the list of the camera's recordings.
+    fun checkAll(files: List<Pair<String, Long>>): HttpReply {
+        val list = JSONArray()
+        files.forEach { (name, size) -> list.put(JSONObject().put("name", name).put("size", size)) }
+        return call("POST", "/uploads/check", JSONObject().put("files", list).toString().toRequestBody(JSON))
+    }
+
     fun create(r: Row): HttpReply {
         val t = r.target
         val body = JSONObject()

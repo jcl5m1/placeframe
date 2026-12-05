@@ -34,6 +34,10 @@ object Transfers {
     @Volatile
     var onRow: ((Row) -> Unit)? = null
 
+    // The copy service listens here for the progress of its row.
+    @Volatile
+    var onCopyRow: ((Row) -> Unit)? = null
+
     val db: TransferDb get() = TransferDb.get(app)
     val tokens: TokenStore by lazy { TokenStore(EncryptedKv(app)) }
     private val prefs: SharedPreferences by lazy { app.getSharedPreferences("pf_transfer", Context.MODE_PRIVATE) }
@@ -44,8 +48,12 @@ object Transfers {
         app = context.applicationContext
         db.onChange = { id, row ->
             if (row != null) onRow?.invoke(row)
+            if (row != null) onCopyRow?.invoke(row)
             emit(if (row == null) mapOf("type" to "removed", "id" to id) else mapOf("type" to "row", "row" to row.toMap()))
         }
+        // A new process has no copy thread: a row that was in the middle of its copy waits for the camera. The bytes
+        // that are on the phone stay, and the copy continues from them when the camera is connected again.
+        db.inStates(listOf(St.COPYING)).forEach { r -> db.move(r.id, listOf(St.COPYING), St.COPY_WAITING) { error(Err.CAMERA_GONE, Copier.CAMERA_GONE_TEXT) } }
     }
 
     fun emit(event: Map<String, Any?>) {
@@ -88,6 +96,27 @@ object Transfers {
         Uploader.signedIn(db, user)
         UploadScheduler.ensure(app)
         JobPoll.ensure(app)
+    }
+
+    // The copy from the camera ended. The screens get the event; the notification is for a user who left the app.
+    // The end is also kept, so the app can say it when the user opens the app again (takeCopyNotice).
+    fun copyEnded(end: CopyEnd, cable: Boolean) {
+        val event = end.toMap(cable)
+        prefs.edit().putString("copy_notice", copyEndJson(event)).apply()
+        Notifier.copyEnd(app, end, cable)
+        emit(event)
+    }
+
+    // The last copy end that the app did not say yet, one time.
+    fun takeCopyNotice(): Map<String, Any?>? {
+        val v = prefs.getString("copy_notice", null) ?: return null
+        prefs.edit().remove("copy_notice").apply()
+        Notifier.cancelCopyEnd(app)
+        return try {
+            copyEndFromJson(v)
+        } catch (e: Exception) {
+            null
+        }
     }
 
     // Asks the server for the job states of the uploaded recordings. True while a row is in 'processing'.
@@ -160,6 +189,7 @@ object Notifier {
     private const val SIGN_IN_ID = 5122
     private const val DONE_ID = 5123
     private const val OPEN_ID = 5124
+    private const val COPY_ID = 5142
     private const val JOB_BASE_ID = 600_000
     private const val PROGRESS = "pf_upload_progress"
     private const val RESULTS = "pf_upload_results"
@@ -221,6 +251,13 @@ object Notifier {
     fun openApp(c: Context) = result(c, OPEN_ID, android.R.drawable.stat_sys_upload, "Open Placeframe to continue the upload", "Recordings wait for the upload.")
 
     fun cancelOpenApp(c: Context) = manager(c).cancel(OPEN_ID)
+
+    fun copyEnd(c: Context, end: CopyEnd, cable: Boolean) = result(
+        c, COPY_ID, if (end.reason == CopyEndReason.DONE && end.failed == 0) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error,
+        CopyText.title(end), CopyText.text(end, cable),
+    )
+
+    fun cancelCopyEnd(c: Context) = manager(c).cancel(COPY_ID)
 
     fun job(c: Context, n: JobNotice) = result(
         c, JOB_BASE_ID + (n.rowId % 100_000).toInt(),
