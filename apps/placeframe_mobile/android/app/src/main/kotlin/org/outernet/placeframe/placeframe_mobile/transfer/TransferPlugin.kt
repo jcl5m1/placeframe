@@ -67,6 +67,7 @@ class TransferPlugin(private val activity: Activity, messenger: BinaryMessenger)
 
     init {
         Transfers.init(activity)
+        SafPicker.attach(activity)
         MethodChannel(messenger, "placeframe/transfer").setMethodCallHandler(this)
         EventChannel(messenger, "placeframe/transfer/events").setStreamHandler(this)
     }
@@ -303,7 +304,7 @@ class TransferPlugin(private val activity: Activity, messenger: BinaryMessenger)
                 val row = rows.lastOrNull { it.name == r.name && it.size == r.size }
                 mapOf(
                     "path" to r.path, "name" to r.name, "size" to r.size, "modified_ms" to r.modifiedMs, "duration_s" to r.durationS,
-                    "supported" to r.supported, "note" to r.note, "has_thumbnail" to (source.thumbnail(r.path) != null),
+                    "supported" to r.supported, "note" to r.note, "has_thumbnail" to source.hasThumbnail(r.path),
                     "queue_state" to row?.state, "row_id" to row?.id,
                 )
             },
@@ -395,6 +396,7 @@ class TransferPlugin(private val activity: Activity, messenger: BinaryMessenger)
 
     // The answer of Android's file picker. True: the result was for this plugin.
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (SafPicker.onActivityResult(requestCode, resultCode, data)) return true
         if (requestCode != PICK_REQUEST) return false
         val result = pick ?: return true
         pick = null

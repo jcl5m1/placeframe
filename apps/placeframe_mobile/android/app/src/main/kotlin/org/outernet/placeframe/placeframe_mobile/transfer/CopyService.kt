@@ -27,6 +27,9 @@ object Cameras {
     // How a source is made. A new source (the cable, the Insta360 SDK) adds its line here.
     val factories: MutableMap<String, (Context, Map<String, Any?>) -> CameraSource> = mutableMapOf(
         "fake" to { _, options -> FakeCameraSource((options["url"] as? String)?.trimEnd('/') ?: DEFAULT_FAKE_URL) },
+        "saf" to { context, options ->
+            SafCameraSource(context.applicationContext, SafPicker, options, onDrive = { Transfers.emit(mapOf("type" to "camera", "state" to it)) })
+        },
     )
 
     @Volatile var source: CameraSource? = null

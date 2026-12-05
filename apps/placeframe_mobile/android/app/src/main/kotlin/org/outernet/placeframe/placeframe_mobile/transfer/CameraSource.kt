@@ -7,7 +7,7 @@ import java.io.InputStream
 // the recordings come from (work item #514, design: placeframe-insta360 docs/insta360_app_import.md, section 5).
 // The screens, the copy (Copier) and the tests use only this interface. Implementations:
 //   FakeCameraSource   OSC over HTTP: the fake camera of the tests (tool/fake_insta360/osc_mock.py)
-//   SafSource          a USB drive or a folder through Android's folder picker (work item #515)
+//   SafCameraSource    a USB drive or a folder through Android's folder picker
 //   Insta360Source     the Insta360 SDK over Wi-Fi (work item #516)
 //
 // Rules for an implementation:
@@ -42,6 +42,10 @@ interface CameraSource {
     // A small JPEG picture of the recording, or null when the source has none or when it is not cheap to get.
     fun thumbnail(path: String): ByteArray?
 
+    // True when thumbnail() can give a picture. A source that must read the camera for a picture answers without
+    // a read, so the list does not wait for the pictures.
+    fun hasThumbnail(path: String): Boolean = thumbnail(path) != null
+
     // Ends the connection and gives the phone's network back. Safe to call two times.
     fun disconnect()
 
@@ -65,6 +69,7 @@ object CameraDialog {
     const val BLUETOOTH = "bluetooth_permission" // "Allow Placeframe to find nearby devices?": Allow
     const val WIFI_JOIN = "wifi_join" // "Connect to device?": Connect
     const val FOLDER = "folder_picker" // the folder picker: Use this folder, then Allow
+    const val FOLDER_NO_DRIVE = "folder_picker_no_drive" // the folder picker, and the phone sees no camera drive
 }
 
 object CameraErr {
