@@ -1384,6 +1384,128 @@ def t_import_fake_camera(rn: Runner):
     rn.record("import_fake_camera", checks, rn.log.since(i), (a, rn.speaker.offset()), expect_speech=False)
 
 
+SIM_FOLDER = "/sdcard/Download/pf_camera"  # lib/main.dart opens the folder picker here in a PF_SIM build
+
+
+def t_import_folder(rn: Runner):
+    """Import from a folder through Android's folder picker (the cable source "Use a cable or a card"): the test
+    puts the folders of a camera card (DCIM/Camera01 with recordings, small copies, a pair of two files) into a
+    folder of the emulator's storage, which stands in for the camera's drive. No test camera runs, so the screen
+    shows "Use a cable or a card". The app says which buttons to choose, Android's folder picker opens, the test
+    chooses "Use this folder" and "Allow" in Android's own windows, the app lists the recordings, copies 3 of them
+    into its storage and uploads them to the test server. A second connection needs no picker."""
+    sys.path.insert(0, str(HERE.parent / "fake_insta360"))
+    import osc_mock  # noqa: PLC0415
+    card = rn.out / "fake_card"
+    osc_mock.make_files(card / "DCIM" / "Camera01", 8)
+    adb("shell", "rm", "-rf", SIM_FOLDER)
+    adb("push", str(card), SIM_FOLDER, check=True, timeout=300)
+    checks = []
+
+    def press(text: str, tries: int = 12) -> bool:
+        """Presses a button of an Android system window by its text (the picker and its dialog are not our app)."""
+        for _ in range(tries):
+            time.sleep(1.5)
+            adb("shell", "uiautomator", "dump", "/sdcard/pf_ui.xml")
+            ui = adb("shell", "cat", "/sdcard/pf_ui.xml")
+            m = re.search(rf'text="{text}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', ui, re.IGNORECASE)
+            if m:
+                x0, y0, x1, y1 = map(int, m.groups())
+                adb("shell", "input", "tap", str((x0 + x1) // 2), str((y0 + y1) // 2))
+                return True
+        return False
+
+    try:
+        post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
+        adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
+        i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
+        a = rn.speaker.offset()
+        rn.wait_certain(i, 40)
+
+        def cue(start: str, timeout: float, since: int | None = None):
+            return rn.log.wait(i if since is None else since, lambda e: e["ev"] == "cue" and e.get("text", "").startswith(start), timeout)
+
+        def step(name: str, timeout: float, since: int | None = None):
+            return rn.log.wait(i if since is None else since, lambda e: e["ev"] == "import" and e.get("step") == name, timeout)
+
+        def uploads() -> list[dict]:
+            with urllib.request.urlopen(SERVER + "/sim/uploads", timeout=10) as r:
+                return json.loads(r.read())["uploads"]
+
+        def wait_for(pred, timeout: float, pause: float = 1.0) -> bool:
+            end = time.time() + timeout
+            while time.time() < end:
+                if pred():
+                    return True
+                time.sleep(pause)
+            return False
+
+        def transfer(method: str, args: dict | None = None, timeout: float = 30):
+            j = rn.log.mark()
+            post("/sim/command", {"op": "transfer", "method": method, "args": args or {}, "id": f"{method}-{time.time()}"})
+            return rn.log.wait(j, lambda e: e["ev"] == "transfer" and e.get("method") == method, timeout) or {}
+
+        # 1. No camera answers: the screen shows the cable source.
+        rn.tap_retry("Capture")
+        time.sleep(1.5)
+        rn.tap_retry("Import from camera")
+        step("failed", 40)
+        j = rn.log.mark()
+        button = rn.tap_retry("Use a cable or a card")
+        cable = cue("Turn the camera on and connect it to the phone with the cable.", 15, j)
+        # The emulator has no removable drive: after the search the app says the picker's buttons, then the picker opens.
+        line = cue("The phone does not see the camera as a drive. Android now shows a folder list.", 30, j)
+        dialog = rn.log.wait(j, lambda e: e["ev"] == "import" and e.get("step") == "dialog", 5)
+        checks.append(("the button 'Use a cable or a card' is active, and the app says the cable step", bool(button and cable), f"button={button} cue={bool(cable)}"))
+        checks.append(("before the folder picker the app says which buttons to choose", bool(line and dialog and dialog.get("kind") == "folder_picker_no_drive"),
+                       (line or {}).get("text", "no cue")))
+        if line:
+            rn.log.wait(j, lambda e: e["ev"] == "tts_done" and e["id"] == line["id"], 30)
+        use = press("Use this folder")
+        allow = press("Allow")
+        checks.append(("Android's folder picker opens at the folder and has the buttons 'Use this folder' and 'Allow'", use and allow, f"use={use} allow={allow}"))
+        connected = step("connected", 40, j)
+        said = cue("Connected to the folder pf_camera. 5 recordings, 4 are new. 3 selected", 15, j)
+        checks.append(("the recordings of DCIM/Camera01 are listed: 5 recordings, 4 new, 3 selected (said and logged)",
+                       bool(said and connected and connected.get("recordings") == 5 and connected.get("selected") == 3),
+                       f"event={connected} cue={(said or {}).get('text')}"))
+        rows = rn.labels("megabytes,") + rn.labels("gigabytes,")
+        timed = [r for r in rows if r.startswith("5 December 14:05") or r.startswith("Today 14:05")]
+        exact = [r for r in rows if "about" not in r and ("minutes" in r or "seconds" in r)]
+        pair = [r for r in rows if "not supported yet" in r]
+        checks.append(("each row has the time of the file name and the length from the file's header; the pair is not supported",
+                       len(timed) == 1 and len(exact) >= 4 and len(pair) == 1, f"rows={rows}"))
+
+        # 2. Copy and upload.
+        rn.tap_retry("Create a new map")
+        j = rn.log.mark()
+        rn.tap_retry("Start import")
+        started = cue("Copying 3 recordings from the camera", 15, j)
+        copy_end = step("copy_end", 180, j)
+        checks.append(("the copy ends with all 3 recordings on the phone",
+                       bool(started and copy_end and copy_end.get("reason") == "done" and copy_end.get("copied") == 3), f"event={copy_end}"))
+        want = {n: hashlib.sha256((card / "DCIM" / "Camera01" / n).read_bytes()).hexdigest() for n in
+                ("VID_20261205_140500_00_003.insv", "VID_20261205_100000_00_002.insv", "VID_20261203_083000_00_000.insv")}
+        all_up = wait_for(lambda: sum(1 for u in uploads() if u.get("complete")) == 3, 300, 2)
+        ups = {u["filename"]: u for u in uploads()}
+        same = all(ups.get(n, {}).get("sha256_now") == h for n, h in want.items())
+        checks.append(("the server has the same bytes of the 3 recordings", bool(all_up and same), f"complete={all_up} same bytes={same}"))
+        kept = adb("shell", "ls", f"{SIM_FOLDER}/DCIM/Camera01")
+        checks.append(("the recordings are still in the folder (the app does not delete)", all(n in kept for n in want), kept.strip()[-200:]))
+
+        # 3. A second connection of the same folder: the kept permission, no picker.
+        j = rn.log.mark()
+        info = transfer("connect", {"source": "saf", "options": {"auto": True}})
+        asked = [e for e in rn.log.since(j) if e["ev"] == "import" and e.get("step") == "dialog"]
+        checks.append(("the next connection of the same folder needs no folder picker",
+                       bool((info.get("result") or {}).get("serial", "").startswith("folder-")) and not asked, f"answer={info} dialogs={asked}"))
+        transfer("disconnect")
+    finally:
+        adb("shell", "rm", "-rf", SIM_FOLDER)
+        post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
+    rn.record("import_folder", checks, rn.log.since(i), (a, rn.speaker.offset()), expect_speech=False)
+
+
 def post_url(url: str, body: dict) -> dict:
     rq = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST")
     with urllib.request.urlopen(rq, timeout=10) as r:
@@ -1396,7 +1518,7 @@ def get_url(url: str) -> dict:
 
 
 TESTS = ["startup", "session", "where_am_i", "menus_keep_tracking", "voice_help", "poi_list", "stt_room", "stt_poi", "stt_stairs",
-         "stt_late", "feedback", "feedback_only", "feedback_form", "pair_device", "upload_queue", "import_fake_camera", "map_loading",
+         "stt_late", "feedback", "feedback_only", "feedback_form", "pair_device", "upload_queue", "import_fake_camera", "import_folder", "map_loading",
          "walked_lakehouse",
          "walked_fairhills_stairs"]
 
@@ -1428,6 +1550,7 @@ def run_tests(rn: Runner, log: Log, only: set[str] | None):
         ("pair_device", lambda: t_pair_device(rn)),
         ("upload_queue", lambda: t_upload_queue(rn)),
         ("import_fake_camera", lambda: t_import_fake_camera(rn)),
+        ("import_folder", lambda: t_import_folder(rn)),
         ("map_loading", lambda: t_map_loading(rn)),
         ("walked_lakehouse", lambda: t_walked(rn, "walked_lakehouse_be1ef2_trip2", "lakehouse_2026-11-18_be1ef2",
                                               LAKEHOUSE, 14.4, 26.8, _goal("lakehouse_2026-11-18_be1ef2", 2),

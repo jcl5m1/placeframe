@@ -999,7 +999,10 @@ void openImportFromCamera(BuildContext context, LocalizationSession session) {
             openStatus: (context) => openImportStatus(context, session),
             testCamera: Sim.enabled || _fakeCameraUrl.isNotEmpty,
             sourceOptions: {
-              if (_fakeCameraUrl.isNotEmpty) 'fake': {'url': _fakeCameraUrl}
+              if (_fakeCameraUrl.isNotEmpty) 'fake': {'url': _fakeCameraUrl},
+              // The emulator test of the cable source: Android's folder picker opens at the test's folder.
+              if (Sim.enabled)
+                'saf': {'initial_uri': 'content://com.android.externalstorage.documents/document/primary%3ADownload%2Fpf_camera'},
             },
           ))));
 }
