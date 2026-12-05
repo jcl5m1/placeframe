@@ -104,10 +104,104 @@ void main() {
     expect(s.queue.dropped.map((c) => c.text), ['A text with no keep.']);
   });
 
+  // #529: import texts had priority 3, above hazards (2): a hazard waited behind them.
+  group('import texts come after directions and hazards', () {
+    Cue hazard(double t, {int priority = 2}) =>
+        Cue(t, CueKind.warning, 'Caution, stairs going down ahead in 3 metres.', priority: priority, key: 'ev:hazard:h1');
+    Cue turn(double t) => Cue(t, CueKind.turn, 'Turn left now.', priority: 3, key: 'turn:1:now');
+
+    test('a hazard queued after an import text is said first', () {
+      final v = _Voice();
+      final s = Speaker(v)..now = 10;
+      s.say(Cue(10, CueKind.position, 'You are in the kitchen.', priority: 3, key: 'where'));
+      s.say(importCue(10, ImportText.cableSearching, 'import'));
+      s.say(Cue(10.5, CueKind.warning, 'Narrow passage in 2 metres.', priority: 1, key: 'ev:hazard:n1'));
+      s.say(hazard(10.6));
+      expect(v.texts, ['You are in the kitchen.']);
+      s.now = 11;
+      for (var i = 0; i < 3; i++) {
+        v.onDone!(v.spoken.last.$1);
+      }
+      expect(v.texts, [
+        'You are in the kitchen.',
+        'Caution, stairs going down ahead in 3 metres.',
+        'Narrow passage in 2 metres.',
+        ImportText.cableSearching,
+      ]);
+    });
+
+    test('a hazard or a direction queued after an import text is said before it', () {
+      final v = _Voice();
+      final s = Speaker(v)..now = 10;
+      s.say(Cue(10, CueKind.position, 'You are in the kitchen.', priority: 3, key: 'where'));
+      s.say(importCue(10, 'Uploaded 1 of 2.', 'import'));
+      s.say(importCue(10, ImportText.lowBattery(10), 'import'));
+      s.say(hazard(10.2));
+      s.say(turn(10.3));
+      s.say(Cue(10.4, CueKind.door, 'Door on the left.', priority: 1, key: 'ev:door:d1'));
+      expect(v.texts, ['You are in the kitchen.']);
+      for (var i = 0; i < 5; i++) {
+        v.onDone!(v.spoken.last.$1);
+      }
+      expect(v.texts, [
+        'You are in the kitchen.',
+        'Turn left now.',
+        'Caution, stairs going down ahead in 3 metres.',
+        'Door on the left.',
+        'Uploaded 1 of 2.',
+        ImportText.lowBattery(10),
+      ]);
+    });
+
+    test('a hazard cuts an import text; a needed import text is said again after the hazard', () {
+      final v = _Voice();
+      final s = Speaker(v)..now = 10;
+      s.say(importCue(10, ImportText.cableSearching, 'import'));
+      final cut = v.spoken.last.$1;
+      s.say(hazard(11, priority: 1)); // also the narrow passage (priority 1) cuts it
+      expect(v.texts.last, 'Caution, stairs going down ahead in 3 metres.');
+      v.onDone!(cut); // the end of the cut utterance: nothing starts
+      expect(v.texts.length, 2);
+      s.now = 30; // a needed text is not dropped for its age
+      v.onDone!(v.spoken.last.$1);
+      expect(v.texts, [ImportText.cableSearching, 'Caution, stairs going down ahead in 3 metres.', ImportText.cableSearching]);
+    });
+
+    test('a progress text that a hazard cut is not said again', () {
+      final v = _Voice();
+      final s = Speaker(v)
+        ..now = 10
+        ..verbose = true; // progress texts are said only with verbose speech
+      s.say(importCue(10, 'Copying VID_1.insv. 50 percent.', 'import:progress'));
+      s.say(hazard(10.5));
+      v.onDone!(v.spoken.last.$1);
+      expect(v.texts, ['Copying VID_1.insv. 50 percent.', 'Caution, stairs going down ahead in 3 metres.']);
+    });
+
+    test('a dialog waits for the end of its line when a hazard cut the line', () async {
+      final v = _Voice();
+      final s = Speaker(v)..now = 10;
+      var said = false;
+      final wait = s.sayAndWait(importCue(10, picker, 'import', state: true), timeout: sayTimeout(picker)).then((_) => said = true);
+      final first = v.spoken.last.$1;
+      s.say(hazard(12));
+      v.onDone!(first); // the cut utterance ends
+      await Future<void>.delayed(Duration.zero);
+      expect(said, isFalse);
+      v.onDone!(v.spoken.last.$1); // the hazard ends: the line is said again
+      expect(v.texts.last, picker);
+      await Future<void>.delayed(Duration.zero);
+      expect(said, isFalse);
+      v.onDone!(v.spoken.last.$1);
+      await wait;
+      expect(said, isTrue);
+    });
+  });
+
   test('a progress text and a confirmation can be dropped; they do not cancel the screen state', () {
     expect(importCue(0, 'Copying. 50 percent.', 'import:progress').keep, isFalse);
     expect(importCue(0, 'Selected. 3 selected.', 'import:confirm').keep, isFalse);
-    final c = importCue(0, 'Uploaded: VID_1.insv.', 'import');
+    final c = importCue(0, 'Uploaded 1 of 2.', 'import');
     expect(c.keep, isTrue);
     expect(c.cancels, isEmpty);
     expect(c.tag, isNull);

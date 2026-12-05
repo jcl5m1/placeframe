@@ -818,7 +818,8 @@ class Cue {
   final CueKind kind;
   final String text;
   final Haptic haptic;
-  // 2: interrupts what is being said (stairs, hazards, off route); 1: queued; 0: may be dropped when late.
+  // 2: interrupts what is being said (stairs, hazards, off route); 1: queued; 0: may be dropped when late. Import
+  // texts (keys 'import' and 'import:*') are priority 1 and below every other cue of priority 1 (SpeechQueue).
   final int priority;
   final String key;
   @override
@@ -1992,22 +1993,36 @@ class SpeechQueue {
     final cur = speaking;
     if (cur == null) return speaking = c;
     final stale = progress != null && cur.routeS != null && cur.kind != CueKind.arrive && progress > cur.routeS! + 0.5;
-    if (c.priority >= 2 && (cur.priority < c.priority || stale && cur.priority == c.priority)) {
-      // A more urgent cue, or one about a point the user has passed: say the new cue now; the cut cue is not
-      // repeated.
+    if (c.priority >= 2 && (cur.priority < c.priority || stale && cur.priority == c.priority) ||
+        c.kind == CueKind.warning && isImportCue(cur) && !isImportCue(c)) {
+      // A more urgent cue, a hazard over an import text, or one about a point the user has passed: say the new cue
+      // now. The cut cue is not repeated, but a cut cue that the user must hear (Cue.keep) waits and is said again.
+      if (cur.keep) _queue.insert(_placeOf(cur, first: true), cur);
       return speaking = c;
     }
     if (c.priority == 0) {
       dropped.add(c);
       return null;
     }
-    if (c.priority >= 2) {
-      final i = _queue.indexWhere((q) => q.priority < c.priority);
-      _queue.insert(i < 0 ? _queue.length : i, c);
-    } else {
-      _queue.add(c);
-    }
+    _queue.insert(_placeOf(c), c);
     return null;
+  }
+
+  // Import texts (Import from camera, the upload queue: lib/import_speech.dart) come after every other cue: a
+  // hazard or a direction never waits behind them.
+  static bool isImportCue(Cue c) => c.key == 'import' || c.key.startsWith('import:');
+
+  // True while [c] waits in the queue (not being said).
+  bool waiting(Cue c) => _queue.any((q) => identical(q, c));
+
+  // Where a cue goes in the queue: after the cues of a higher place (a higher priority; at priority 1, the other
+  // cues before the import texts) and, unless [first], after the cues of the same place. [first]: a cut cue that
+  // is said again goes before the cues of its own place.
+  int _placeOf(Cue c, {bool first = false}) {
+    int place(Cue q) => 2 * q.priority + (isImportCue(q) ? 0 : 1);
+    final p = place(c);
+    final i = _queue.indexWhere((q) => first ? place(q) <= p : place(q) < p);
+    return i < 0 ? _queue.length : i;
   }
 
   // The cue being said has ended. Returns the next cue to say, or null. [progress]: the user's distance along the
