@@ -116,7 +116,7 @@ def under_heavy(argv: list[str]) -> None:
     heavy = os.environ.get("PF_SIM_HEAVY", str(HOME / "github" / "jcl5m1" / "discord_agent" / "bin" / "heavy"))
     if os.environ.get("HEAVY_UNIT") or os.environ.get("PF_SIM_NO_HEAVY") or not os.access(heavy, os.X_OK):
         return
-    os.execv(heavy, [heavy, "--class", "android-emulator", "--mem", os.environ.get("PF_SIM_HEAVY_MEM", "6G"),
+    os.execv(heavy, [heavy, "--class", "android-emulator", "--mem", os.environ.get("PF_SIM_HEAVY_MEM", "8G"),
                      "--name", "sim-test " + Path(argv[0]).stem, "--", sys.executable, "-u", *argv])
 
 

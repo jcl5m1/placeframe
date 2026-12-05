@@ -456,7 +456,8 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
   (`system-images;android-34;google_apis_playstore;x86_64`); the AVD is in `~/pf_data/sim_test/avd`. The host's adb
   sees it as `emulator-5580`. `run_all.sh` stops it at the end (`docker rm -f pf-sim-emulator`).
 - **Through bin/heavy, few disk writes** (task #135): `run_all.py` (and `demo_video.py`) start themselves under
-  `bin/heavy --class android-emulator --mem 6G` (one such job at a time; it waits while the machine is loaded and
+  `bin/heavy --class android-emulator --mem 8G` (`PF_SIM_HEAVY_MEM`; 6G was too small: the kernel stopped the R8
+  release build of `release_smoke`, Java at 3.2 GB next to the emulator; one such job at a time; it waits while the machine is loaded and
   shows in the job report; `PF_SIM_NO_HEAVY=1` runs directly), and `start.sh` labels the container
   `heavy.unit=$HEAVY_UNIT`, so heavy counts it and stops it with the job. A full run wrote 1.6-2.1 GB and read
   4.4-7 GB (11-19: "128 GB" in the job report, read+written and counted twice by LVM; really ~55 GB read, ~9 GB
