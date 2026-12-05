@@ -259,8 +259,10 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
     found"); then import texts (priority 1, `import` and `import:*` keys). A cue of priority 2 or more, and every
     hazard cue (kind `warning`, also the narrow passage of priority 1), cuts an import text that is being said and
     is queued before the waiting import texts; any other cue is queued before the waiting import texts too. A cut
-    import text with `Cue.keep` waits and is said again from its start after the cue that cut it. (3) Each such text of
-    the Import screen is the screen's new state and cancels the screen's older texts (the rule of #283: a
+    import text with `Cue.keep` waits and is said again from its start after the cue that cut it. Import texts
+    without `Cue.keep` (`import:progress`, `import:confirm`) are therefore dropped after 4 s of waiting in the
+    queue, not after 8 s as at priority 3. (3) Each such text of the Import screen is the screen's new state and
+    cancels the screen's older texts (the rule of #283: a
     message that is not true any more is not said): one that waits is removed, one that is being said is cut.
     Example: the user chooses **Use a cable or a card** while the app says "No camera found. ... choose Search
     again."; the app stops that line and says the cable step at once. The text of the step is also the first
