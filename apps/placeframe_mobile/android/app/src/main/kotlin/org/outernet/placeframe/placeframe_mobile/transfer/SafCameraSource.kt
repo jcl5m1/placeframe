@@ -3,10 +3,12 @@ package org.outernet.placeframe.placeframe_mobile.transfer
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.database.Cursor
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.os.storage.StorageManager
@@ -201,14 +203,16 @@ class SafCameraSource(
             if (!awaitDrive(t)) throw CameraException(CameraErr.GONE, GONE_TEXT)
             fd = descriptor(uri) ?: throw CameraException(CameraErr.GONE, GONE_TEXT)
         }
+        // A file with random access has a size. A drive that Android reads as a stream has none: the copy then
+        // starts again from the first byte.
+        val seekable = fd.statSize >= offset
         val input = ParcelFileDescriptor.AutoCloseInputStream(fd)
         var at = 0L
-        if (offset > 0) {
+        if (offset > 0 && seekable) {
             try {
                 input.channel.position(offset)
                 at = offset
             } catch (e: IOException) {
-                // Not a file with random access (a drive that Android reads as a stream): the copy starts again.
             }
         }
         return Opened(Tracked(input).also { stream = it }, at)
@@ -297,7 +301,7 @@ class SafCameraSource(
     // The name of the chosen folder as Android shows it.
     private fun label(tree: Uri): String {
         val name = try {
-            resolver.query(DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)), arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)
+            query(DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree)), arrayOf(Document.COLUMN_DISPLAY_NAME))
                 ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
         } catch (e: Exception) {
             null
@@ -305,9 +309,12 @@ class SafCameraSource(
         return if (isCard(tree)) "camera drive" else if (name.isNullOrBlank()) "folder" else "folder $name"
     }
 
+    private fun query(uri: Uri, columns: Array<String>): Cursor? =
+        if (Build.VERSION.SDK_INT >= 26) resolver.query(uri, columns, null as Bundle?, null) else resolver.query(uri, columns, null, null, null)
+
     private fun children(tree: Uri, parent: String): List<Doc> {
         val cursor = try {
-            resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent), COLUMNS, null, null, null)
+            query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent), COLUMNS)
         } catch (e: Exception) {
             null
         } ?: throw if (permitted(tree)) CameraException(CameraErr.GONE, GONE_TEXT) else CameraException(CameraErr.PERMISSION, PERMISSION_TEXT)

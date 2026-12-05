@@ -480,12 +480,11 @@ void main() {
       fake.connectEvents = ['searching', 'found'];
       fake.connectDialog = 'folder_picker';
       await open(tester);
-      expect(said, [
-        ImportText.cableSearching,
-        'Found: X5. Connecting.',
-        ImportText.dialog('folder_picker'),
-        'Connected to the X5. 2 recordings, 2 are new. 1 selected, 6.0 gigabytes.',
-      ]);
+      // The fake native side does not wait for the app's line; the real one opens the picker after dialogSaid.
+      expect(said.take(2), [ImportText.cableSearching, 'Found: X5. Connecting.']);
+      expect(said, contains(ImportText.dialog('folder_picker')));
+      expect(said, contains('Connected to the X5. 2 recordings, 2 are new. 1 selected, 6.0 gigabytes.'));
+      expect(said.length, 4);
       // The screen opened by itself: the native side opens no picker when the phone sees no drive.
       expect((fake.lastConnect!['options'] as Map)['auto'], isTrue);
       // The picker opens only after the app said its line.
@@ -497,12 +496,14 @@ void main() {
       // The drive goes away in the middle of the copy and comes back.
       fake.cameraEvent('drive_gone');
       await tester.pump();
+      await tester.pump();
       expect(said.last, ImportText.driveGone);
       expect(find.text(ImportText.driveGone), findsOneWidget);
       fake.cameraEvent('drive_back');
       await tester.pump();
       expect(said.last, ImportText.driveBack);
       fake.events.add({'type': 'phase', 'phase': 'copy_done', 'reason': 'camera_gone', 'copied': 0, 'waiting': 1, 'failed': 0, 'total': 1, 'cable': true});
+      await tester.pump();
       await tester.pump();
       expect(find.text('The camera is not connected. 0 of 1 recording are on the phone. Connect the cable again and open Import to continue.'), findsOneWidget);
     });
