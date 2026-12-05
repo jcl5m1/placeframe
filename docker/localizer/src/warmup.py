@@ -32,6 +32,9 @@ from core.reconstruction_metrics import ReconstructionMetrics
 
 WARM_FILE = "warm_maps.json"
 MAX_MAPS = 8  # the most recent loads; older entries are forgotten
+# The maps a process warms at start: the most recent ones of the list (task #445: warming all 8 in 3 processes at once
+# filled the load slot for minutes and delayed the first requests' maps; the others load on first use).
+WARM_MAPS = int(os.environ.get("LOCALIZER_WARM_MAPS", "2"))
 ENABLED = os.environ.get("LOCALIZER_WARM", "1") != "0"
 
 _lock = Lock()  # this process's read-modify-write of the warm file
@@ -63,7 +66,7 @@ def read_warm_maps(reconstructions_dir: Path) -> list[tuple[UUID, Reconstruction
 def warm_maps(reconstructions_dir: Path, load: Callable[[UUID, ReconstructionMetrics], None]) -> list[UUID]:
     """Load every map of the warm list through load (the map cache); a map that fails is skipped."""
     warmed: list[UUID] = []
-    for id, metrics in read_warm_maps(reconstructions_dir):
+    for id, metrics in read_warm_maps(reconstructions_dir)[: max(WARM_MAPS, 0)]:
         t = monotonic()
         try:
             load(id, metrics)

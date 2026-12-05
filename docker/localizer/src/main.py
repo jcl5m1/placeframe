@@ -7,8 +7,9 @@ from io import BytesIO
 from functools import partial
 from os import environ
 from pathlib import Path
-from threading import Lock
-from typing import Annotated, TypedDict
+from contextlib import contextmanager
+from time import monotonic, sleep, time
+from typing import Annotated, TypedDict, cast
 from uuid import UUID
 
 from common.boto_clients import create_s3_client
@@ -36,6 +37,7 @@ from litestar.status_codes import (
     HTTP_413_REQUEST_ENTITY_TOO_LARGE,
     HTTP_415_UNSUPPORTED_MEDIA_TYPE,
     HTTP_422_UNPROCESSABLE_ENTITY,
+    HTTP_503_SERVICE_UNAVAILABLE,
 )
 from PIL import Image as PILImage, UnidentifiedImageError
 from core.transform import Float3, Float4, Transform
@@ -48,20 +50,16 @@ from .map import MAP_MANIFESTS, Map, ledgers, load_map
 from .map_cache import MapCache
 from .rectify import CameraImageMismatch, rectify
 from .landmarks import FrameLandmarks, NotLocalized, frame_landmarks, not_localized_response
-from .schemas import LoadState, Localization, TrackedLocalization
+from .schemas import Localization, TrackedLocalization
 from .settings import get_settings
-from .tiles import TileGroups, localize_in_tiles
+from .tiles import TileGroups, localize_in_tiles, tiles_to_try
 from .tracker import Candidate, FrameResult, Sessions, Tracker, pose_from_quaternion, sigma
 
 RECONSTRUCTIONS_DIR = Path("/tmp/reconstructions")
 CALIBRATION_GLOBAL_PATH = Path("/etc/placeframe/calibration/global.json")
 
 
-_executor = ThreadPoolExecutor(max_workers=2)
 _track_executor = ThreadPoolExecutor(max_workers=int(environ.get("LOCALIZER_TRACK_WORKERS", "2")))
-_load_lock = Lock()
-_load_state: dict[UUID, LoadState] = {}
-_load_error: dict[UUID, str] = {}
 
 
 def _forget_map(key: int) -> None:
@@ -70,8 +68,132 @@ def _forget_map(key: int) -> None:
     forget_map(key)
 
 
+def _warm_list() -> set[UUID]:
+    return {id for id, _ in warmup.read_warm_maps(RECONSTRUCTIONS_DIR)}
+
+
+# The size of a map in memory before it loads: 1.5 x its features.h5 + global_descriptors.h5 (12-03, 8 maps measured
+# after a load: 0.7 to 2.4 x, most 1.4 to 1.8 x). 0 without a manifest.
+SIZE_PER_FILE_BYTE = 1.5
+
+
+def _estimate(id: UUID) -> int:
+    from .map import MAP_MANIFESTS
+    from core.h5 import FEATURES_FILE, GLOBAL_DESCRIPTORS_FILE
+
+    path = MAP_MANIFESTS / f"{id}.json"
+    if not path.is_file():
+        return 0
+    objects = json.loads(path.read_text())["objects"]
+    return int(SIZE_PER_FILE_BYTE * sum(int(objects.get(f, {}).get("size", 0)) for f in (FEATURES_FILE, GLOBAL_DESCRIPTORS_FILE)))
+
+
+# One map load at a time in the container (task #445): on 12-03 20:56 the three processes read the same warm map in
+# the same second (the shared bundle lock lined them up), their load peaks came together and the container hit its
+# 14 GiB limit (OOM). LOCALIZER_LOAD_SLOTS: the number of loads at a time (file locks in the reconstructions dir).
+LOAD_SLOTS = int(environ.get("LOCALIZER_LOAD_SLOTS", "1"))
+
+
+@contextmanager
+def _load_slot(low: bool = False):
+    """A load slot of the container; yields True when it is held. low (a warm load): one try only, and only while no
+    request load waits for a slot (a request load touches load.wanted while it waits); yields False when it is not
+    free, and the caller tries again later without holding any lock (map_cache.py)."""
+    files = []
+    wanted = RECONSTRUCTIONS_DIR / "load.wanted"
+    try:
+        for k in range(max(LOAD_SLOTS, 1)):
+            files.append(open(RECONSTRUCTIONS_DIR / f"load.slot.{k}", "a"))
+    except OSError as e:  # no slot files (a removed directory): the load goes on without a slot
+        print(f"map load slot: not used ({e})")
+        for f in files:
+            f.close()
+        yield True
+        return
+    try:
+        if low:
+            try:
+                waiting = time() - wanted.stat().st_mtime < 2.0
+            except OSError:
+                waiting = False
+            yield (not waiting) and _try_lock(files)
+            return
+        while not _try_lock(files):
+            try:
+                wanted.touch()
+            except OSError:
+                pass
+            sleep(0.2)
+        yield True
+    finally:
+        for f in files:
+            f.close()  # releases the lock
+
+
+def _try_lock(files: list) -> bool:
+    import fcntl
+
+    for f in files:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            continue
+    return False
+
+
+# The host's free memory counts too (12-04, before the next live deploy): the reconstructor's cap (22g) and the
+# localizer's (14g) are more than the 30 GB of the machine, so the container can have room while the host has none.
+# The headroom is the smaller of the container's and the host's MemAvailable minus LOCALIZER_HOST_FLOOR_GB (1.5):
+# the memory guard (1.5 GiB headroom) then keeps the host's MemAvailable above about 3 GiB.
+HOST_FLOOR = int(float(environ.get("LOCALIZER_HOST_FLOOR_GB", "1.5")) * 2**30)
+
+
+def _container_headroom(cgroup: Path = Path("/sys/fs/cgroup"), meminfo: Path = Path("/proc/meminfo")) -> int | None:
+    """min(the cgroup limit minus its anonymous memory, the host's MemAvailable minus HOST_FLOOR); None: unknown."""
+    values = []
+    try:
+        limit = (cgroup / "memory.max").read_text().strip()
+        if limit != "max":
+            stat = dict(line.split() for line in (cgroup / "memory.stat").read_text().splitlines())
+            values.append(int(limit) - int(stat["anon"]) - int(stat.get("shmem", 0)))
+    except (OSError, KeyError, ValueError):
+        pass
+    try:  # /proc/meminfo in a container shows the host's memory
+        for line in meminfo.read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                values.append(int(line.split()[1]) * 1024 - HOST_FLOOR)
+    except (OSError, ValueError, IndexError):
+        pass
+    return min(values) if values else None
+
+
+# A big build on the home reconstructor holds bin/heavy's "hold" slot (placeframe-insta360 build_hold.py,
+# reconstruct_ram.HeavyHold): an flock on <heavy dir>/hold.<n>.lock. While a hold is active, no warm load starts (the
+# build may need the memory); request loads go on. The heavy dir is mounted read-only (compose.local.yml).
+HEAVY_DIR = Path(environ.get("LOCALIZER_HEAVY_DIR", "/run/heavy"))
+
+
+def build_hold_active(heavy_dir: Path | None = None) -> bool:
+    import fcntl
+
+    for p in sorted((heavy_dir or HEAVY_DIR).glob("hold.*.lock")):
+        try:
+            with open(p) as f:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    fcntl.flock(f, fcntl.LOCK_UN)
+                except BlockingIOError:
+                    return True
+        except OSError:
+            continue
+    return False
+
+
 # Loaded maps of this process: least recently used ones dropped above LOCALIZER_MAP_CACHE_GB (map_cache.py, #295).
-_maps: MapCache[Map] = MapCache(on_free=_forget_map)
+# The idle drop keeps the maps of the warm list (task #445).
+_maps: MapCache[Map] = MapCache(on_free=_forget_map, pinned=_warm_list, estimate=_estimate, load_slot=_load_slot,
+                               headroom=_container_headroom)
 _sessions = Sessions()
 # Tile plans of places built as tiles (fleet/tiler.py map groups, mounted with the manifests; tiles.py, #295).
 _tile_groups = TileGroups(MAP_MANIFESTS / "groups")
@@ -92,6 +214,7 @@ if not environ.get("CODEGEN"):
 
     load_models()
     _maps.start_idle_sweep()
+    _maps.start_memory_guard()
     pipeline_version = environ["LOCALIZER_SHA"]
     calibration = load_global_calibration(CALIBRATION_GLOBAL_PATH, pipeline_version)
     print(f"Loaded global calibration (pipeline_version={pipeline_version[:12]}…)")
@@ -118,24 +241,104 @@ def checked_load_map(id: UUID, metrics: ReconstructionMetrics) -> Map:
         raise HTTPException(status_code=HTTP_409_CONFLICT, detail=str(e)) from e
 
 
-def get_map(id: UUID, metrics: ReconstructionMetrics) -> Map:
-    fresh = id not in _maps
-    m = _maps.get(id, partial(checked_load_map, id, metrics))
-    # Approved landmark removals (task #330, map.py): a map whose ledger's approved list changed since it was
-    # loaded is loaded again. A request that already holds the old copy finishes with it.
-    if ledgers.approved(id)[0] != m.ledger_stamp:
-        print(f"map {id}: its approved landmark removals changed; loading the map again")
-        _maps.discard(id, m)
-        fresh = True
-        m = _maps.get(id, partial(checked_load_map, id, metrics))
-    if fresh:
-        warmup.record_map(RECONSTRUCTIONS_DIR, id, metrics)  # so a restart warms it (warmup.py, task #378)
+# A request whose map is not loaded in this process does not wait for the load (task #445). The map loads in a
+# background thread, and the request gets 503 with extra.code "map_loading" and a Retry-After header at once; the
+# requests for the maps that are loaded go on. Before, the load ran in the request: 12-26 s of reads, up to 100 s on a
+# loaded machine, and all the requests of the process waited (12-03: the API's 60 s call timed out, 502).
+RETRY_AFTER_S = int(environ.get("LOCALIZER_RETRY_AFTER_S", "5"))
+# A request whose map loads waits this long (async: the process serves other requests meanwhile) before it gets 503:
+# a small map, or a load that is nearly done, then answers 201 at once (12-04: the first frames got 503 for loads of
+# a few seconds).
+LOAD_WAIT_S = float(environ.get("LOCALIZER_LOAD_WAIT_S", "8"))
+
+
+async def await_maps(get):
+    """get() (the maps of a request, or MapLoading); tried again every 0.25 s for up to LOAD_WAIT_S."""
+    from asyncio import sleep as async_sleep
+
+    end = monotonic() + LOAD_WAIT_S
+    while True:
+        try:
+            return get()
+        except MapLoading:
+            if monotonic() >= end:
+                raise
+        await async_sleep(0.25)
+RECORD_EVERY_S = 600.0  # a map in use goes to the front of the warm list at most this often per process
+_recorded: dict[UUID, float] = {}
+
+
+class MapLoading(Exception):
+    def __init__(self, ids: list[UUID]) -> None:
+        super().__init__(ids)
+        self.ids = ids
+
+
+def map_loading_response(_request: object, e: MapLoading):
+    from litestar import Response
+
+    return Response(
+        {
+            "status_code": HTTP_503_SERVICE_UNAVAILABLE,
+            "detail": "Map loading: " + ", ".join(str(i) for i in e.ids) + f"; retry in {RETRY_AFTER_S} s",
+            "extra": {"code": "map_loading", "maps": [str(i) for i in e.ids]},
+        },
+        status_code=HTTP_503_SERVICE_UNAVAILABLE,
+        headers={"Retry-After": str(RETRY_AFTER_S)},
+    )
+
+
+def _load_and_record(id: UUID, metrics: ReconstructionMetrics) -> Map:
+    m = checked_load_map(id, metrics)
+    warmup.record_map(RECONSTRUCTIONS_DIR, id, metrics)  # so a restart warms it (warmup.py, task #378)
+    _recorded[id] = monotonic()
     return m
 
 
+def ready_map(id: UUID, metrics: ReconstructionMetrics) -> Map | None:
+    """The loaded map, or None while it loads in the background (a load starts when none runs)."""
+    m = _maps.ready(id, partial(_load_and_record, id, metrics))
+    if m is None:
+        return None
+    # Approved landmark removals (task #330, map.py): a map whose ledger's approved list changed since it was loaded
+    # is loaded again in the background; the requests use the old copy until the new one is loaded.
+    if ledgers.approved(id)[0] != m.ledger_stamp and not _maps.loading(id):
+        print(f"map {id}: its approved landmark removals changed; loading the map again")
+        _maps.refresh(id, partial(_load_and_record, id, metrics))
+    if monotonic() - _recorded.get(id, -RECORD_EVERY_S) >= RECORD_EVERY_S:
+        _recorded[id] = monotonic()
+        warmup.record_map(RECONSTRUCTIONS_DIR, id, metrics)  # a map in use stays in the warm list
+    return m
+
+
+def require_maps(ids: list[UUID], metrics: dict[UUID, ReconstructionMetrics]) -> dict[UUID, Map]:
+    """The maps of a request; all loads start at once. MapLoading (503) while one of them is not loaded yet, but only
+    when all of them fit in the map cache together: a request whose maps do not fit gets an answer from the maps
+    that are loaded (the others load meanwhile), never 503 again and again; 503 only when none is loaded."""
+    maps = {id: ready_map(id, metrics[id]) for id in dict.fromkeys(ids)}
+    loading = [id for id, m in maps.items() if m is None]
+    ready = {id: m for id, m in maps.items() if m is not None}
+    if loading:
+        total = sum(_maps.expected_bytes(id) for id in maps)
+        if not ready or _maps.limit_bytes <= 0 or total <= _maps.limit_bytes:
+            raise MapLoading(loading)
+        print(f"maps {', '.join(str(i)[:8] for i in maps)}: {total / 2**30:.1f} GiB together, more than the map cache; "
+              f"answering from the loaded ones ({', '.join(str(i)[:8] for i in ready)})")
+    return ready
+
+
 def warm_map(id: UUID, metrics: ReconstructionMetrics) -> None:
-    """Load a map of the warm list through the map cache: a request for it shares the load, never doubles it."""
-    _maps.get(id, partial(checked_load_map, id, metrics))
+    """Load a map of the warm list through the map cache: a request for it gets 503 map_loading until it is loaded,
+    and the map is never loaded twice. A map that does not fit next to the loaded maps is not warmed: warming never
+    drops a map (12-03: the 8 maps of the warm list in a 2 GiB cache were loaded and dropped in turn)."""
+    if build_hold_active():
+        print(f"warm maps: {id} not warmed: a build holds the machine's memory (bin/heavy hold)")
+        return
+    if not _maps.fits(id):
+        print(f"warm maps: {id} not warmed: the map cache is full")
+        return
+    if _maps.get(id, partial(checked_load_map, id, metrics), optional=True) is None:
+        print(f"warm maps: {id} not warmed: the container has not the memory for it")
 
 
 # Query images come from any signed-in user. Phones send JPEG, at most 1920 x 1080 so far (2,484 recorded queries,
@@ -177,7 +380,7 @@ def rectified_query(camera: CameraConfig, image: bytes):
 @post(
     "/localization",
     operation_class=MultipartRequestOperation,
-    exception_handlers={NotLocalized: not_localized_response},
+    exception_handlers={NotLocalized: not_localized_response, MapLoading: map_loading_response},
 )
 async def localize_image(
     data: Annotated[LocalizationRequest, Body(media_type=RequestEncodingType.MULTI_PART)],
@@ -197,8 +400,11 @@ async def localize_image(
     errors: list[str] = []
     failed: list[dict] = []  # the landmark records of the maps that did not localize (task #352)
 
+    maps = await await_maps(partial(require_maps, data.reconstruction_ids, data.metrics))
     for id in data.reconstruction_ids:
-        map = get_map(id, data.metrics[id])
+        if id not in maps:  # still loading; the request's maps do not fit in the cache together
+            continue
+        map = maps[id]
 
         try:
             assert calibration is not None  # CODEGEN-guarded; runtime always has it
@@ -244,7 +450,11 @@ class TrackedLocalizationRequest(MultipartRequestModel):
 
 # Localization of a moving client: each frame comes with its odometry pose, and a per-session multi-hypothesis
 # tracker keeps every place the frames could be from, returning the most probable one (OpenCV axes only).
-@post("/localization/track", operation_class=MultipartRequestOperation)
+@post(
+    "/localization/track",
+    operation_class=MultipartRequestOperation,
+    exception_handlers={MapLoading: map_loading_response},
+)
 async def localize_tracked(
     data: Annotated[TrackedLocalizationRequest, Body(media_type=RequestEncodingType.MULTI_PART)],
 ) -> TrackedLocalization:
@@ -263,9 +473,36 @@ async def localize_tracked(
     assert calibration is not None  # CODEGEN-guarded; runtime always has it
     hint = _position_hint(data.position_hint)
     groups, single = _tile_groups.split([str(i) for i in data.reconstruction_ids])
+    def frame_maps() -> dict[UUID, Map]:
+        # The maps of this frame before any tracker update (task #445): every single map must be loaded, and of each
+        # tiled place at least one of the tiles to try (the frame is localized against the loaded ones; the others load
+        # meanwhile). Else the frame gets 503 map_loading and no tracker has seen it.
+        maps: dict[UUID, Map] = {}
+        loading: list[UUID] = []
+        if single:
+            try:
+                maps |= require_maps([UUID(i) for i in single], data.metrics)
+            except MapLoading as e:
+                loading += e.ids
+        for group, (router, _) in groups.items():
+            tracker = _sessions.get(data.session_id, f"group:{group}")
+            tiles, _why = tiles_to_try(
+                router, tracker.tile, tracker.predicted_map_from_camera(odom_from_camera), hint, tracker.confident
+            )
+            ready = {UUID(t): m for t in tiles if (m := ready_map(UUID(t), data.metrics[UUID(t)])) is not None}
+            maps |= ready
+            if not ready:
+                loading += [UUID(t) for t in tiles]
+        if loading:
+            raise MapLoading(loading)
+        return maps
+
+    maps = await await_maps(frame_maps)
 
     async def candidates_for(id: UUID, tracker: Tracker) -> list[Candidate]:
-        map = get_map(id, data.metrics[id])
+        map = maps.get(id)
+        if map is None:  # a tile that still loads: no candidates from it in this frame
+            return []
         # On a worker thread: one request's CPU work (decoding, pose estimation) overlaps another's GPU work, and
         # the server keeps answering while a frame is processed.
         candidates = await get_running_loop().run_in_executor(
@@ -295,7 +532,7 @@ async def localize_tracked(
         )
 
     results: list[tuple[UUID, Tracker, FrameResult, list[Candidate]]] = []
-    for id in (UUID(i) for i in single):
+    for id in (UUID(i) for i in single if UUID(i) in maps):
         tracker = _sessions.get(data.session_id, str(id))
         candidates = await candidates_for(id, tracker)
         results.append((id, tracker, tracker.update(odom_from_camera, candidates), candidates))
