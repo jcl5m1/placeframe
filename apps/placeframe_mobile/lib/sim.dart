@@ -1,19 +1,23 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 
 import 'ar_frames.dart';
 import 'geo.dart';
 import 'guidance.dart';
+import 'import_queue.dart';
 import 'test_guide.dart';
 
 // Simulated AR input for the emulator tests (tool/sim_test): replaces the native ARCore session, which an emulator
 // does not have. Only in debug builds made with --dart-define=PF_SIM=true; release and normal debug builds never
-// use it.
+// use it. One exception: the release smoke test (tool/sim_test, test release_smoke) makes a release build with
+// PF_SIM=true and PF_SIM_RELEASE=true, to start the code that R8 changed. That APK is only for the emulator.
 //
 // When localization starts (by itself after sign-in, or with "Start localizing") the app gets a scenario from the
 // test server (GET <server>/sim/scenario, see tool/sim_test/sim_server.py) and plays it in real time:
@@ -27,7 +31,7 @@ import 'test_guide.dart';
 //           start point; odometry = map frame, the test server answers every frame with an identity alignment.
 // The tests read the app's "PF:EV {json}" log lines (Sim.event: navigate.dart, voice.dart, here).
 class Sim {
-  static const enabled = kDebugMode && bool.fromEnvironment('PF_SIM');
+  static const enabled = (kDebugMode || bool.fromEnvironment('PF_SIM_RELEASE')) && bool.fromEnvironment('PF_SIM');
 
   static String serverUrl = '';
   // Set by the localization session: the floor plan and the route being followed (follow mode).
@@ -57,7 +61,10 @@ class Sim {
   // Test commands (GET <server>/sim/command, every 0.3 s): the tests press the app's controls through the
   // accessibility tree, as TalkBack does (uiautomator cannot read a screen that redraws at 10 Hz).
   //   {"op": "tap", "label": "Choose destination"}   the first control whose label starts with it (then: contains)
+  //   {"op": "tap", "label": "Start import", "scroll": true}   not found: scrolls the list one step for the next try
   //   {"op": "labels", "match": "stop"}                logs the labels of the screen that contain match (all without)
+  //   {"op": "transfer", "method": "queue", "args": {}}  a method of the recording transfer channel
+  //   {"op": "make_file", "name": "VID_x.insv", "size": 9437184}  a test recording in the app's private storage
   static Timer? _commands;
   static SemanticsHandle? _semantics;
 
@@ -121,6 +128,23 @@ class Sim {
             if (label(n).isNotEmpty && label(n).toLowerCase().contains(match))
               {'label': label(n), 'tap': n.getSemanticsData().hasAction(SemanticsAction.tap)}
         ]});
+      case 'transfer':
+        // A method of the recording transfer channel by name (enqueue, queue, pause, settings ...), with the answer
+        // as an event: the tests add a file to the upload queue and read the queue this way.
+        final q = ImportQueue.instance;
+        if (q == null) {
+          event({'ev': 'transfer', 'id': cmd['id'], 'method': cmd['method'], 'error': 'no queue'});
+          break;
+        }
+        q.raw(cmd['method'] as String, (cmd['args'] as Map?)?.cast<String, dynamic>()).then(
+            (v) => event({'ev': 'transfer', 'id': cmd['id'], 'method': cmd['method'], 'result': v}),
+            onError: (Object e) => event({'ev': 'transfer', 'id': cmd['id'], 'method': cmd['method'], 'error': '$e'}));
+      case 'make_file':
+        // A release build has no run-as, so the test cannot put a file into the app's storage: the app makes it.
+        // The bytes are a fixed pattern (byte i = (i * 31 + 7) mod 256, "ftyp" at 4), so the test knows the SHA-256.
+        _makeFile(cmd['name'] as String, (cmd['size'] as num).toInt()).then(
+            (path) => event({'ev': 'make_file', 'id': cmd['id'], 'path': path}),
+            onError: (Object e) => event({'ev': 'make_file', 'id': cmd['id'], 'error': '$e'}));
       case 'tap':
         final want = (cmd['label'] as String).toLowerCase();
         final taps = [for (final e in nodes) if (e.$2.getSemanticsData().hasAction(SemanticsAction.tap)) e];
@@ -128,14 +152,46 @@ class Sim {
             taps.where((e) => label(e.$2).toLowerCase().contains(want)).firstOrNull;
         // 'xy': the centre of the tapped control in screen pixels (the demo video marks the tap there).
         final c = hit == null ? null : _screenRect(hit.$2).center;
+        // 'scroll': true and no such control: the list scrolls one step (as TalkBack's scroll gesture), so the next
+        // try of the same tap can find a control that the list did not build yet. At the end of the list the
+        // direction changes.
+        var scrolled = false;
+        if (hit == null && cmd['scroll'] == true) {
+            bool can(SemanticsNode n, SemanticsAction a) => n.getSemanticsData().hasAction(a);
+            final lists = [for (final e in nodes) if (can(e.$2, SemanticsAction.scrollUp) || can(e.$2, SemanticsAction.scrollDown)) e];
+            if (lists.isNotEmpty) {
+              final (owner, node) = lists.first;
+              if (!can(node, SemanticsAction.scrollUp)) _scrollBack = true;
+              if (!can(node, SemanticsAction.scrollDown)) _scrollBack = false;
+              owner.performAction(node.id, _scrollBack ? SemanticsAction.scrollDown : SemanticsAction.scrollUp);
+              scrolled = true;
+            }
+        }
         event({'ev': 'tap', 'id': cmd['id'], 'want': cmd['label'], 'label': hit == null ? null : label(hit.$2),
-            if (c != null) 'xy': [c.dx, c.dy]});
+            if (c != null) 'xy': [c.dx, c.dy], if (scrolled) 'scrolled': true});
         if (hit != null) hit.$1.performAction(hit.$2.id, SemanticsAction.tap);
     }
   }
 
+  static bool _scrollBack = false; // the 'tap' command with 'scroll': the list is at its end, the next steps go back
+
   // One structured line for the tests: "PF:EV {json}" (logcat tag flutter).
   // Also tells the test guide (#236), which moves to the next step when the app does what the step asks.
+  static Future<String> _makeFile(String name, int size) async {
+    // Android's no-backup folder is next to the files folder: <app data>/no_backup/imports (Transfers.importsDir).
+    final files = await getApplicationSupportDirectory();
+    final dir = Directory('${files.parent.path}/no_backup/imports');
+    await dir.create(recursive: true);
+    final bytes = Uint8List(size);
+    for (var i = 0; i < size; i++) {
+      bytes[i] = (i * 31 + 7) & 0xff;
+    }
+    bytes.setRange(4, 8, ascii.encode('ftyp'));
+    final f = File('${dir.path}/$name');
+    await f.writeAsBytes(bytes, flush: true);
+    return f.path;
+  }
+
   static void event(Map<String, dynamic> e) {
     debugPrint('PF:EV ${jsonEncode(e)}');
     TestGuide.instance.observe(e);

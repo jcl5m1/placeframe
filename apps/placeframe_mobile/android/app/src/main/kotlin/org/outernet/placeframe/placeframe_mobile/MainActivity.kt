@@ -5,15 +5,19 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import org.outernet.placeframe.placeframe_mobile.transfer.TransferPlugin
 
 class MainActivity : FlutterActivity() {
     private lateinit var ar: ArFrameStreamer
     private var voice: Voice? = null
+    private var transfer: TransferPlugin? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         ar = ArFrameStreamer(this)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        // The recording upload queue, the upload job and the token store (transfer/).
+        transfer = TransferPlugin(this, messenger)
         EventChannel(messenger, "placeframe/ar/frames").setStreamHandler(ar)
         val v = Voice(this)
         voice = v
@@ -61,6 +65,7 @@ class MainActivity : FlutterActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (transfer?.onActivityResult(requestCode, resultCode, data) == true) return
         if (voice?.onActivityResult(requestCode, resultCode, data) != true) super.onActivityResult(requestCode, resultCode, data)
     }
 

@@ -804,7 +804,11 @@ const locBad = 'loc:bad', locGood = 'loc:good';
 
 class Cue {
   Cue(this.t, this.kind, this.text,
-      {this.haptic = Haptic.none, this.priority = 1, this.key = '', this.routeS, this.tag, this.cancels = const {}});
+      {this.haptic = Haptic.none, this.priority = 1, this.key = '', this.routeS, this.tag, this.cancels = const {},
+      this.keep = false});
+  // True: the speech queue never drops this cue because it waited too long. For a text that the user must hear to
+  // know what to do (the Import screen's steps). Such a cue leaves the queue only when a newer cue cancels its tag.
+  final bool keep;
   // The state this cue is about (locBad: position lost, uncertain, searching; locGood: found), and the tags it makes
   // untrue: those cues are dropped from the queue, and cut when being said, so this cue is said at once.
   final String? tag;
@@ -1959,8 +1963,8 @@ class GuidanceEngine {
 
 // What to say when cues come faster than speech: one cue at a time. Priority 2 (stairs, hazards, turns now, off
 // route, arrival) cuts a lower cue short; priority 0 (room names) is dropped when something else is being said or
-// waits; a queued cue older than [maxAgeSeconds] is dropped, and so is an early turn warning once the "turn now"
-// of that turn is queued. The app speaks the returned cues with TTS; the replay simulates the speaking time.
+// waits; a queued cue older than [maxAgeSeconds] is dropped (not a cue with [Cue.keep]), and so is an early turn
+// warning once the "turn now" of that turn is queued. The app speaks the returned cues with TTS; the replay simulates the speaking time.
 class SpeechQueue {
   SpeechQueue({this.maxAgeSeconds = 4.0});
   final double maxAgeSeconds;
@@ -2015,7 +2019,7 @@ class SpeechQueue {
       final passed = progress != null && c.routeS != null && c.kind != CueKind.arrive &&
           !c.key.contains('stairs_now') && c.routeS! < progress + (c.priority >= 3 ? -1.5 : 0.3);
       final age = c.kind == CueKind.position ? 2 * maxAgeSeconds : maxAgeSeconds; // "Position found." may wait
-      if (passed || now - c.t > age && c.priority < 2 || now - c.t > 2 * maxAgeSeconds) {
+      if (passed || !c.keep && (now - c.t > age && c.priority < 2 || now - c.t > 2 * maxAgeSeconds)) {
         dropped.add(c);
         continue;
       }
