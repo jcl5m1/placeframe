@@ -174,10 +174,15 @@ void main() {
     var notificationsNeeded = false;
     var statusOpened = 0;
 
-    setUp(() async {
-      fake = FakeTransfer();
+    // The queue listens inside the test body, so its events come in the test's own time.
+    Future<void> startQueue() async {
       queue = fake.queue();
       await queue.start();
+      addTearDown(queue.dispose);
+    }
+
+    setUp(() {
+      fake = FakeTransfer();
       said = [];
       order = [];
       notificationsNeeded = false;
@@ -192,8 +197,6 @@ void main() {
         {'name': 'VID_20261205_140500_00_003.insv', 'size': 6 << 30, 'status': 'new'},
       ]);
     });
-
-    tearDown(() => queue.dispose());
 
     ImportEnv env({String? mapInUse = 'm1'}) => ImportEnv(
         camera: CameraImport(queue),
@@ -216,6 +219,7 @@ void main() {
         now: () => now);
 
     Future<void> open(WidgetTester tester, {String? mapInUse = 'm1'}) async {
+      await startQueue();
       tester.view.physicalSize = const Size(1080, 12000);
       tester.view.devicePixelRatio = 2.0;
       addTearDown(tester.view.reset);
@@ -328,6 +332,7 @@ void main() {
 
     testWidgets('a normal wait is not said', (tester) async {
       fake.connectGate = Completer<void>();
+      await startQueue();
       tester.view.physicalSize = const Size(1080, 12000);
       tester.view.devicePixelRatio = 2.0;
       addTearDown(tester.view.reset);
@@ -346,16 +351,17 @@ void main() {
     });
 
     testWidgets('no camera: the text says what to do, and Search again tries again', (tester) async {
-      fake.failNext = PlatformException(code: 'unused');
-      await open(tester); // the first call (sources) fails: no source
+      final all = fake.sources;
+      fake.sources = [];
+      await open(tester);
       expect(needed().single, contains('No camera source is in this build'));
 
       said.clear();
+      fake.sources = all;
       fake.connectEvents = ['searching'];
+      fake.connectError = PlatformException(code: 'camera_not_found', message: 'No camera answered.');
       await tester.pumpWidget(const SizedBox());
       await tester.pumpWidget(MaterialApp(home: ImportScreen(key: UniqueKey(), env: env())));
-      await tester.pump();
-      fake.failNext = PlatformException(code: 'camera_not_found', message: 'No camera answered.');
       await tester.pumpAndSettle();
       expect(needed().last, ImportText.notFound);
       expect(find.text(ImportText.notFound), findsOneWidget);
@@ -363,6 +369,7 @@ void main() {
       await tester.tap(find.bySemanticsLabel('Use a cable or a card'));
       expect(needed().last, 'Use a cable or a card is not in this build.');
       fake.connectEvents = ['searching', 'found', 'connecting'];
+      fake.connectError = null;
       await tester.tap(find.bySemanticsLabel('Search again'));
       await tester.pumpAndSettle();
       expect(needed().last, startsWith('Connected to the X5.'));
@@ -411,6 +418,7 @@ void main() {
       fake.add(7, 'copy_waiting');
       await queue.reload();
       fake.cameraInfo['waiting'] = 1;
+      fake.calls.clear();
       await tester.pumpWidget(const SizedBox());
       await tester.pumpWidget(MaterialApp(home: ImportScreen(key: UniqueKey(), env: env())));
       await tester.pumpAndSettle();

@@ -34,6 +34,7 @@ class FakeTransfer {
   List<String> connectEvents = ['searching', 'found', 'connecting']; // camera events before the connect answer
   String? connectDialog; // a system dialog kind that the source opens during connect
   Completer<void>? connectGate; // set: connect waits for it
+  PlatformException? connectError; // set: connect fails with it
   Map<String, dynamic>? copyNotice;
   Map<String, dynamic>? lastEnqueueCamera;
   int skipLast = 0; // enqueueCamera: this many of the newest recordings do not fit
@@ -111,6 +112,7 @@ class FakeTransfer {
         }
         if (connectDialog != null) cameraEvent('dialog', connectDialog);
         await connectGate?.future;
+        if (connectError != null) throw connectError!;
         return cameraInfo;
       case 'list':
         return {'recordings': recordings, 'free_bytes': freeBytes};

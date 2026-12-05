@@ -573,7 +573,9 @@ class _ImportScreenState extends State<ImportScreen> {
       if (_options.allowMetered != _q.allowMetered) await _q.setAllowMetered(_options.allowMetered);
       final r = await _cam.enqueue(chosen, _options, server: _env.server(), user: _env.user());
       _batch = r.ids;
-      final bytes = chosen.take(r.ids.length).fold(0, (s, c) => s + c.size);
+      // The oldest recordings are copied first; when the phone has no space for all, the newest ones are left out.
+      final oldestFirst = [...chosen]..sort((a, b) => a.modifiedMs.compareTo(b.modifiedMs));
+      final bytes = oldestFirst.take(r.ids.length).fold(0, (s, c) => s + c.size);
       final text = [
         if (r.skipped.isNotEmpty) ImportText.notAllFit(r.ids.length, r.missingBytes),
         ImportText.started(r.ids.length, bytes),
