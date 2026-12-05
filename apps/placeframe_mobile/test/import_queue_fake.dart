@@ -21,6 +21,35 @@ class FakeTransfer {
   PlatformException? failNext;
   Map<String, dynamic>? lastEnqueue;
 
+  // The camera side (Import from camera).
+  List<Map<String, dynamic>> sources = [
+    {'id': 'insta360', 'label': 'Insta360 camera over Wi-Fi', 'available': false, 'note': 'Not in this build.'},
+    {'id': 'saf', 'label': 'Use a cable or a card', 'available': false, 'note': 'Not in this build.'},
+    {'id': 'fake', 'label': 'Test camera', 'available': true, 'note': null},
+  ];
+  Map<String, dynamic> cameraInfo = {'source': 'fake', 'model': 'X5', 'serial': 'S1', 'battery_percent': 80, 'waiting': 0, 'copying': false};
+  List<Map<String, dynamic>> recordings = [];
+  int freeBytes = 61 << 30;
+  String? serverCheckBody; // null: the server does not answer
+  List<String> connectEvents = ['searching', 'found', 'connecting']; // camera events before the connect answer
+  String? connectDialog; // a system dialog kind that the source opens during connect
+  Completer<void>? connectGate; // set: connect waits for it
+  Map<String, dynamic>? copyNotice;
+  Map<String, dynamic>? lastEnqueueCamera;
+  int skipLast = 0; // enqueueCamera: this many of the newest recordings do not fit
+
+  Map<String, dynamic> rec(String name, int ms, {int size = 2 << 30, double? seconds = 720, bool supported = true, String? queue}) {
+    final r = <String, dynamic>{
+      'path': 'http://cam/DCIM/Camera01/$name', 'name': name, 'size': size, 'modified_ms': ms, 'duration_s': seconds,
+      'supported': supported, 'note': supported ? null : 'A recording of two files. Not supported yet.', 'has_thumbnail': false,
+      'queue_state': queue, 'row_id': null,
+    };
+    recordings.add(r);
+    return r;
+  }
+
+  void cameraEvent(String state, [String? detail]) => events.add({'type': 'camera', 'state': state, 'detail': detail});
+
   ImportQueue queue() => ImportQueue(channel: channel, events: events.stream);
 
   Map<String, dynamic> add(int id, String state, {String name = 'VID_1.insv', int size = 1 << 30, int uploaded = 0, String? code, String? text}) {
@@ -70,6 +99,38 @@ class FakeTransfer {
         final v = signInNotice;
         signInNotice = false;
         return v;
+      case 'takeCopyNotice':
+        final v = copyNotice;
+        copyNotice = null;
+        return v;
+      case 'sources':
+        return sources;
+      case 'connect':
+        for (final e in connectEvents) {
+          cameraEvent(e, e == 'searching' ? null : cameraInfo['model'] as String);
+        }
+        if (connectDialog != null) cameraEvent('dialog', connectDialog);
+        await connectGate?.future;
+        return cameraInfo;
+      case 'list':
+        return {'recordings': recordings, 'free_bytes': freeBytes};
+      case 'serverCheck':
+        if (serverCheckBody == null) throw PlatformException(code: 'network', message: 'no answer');
+        return serverCheckBody;
+      case 'enqueueCamera':
+        lastEnqueueCamera = args;
+        final paths = (args['paths'] as List).cast<String>();
+        final keep = paths.take(paths.length - skipLast).toList();
+        final ids = <int>[];
+        for (final p in keep) {
+          final n = rows.length + 1;
+          final r = recordings.firstWhere((r) => r['path'] == p);
+          add(n, 'selected', name: r['name'] as String, size: r['size'] as int);
+          rows[n]!['camera_path'] = p;
+          events.add({'type': 'row', 'row': rows[n]});
+          ids.add(n);
+        }
+        return {'ids': ids, 'skipped': [for (final p in paths.skip(keep.length)) p.split('/').last], 'missing_bytes': skipLast > 0 ? 3 << 30 : 0};
       case 'pickLocalFile':
         return picked;
       case 'enqueue':
