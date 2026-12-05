@@ -215,3 +215,54 @@ def test_a_long_load_still_gets_503_after_the_wait(maps, monkeypatch) -> None:
         asyncio.run(main.await_maps(lambda: main.require_maps([a], {a: None})))
     assert 0.5 <= time.monotonic() - t < 2.0
     gates[a].set()
+
+
+def test_the_headroom_is_the_smaller_of_the_container_and_the_host(tmp_path, monkeypatch) -> None:
+    cg = tmp_path / "cg"
+    cg.mkdir()
+    (cg / "memory.max").write_text(str(14 * 2**30))
+    (cg / "memory.stat").write_text(f"anon {10 * 2**30}\nshmem 0\nfile 123\n")
+    mi = tmp_path / "meminfo"
+    mi.write_text(f"MemTotal: {30 * 2**20} kB\nMemAvailable: {3 * 2**20} kB\n")  # the host has 3 GiB available
+    monkeypatch.setattr(main, "HOST_FLOOR", int(1.5 * 2**30))
+    assert main._container_headroom(cg, mi) == int(1.5 * 2**30)  # host: 3 - 1.5 < container: 14 - 10
+    mi.write_text(f"MemAvailable: {20 * 2**20} kB\n")
+    assert main._container_headroom(cg, mi) == 4 * 2**30
+    (cg / "memory.max").write_text("max")
+    assert main._container_headroom(cg, mi) == int(18.5 * 2**30)
+    assert main._container_headroom(tmp_path / "none", tmp_path / "none") is None
+
+
+def test_a_build_hold_is_seen_and_stops_warm_loads(tmp_path, monkeypatch, maps) -> None:
+    import fcntl
+    import multiprocessing
+
+    _gates, loads = maps
+    heavy = tmp_path / "heavy"
+    heavy.mkdir()
+    (heavy / "hold.0.lock").write_text('{"name": "hold: big reconstruction"}')
+    monkeypatch.setattr(main, "HEAVY_DIR", heavy)
+    assert not main.build_hold_active()  # the file alone is no hold
+    ready, done = multiprocessing.get_context("fork").Event(), multiprocessing.get_context("fork").Event()
+
+    def hold() -> None:  # another process (the map updater) holds the slot
+        with open(heavy / "hold.0.lock", "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            ready.set()
+            done.wait(10)
+
+    p = multiprocessing.get_context("fork").Process(target=hold)
+    p.start()
+    assert ready.wait(5)
+    try:
+        assert main.build_hold_active()
+        a = uuid4()
+        main.warm_map(a, None)
+        assert loads == [] and a not in main._maps
+        with pytest.raises(main.MapLoading):  # a request load still starts
+            main.require_maps([a], {a: None})
+        wait_until(lambda: a in main._maps)
+    finally:
+        done.set()
+        p.join(5)
+    assert not main.build_hold_active()

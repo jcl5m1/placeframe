@@ -196,6 +196,9 @@ services:
       #  container restart, so warming pays only the reads, not the download. Grows unbounded — prune by hand.
       - /home/jcl5m1/pf_data/reconstructions_cache:/tmp/reconstructions
       - /home/jcl5m1/pf_data/map_manifests:/etc/placeframe/map_manifests:ro
+      #  Task #445: bin/heavy's slot files, read only: while a big build holds the "hold" slot (build_hold.py),
+      #  the localizer starts no warm load (main.build_hold_active).
+      - /home/jcl5m1/github/jcl5m1/discord_agent/data/heavy:/run/heavy:ro
       #  Task #330: the landmark ledgers (placeframe-insta360 landmark_ledger.py, #315). map.py loads a map without the
       #  points of its approved removal list (read again every LANDMARK_LEDGER_CHECK_S, default 60 s).
       - /home/jcl5m1/pf_data/map_updates/ledger:/etc/placeframe/landmark_ledger:ro

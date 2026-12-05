@@ -142,16 +142,52 @@ def _try_lock(files: list) -> bool:
     return False
 
 
-def _container_headroom() -> int | None:
-    """The memory limit of the container's cgroup minus its anonymous memory (the page cache can be reclaimed)."""
+# The host's free memory counts too (12-04, before the next live deploy): the reconstructor's cap (22g) and the
+# localizer's (14g) are more than the 30 GB of the machine, so the container can have room while the host has none.
+# The headroom is the smaller of the container's and the host's MemAvailable minus LOCALIZER_HOST_FLOOR_GB (1.5):
+# the memory guard (1.5 GiB headroom) then keeps the host's MemAvailable above about 3 GiB.
+HOST_FLOOR = int(float(environ.get("LOCALIZER_HOST_FLOOR_GB", "1.5")) * 2**30)
+
+
+def _container_headroom(cgroup: Path = Path("/sys/fs/cgroup"), meminfo: Path = Path("/proc/meminfo")) -> int | None:
+    """min(the cgroup limit minus its anonymous memory, the host's MemAvailable minus HOST_FLOOR); None: unknown."""
+    values = []
     try:
-        limit = Path("/sys/fs/cgroup/memory.max").read_text().strip()
-        if limit == "max":
-            return None
-        stat = dict(line.split() for line in Path("/sys/fs/cgroup/memory.stat").read_text().splitlines())
-        return int(limit) - int(stat["anon"]) - int(stat.get("shmem", 0))
+        limit = (cgroup / "memory.max").read_text().strip()
+        if limit != "max":
+            stat = dict(line.split() for line in (cgroup / "memory.stat").read_text().splitlines())
+            values.append(int(limit) - int(stat["anon"]) - int(stat.get("shmem", 0)))
     except (OSError, KeyError, ValueError):
-        return None
+        pass
+    try:  # /proc/meminfo in a container shows the host's memory
+        for line in meminfo.read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                values.append(int(line.split()[1]) * 1024 - HOST_FLOOR)
+    except (OSError, ValueError, IndexError):
+        pass
+    return min(values) if values else None
+
+
+# A big build on the home reconstructor holds bin/heavy's "hold" slot (placeframe-insta360 build_hold.py,
+# reconstruct_ram.HeavyHold): an flock on <heavy dir>/hold.<n>.lock. While a hold is active, no warm load starts (the
+# build may need the memory); request loads go on. The heavy dir is mounted read-only (compose.local.yml).
+HEAVY_DIR = Path(environ.get("LOCALIZER_HEAVY_DIR", "/run/heavy"))
+
+
+def build_hold_active(heavy_dir: Path | None = None) -> bool:
+    import fcntl
+
+    for p in sorted((heavy_dir or HEAVY_DIR).glob("hold.*.lock")):
+        try:
+            with open(p) as f:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    fcntl.flock(f, fcntl.LOCK_UN)
+                except BlockingIOError:
+                    return True
+        except OSError:
+            continue
+    return False
 
 
 # Loaded maps of this process: least recently used ones dropped above LOCALIZER_MAP_CACHE_GB (map_cache.py, #295).
@@ -295,6 +331,9 @@ def warm_map(id: UUID, metrics: ReconstructionMetrics) -> None:
     """Load a map of the warm list through the map cache: a request for it gets 503 map_loading until it is loaded,
     and the map is never loaded twice. A map that does not fit next to the loaded maps is not warmed: warming never
     drops a map (12-03: the 8 maps of the warm list in a 2 GiB cache were loaded and dropped in turn)."""
+    if build_hold_active():
+        print(f"warm maps: {id} not warmed: a build holds the machine's memory (bin/heavy hold)")
+        return
     if not _maps.fits(id):
         print(f"warm maps: {id} not warmed: the map cache is full")
         return
