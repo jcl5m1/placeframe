@@ -34,6 +34,7 @@ class QueueRow {
     this.newMap = false,
     this.mapId,
     this.createdMs = 0,
+    this.fromCamera = false,
   });
 
   factory QueueRow.fromMap(Map<dynamic, dynamic> m) => QueueRow(
@@ -55,6 +56,7 @@ class QueueRow {
         newMap: m['new_map'] == true,
         mapId: m['map_id'] as String?,
         createdMs: (m['created_ms'] as num?)?.toInt() ?? 0,
+        fromCamera: m['camera_path'] != null,
       );
 
   final int id;
@@ -69,13 +71,23 @@ class QueueRow {
   final bool hasCopy, keepCopy, newMap;
   final String? mapId;
   final int createdMs;
+  final bool fromCamera; // the recording comes from a camera: it has a copy phase before the upload
 
   bool get waitsForSignIn => state == RowState.uploadWaiting && errorCode == 'sign_in';
   bool get isFinal => const {RowState.done, RowState.jobFailed, RowState.cancelled, RowState.failed}.contains(state);
-  bool get canPause => const {RowState.copied, RowState.uploading, RowState.uploadWaiting}.contains(state);
+  bool get canPause =>
+      const {RowState.copied, RowState.uploading, RowState.uploadWaiting}.contains(state) || isCopyPhase;
+
+  // Paused before the copy from the camera was complete.
+  bool get pausedInCopy => state == RowState.paused && fromCamera && copiedBytes < size;
+
+  bool get isCopyPhase => const {RowState.selected, RowState.copying, RowState.copyWaiting}.contains(state);
 
   // The part of the upload that is done, 0 to 100.
   int get percent => size <= 0 ? 0 : (uploadedBytes * 100 ~/ size).clamp(0, 100);
+
+  // The part of the copy from the camera that is done, 0 to 100.
+  int get copyPercent => size <= 0 ? 0 : (copiedBytes * 100 ~/ size).clamp(0, 100);
 }
 
 // "6.2 GB", "340 MB".
@@ -96,10 +108,13 @@ String spokenSize(int bytes) => bytes >= 1 << 30
 String rowStatus(QueueRow r, {required bool allowMetered}) {
   switch (r.state) {
     case RowState.selected:
+      return 'Waits for its copy from the camera';
     case RowState.copying:
-      return 'Copies from the camera';
+      return 'Copying from the camera, ${r.copyPercent} percent';
     case RowState.copyWaiting:
-      return 'Waits for the camera';
+      return r.errorCode == 'no_space'
+          ? 'Waits for space on the phone, ${r.copyPercent} percent copied'
+          : 'Waits for the camera, ${r.copyPercent} percent copied';
     case RowState.copied:
       return allowMetered ? 'Waits for the network' : 'Waits for Wi-Fi';
     case RowState.uploading:
@@ -120,11 +135,15 @@ String rowStatus(QueueRow r, {required bool allowMetered}) {
     case RowState.jobFailed:
       return 'The map build failed: ${r.errorText ?? r.jobText ?? 'no reason given'}';
     case RowState.paused:
-      return 'Paused, ${r.percent} percent uploaded';
+      return r.pausedInCopy
+          ? 'Paused, ${r.copyPercent} percent copied from the camera'
+          : 'Paused, ${r.percent} percent uploaded';
     case RowState.cancelled:
       return 'Cancelled';
     case RowState.failed:
-      return 'Not uploaded: ${r.errorText ?? 'the server refused the file'}';
+      return r.errorCode == 'bad_copy'
+          ? 'Not copied from the camera: ${r.errorText ?? 'the copy is not complete'}'
+          : 'Not uploaded: ${r.errorText ?? 'the server refused the file'}';
   }
   return r.state;
 }
@@ -135,9 +154,18 @@ String rowLabel(QueueRow r, {required bool allowMetered}) =>
 
 // What the app's voice says for a change of a row, with the cue key (lib/speech_level.dart), or null for no speech.
 // A wait for Wi-Fi, for the server or for a retry is normal and is not said. The sign-in line has its own path
-// (ImportQueue.takeSignInNotice), so it is said one time for all rows.
+// (ImportQueue.takeSignInNotice), so it is said one time for all rows. The end of the copy from the camera is said one
+// time for all rows too (the "phase" event, lib/import_speech.dart): a row that goes to 'copied' or to
+// 'copy_waiting' is not said here.
 ({String text, String key})? spokenChange(QueueRow? before, QueueRow after) {
   if (before == null || before.state == after.state) {
+    if (before != null && after.state == RowState.copying) {
+      for (final mark in const [25, 50, 75]) {
+        if (before.copyPercent < mark && after.copyPercent >= mark) {
+          return (text: 'Copying ${after.name}. $mark percent.', key: 'import:progress');
+        }
+      }
+    }
     if (before != null && after.state == RowState.uploading) {
       for (final mark in const [25, 50, 75]) {
         if (before.percent < mark && after.percent >= mark) {
@@ -161,7 +189,9 @@ String rowLabel(QueueRow r, {required bool allowMetered}) =>
       return (text: 'Problem with the recording ${after.name}: ${after.errorText ?? 'the map build failed'}.', key: 'import');
     case RowState.failed:
       return (
-        text: 'The recording ${after.name} was not uploaded: ${after.errorText ?? 'the server refused the file'}.',
+        text: after.errorCode == 'bad_copy'
+            ? 'The recording ${after.name} was not copied from the camera: ${after.errorText ?? 'the copy is not complete'}'
+            : 'The recording ${after.name} was not uploaded: ${after.errorText ?? 'the server refused the file'}.',
         key: 'import'
       );
   }
@@ -202,6 +232,7 @@ class ImportQueue {
   final _changes = StreamController<QueueChange>.broadcast();
   final _signIn = StreamController<void>.broadcast();
   final _spoken = StreamController<({String text, String key})>.broadcast();
+  final _camera = StreamController<Map<dynamic, dynamic>>.broadcast();
   StreamSubscription<dynamic>? _sub;
   bool allowMetered = false;
 
@@ -214,6 +245,9 @@ class ImportQueue {
 
   // The texts for the app's voice (spokenChange).
   Stream<({String text, String key})> get spoken => _spoken.stream;
+
+  // The events of the import from a camera: {type: camera, ...} and {type: phase, ...} (lib/camera_import.dart).
+  Stream<Map<dynamic, dynamic>> get cameraEvents => _camera.stream;
 
   Future<T> _call<T>(Future<T> Function() f) async {
     try {
@@ -263,6 +297,8 @@ class ImportQueue {
         _changes.add(QueueChange(id, null));
       case 'sign_in_needed':
         _signIn.add(null);
+      case 'camera' || 'phase':
+        _camera.add(e);
     }
   }
 
@@ -310,6 +346,15 @@ class ImportQueue {
     }
   }
 
+  // The end of the last copy from the camera that was not said yet (the "phase copy_done" event), one time.
+  Future<Map<dynamic, dynamic>?> takeCopyNotice() async {
+    try {
+      return await _channel.invokeMapMethod<dynamic, dynamic>('takeCopyNotice');
+    } catch (_) {
+      return null;
+    }
+  }
+
   // Debug builds: Android's file picker. The picked file is copied into the app's private storage. Null: the user
   // picked nothing.
   Future<PickedFile?> pickLocalFile() async {
@@ -326,5 +371,6 @@ class ImportQueue {
     _changes.close();
     _signIn.close();
     _spoken.close();
+    _camera.close();
   }
 }
