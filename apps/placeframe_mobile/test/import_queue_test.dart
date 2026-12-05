@@ -1,3 +1,5 @@
+import 'dart:ui' show AppLifecycleState;
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:placeframe_mobile/import_queue.dart';
@@ -48,7 +50,7 @@ void main() {
   });
 
   test('a row is one sentence for TalkBack', () {
-    expect(rowLabel(const QueueRow(id: 1, name: 'VID_1.insv', size: 6657199308, state: 'uploading', uploadedBytes: 4260607557), allowMetered: false),
+    expect(rowLabel(const QueueRow(id: 1, name: 'VID_1.insv', size: 6657199308, state: 'uploading', uploadedBytes: 4294967296), allowMetered: false),
         'VID_1.insv, 6.2 gigabytes. Uploading, 64 percent.');
   });
 

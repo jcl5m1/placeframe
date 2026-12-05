@@ -103,6 +103,7 @@ class Uploader(
                 "corrupt" -> return corrupt(id)
                 "verifying" -> return verify(id, uploadId, api)
             }
+            if (!j.has("offset")) return transient(id, "The server's answer was not complete.")
             offset = j.optLong("offset")
         }
 
@@ -120,6 +121,8 @@ class Uploader(
                 val j = UploadClient.json(r)
                 when (r.code) {
                     200 -> {
+                        // An answer that is not the map updater's (a proxy page, a cut body): ask the offset again.
+                        if (!j.has("offset")) return transient(id, "The server's answer was not complete.")
                         offset = j.optLong("offset")
                         badSums = 0
                         if (!db.update(id, St.UPLOADING) { uploadedBytes(offset); retries(0); error(null, null) }) return RowEnd.AGAIN

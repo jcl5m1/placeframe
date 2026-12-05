@@ -26,6 +26,7 @@ class FakeMapper : Dispatcher() {
     var hasList = true // GET /uploads (a newer server)
     var verifies = 0 // this many status requests answer 'verifying' before the result
     var corruptNext = 0 // this many uploads end 'corrupt'
+    var loseAnswers = 0 // this many pieces are stored, but the connection closes before the answer
 
     // Answers for the next requests of a kind, before the normal rules: "PATCH", "POST /uploads", "GET", "CHECK".
     val next = HashMap<String, ArrayDeque<MockResponse>>()
@@ -111,6 +112,11 @@ class FakeMapper : Dispatcher() {
             return json(415, JSONObject().put("detail", "not an Insta360 recording (.insv is an MP4 file)"))
         }
         u.data += data
+        if (loseAnswers > 0) {
+            loseAnswers--
+            if (u.data.size.toLong() == u.size) seal(u)
+            return MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST)
+        }
         if (u.data.size.toLong() == u.size) {
             if (u.sha256 != null && verifies > 0) u.state = "verifying" else seal(u)
         }

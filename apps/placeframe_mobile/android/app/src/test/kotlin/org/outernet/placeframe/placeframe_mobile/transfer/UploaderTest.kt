@@ -257,12 +257,35 @@ class UploaderTest {
     @Test
     fun `a connection that drops in the middle of a piece continues from the server's offset`() {
         val id = add()
-        mapper.answer("PATCH", MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_DURING_REQUEST_BODY))
+        // The first piece does not arrive: the connection closes with no answer, and the server stored nothing.
         var seen: Row? = null
         db.onChange = { _, r -> if (r?.state == St.UPLOAD_WAITING) seen = r }
+        mapper.answer("PATCH", MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
         run()
         assertEquals(Err.NETWORK, seen!!.errorCode)
         assertEquals(1, seen!!.retries)
+        assertEquals(listOf(5_500L), sleeps)
+        assertEquals(St.PROCESSING, row(id).state)
+        assertArrayEquals(bytes(piece * 3 + 100), mapper.uploads["u1"]!!.data)
+        assertTrue(mapper.calls.contains("GET /uploads/u1"))
+    }
+
+    @Test
+    fun `a piece that the server stored, with the answer lost, is not sent a second time`() {
+        val id = add()
+        mapper.loseAnswers = 1
+        run()
+        assertEquals(St.PROCESSING, row(id).state)
+        assertEquals(listOf(0, 1, 2, 3).map { "PATCH /uploads/u1 offset=${it * piece}" }, patches())
+        assertArrayEquals(bytes(piece * 3 + 100), mapper.uploads["u1"]!!.data)
+    }
+
+    @Test
+    fun `a 200 answer that is not the map updater's does not move the offset`() {
+        val id = add()
+        mapper.answer("PATCH", MockResponse().setResponseCode(200).setBody("<html>Sign in to the Wi-Fi</html>"))
+        run()
+        assertEquals(listOf(5_500L), sleeps)
         assertEquals(St.PROCESSING, row(id).state)
         assertArrayEquals(bytes(piece * 3 + 100), mapper.uploads["u1"]!!.data)
     }
