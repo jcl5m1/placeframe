@@ -1227,8 +1227,157 @@ def t_upload_queue(rn: Runner):
               extra={"app_running_after_kill": app_running})
 
 
+def t_import_fake_camera(rn: Runner):
+    """Import from camera with the fake camera (tool/fake_insta360/osc_mock.py, an OSC camera on this computer): the
+    Capture tab's button opens the screen, the app connects, lists the recordings (new and 30 s or longer are
+    selected; the 20 s one and the pair of two files are not), Start copies them one at a time into the app's
+    storage (with one connection drop in the middle of a file), the app says "You can turn the camera off", the
+    upload to the test server continues after a process kill, and a job state of the test server gives "Map ready".
+    All taps go through the accessibility tree, as TalkBack does. Nothing goes to a real server."""
+    sys.path.insert(0, str(HERE.parent / "fake_insta360"))
+    import osc_mock  # noqa: PLC0415
+    mb = 1 << 20
+    cam_dir = rn.out / "fake_camera"
+    cam, cam_state = osc_mock.serve(osc_mock.arguments(["--port", "8765", "--dir", str(cam_dir), "--size-mb", "24", "--speed", "6"]))
+    threading.Thread(target=cam.serve_forever, daemon=True).start()
+    checks = []
+    try:
+        post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 1500})
+        i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
+        a = rn.speaker.offset()
+        rn.wait_certain(i, 40)
+
+        def cue(start: str, timeout: float, since: int | None = None):
+            return rn.log.wait(i if since is None else since, lambda e: e["ev"] == "cue" and e.get("text", "").startswith(start), timeout)
+
+        def step(name: str, timeout: float, since: int | None = None):
+            return rn.log.wait(i if since is None else since, lambda e: e["ev"] == "import" and e.get("step") == name, timeout)
+
+        def uploads() -> list[dict]:
+            with urllib.request.urlopen(SERVER + "/sim/uploads", timeout=10) as r:
+                return json.loads(r.read())["uploads"]
+
+        def wait_for(pred, timeout: float, pause: float = 1.0) -> bool:
+            end = time.time() + timeout
+            while time.time() < end:
+                if pred():
+                    return True
+                time.sleep(pause)
+            return False
+
+        def transfer(method: str, args: dict | None = None, timeout: float = 20):
+            j = rn.log.mark()
+            post("/sim/command", {"op": "transfer", "method": method, "args": args or {}, "id": f"{method}-{time.time()}"})
+            e = rn.log.wait(j, lambda e: e["ev"] == "transfer" and e.get("method") == method, timeout)
+            return (e or {}).get("result")
+
+        # 1. Open and connect.
+        rn.tap_retry("Capture")
+        time.sleep(1.5)
+        opened = rn.tap_retry("Import from camera")
+        searching = cue("Turn the camera on and keep it near the phone", 15)
+        found = cue("Found: X5. Connecting.", 20)
+        connected = step("connected", 30)
+        said = cue("Connected to the X5. Battery 80 percent. 5 recordings, 5 are new. 3 selected", 15)
+        if said:
+            rn.log.wait(i, lambda e: e["ev"] == "tts_done" and e["id"] == said["id"], 20)
+        checks.append(("the Capture tab has the button Import from camera", bool(opened), str(opened)))
+        checks.append(("the app says the steps of the connection", bool(searching and found), f"searching={bool(searching)} found={bool(found)}"))
+        checks.append(("connected: 5 recordings, 5 new, 3 selected (said and logged)",
+                       bool(said and connected and connected.get("recordings") == 5 and connected.get("selected") == 3),
+                       f"event={connected} cue={(said or {}).get('text')}"))
+
+        # 2. The list, as TalkBack reads it.
+        rows = rn.labels("gigabytes,") + rn.labels("megabytes,")
+        selected = [r for r in rows if r.endswith("new, selected.")]
+        short = [r for r in rows if "20 seconds" in r and r.endswith("new, not selected.")]
+        pair = [r for r in rows if "not supported yet" in r]
+        checks.append(("each recording is one sentence; 3 are selected, the 20 s one is not, the pair is not supported",
+                       len(selected) == 3 and len(short) == 1 and len(pair) == 1, f"rows={rows}"))
+
+        # 3. A new map, then Start. One connection drop in the middle of the first file.
+        new_map = rn.tap_retry("Create a new map")
+        post_url("http://127.0.0.1:8765/mock", {"drop_once": 2 * mb, "clear": True})
+        j = rn.log.mark()
+        start = rn.tap_retry("Start import")
+        started = cue("Copying 3 recordings from the camera", 15, j)
+        copy_end = step("copy_end", 180, j)
+        off = cue("All 3 recordings are on the phone. You can turn the camera off.", 15, j)
+        mock = get_url("http://127.0.0.1:8765/mock")
+        ranges = [r for r in mock["requests"] if r.get("range")]
+        checks.append(("Start: the app says how many recordings it copies", bool(new_map and start and started), (started or {}).get("text", "no cue")))
+        checks.append(("the copy ends with all 3 recordings on the phone, and the app says 'You can turn the camera off'",
+                       bool(copy_end and copy_end.get("reason") == "done" and copy_end.get("copied") == 3 and off),
+                       f"event={copy_end} cue={(off or {}).get('text')}"))
+        checks.append(("after the connection drop the copy continues with a Range request",
+                       len(ranges) >= 1 and ranges[0]["start"] > 0, f"range requests={[(r['name'], r['start']) for r in ranges]}"))
+        checks.append(("the camera gets one file request at a time", mock["max_parallel"] == 1, f"max parallel={mock['max_parallel']}"))
+
+        # 4. The upload: a process kill in the middle, then it continues by itself.
+        began = wait_for(lambda: any(u.get("offset", 0) >= 8 * mb for u in uploads()), 120)
+        pid = adb("shell", "pidof", PACKAGE).strip()
+        adb("shell", f"run-as {PACKAGE} kill -9 {pid}")
+        time.sleep(3)
+        dead = adb("shell", "pidof", PACKAGE).strip() != pid
+        want = {n: hashlib.sha256((cam_dir / n).read_bytes()).hexdigest() for n in
+                ("VID_20261205_140500_00_003.insv", "VID_20261205_100000_00_002.insv", "VID_20261203_083000_00_000.insv")}
+        all_up = wait_for(lambda: sum(1 for u in uploads() if u.get("complete")) == 3, 400, 2)
+        ups = {u["filename"]: u for u in uploads()}
+        same = all(ups.get(n, {}).get("sha256_now") == h for n, h in want.items())
+        groups = {u.get("group") for u in ups.values()}
+        checks.append(("the upload continues after a process kill, and the server has the same bytes of the 3 recordings",
+                       bool(began and dead and all_up and same), f"began={began} dead={dead} complete={all_up} same bytes={same}"))
+        checks.append(("the 3 recordings go to one new map", len(groups) == 1 and None not in groups and all(u.get("new_map") for u in ups.values()),
+                       f"groups={groups}"))
+        left = adb("shell", f"run-as {PACKAGE} ls no_backup/imports")
+        checks.append(("the copies on the phone are deleted after the upload", wait_for(lambda: ".insv" not in adb("shell", f"run-as {PACKAGE} ls no_backup/imports"), 20),
+                       left.strip() or "empty"))
+
+        # 5. The app in front again; the server's job ends: "Map ready".
+        n = rn.log.line_count()
+        k = rn.log.mark()
+        adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+        rn.log.wait_line("PF: selected", 40, since=n)
+        time.sleep(3)
+        for u in uploads():
+            post("/sim/uploads", {"job": {"id": u["id"], "state": "succeeded", "map_name": "Lakehouse import"}})
+        transfer("refresh")
+        ready = cue("Map ready: Lakehouse import", 30, k)
+        rows_now = transfer("queue") or []
+        checks.append(("a finished job on the server gives 'Map ready' (said, and in the queue)",
+                       bool(ready) and sum(1 for r in rows_now if r.get("state") == "done") == 3,
+                       f"cue={(ready or {}).get('text')} states={[r.get('state') for r in rows_now]}"))
+
+        # 6. Import again: the recordings show as on the server, and nothing new is selected but the rest.
+        k = rn.log.mark()
+        rn.tap_retry("Capture")
+        time.sleep(1.5)
+        rn.tap_retry("Import from camera")
+        again = step("connected", 40, k)
+        checks.append(("the next import shows the 3 recordings as done: 2 are new, none is selected",
+                       bool(again and again.get("new") == 2 and again.get("selected") == 0), f"event={again}"))
+        public = adb("shell", "ls", "-R", f"/sdcard/Android/data/{PACKAGE}", "/sdcard/Download", "/sdcard/DCIM")
+        checks.append(("no copy of a recording is in a public folder", "VID_2026" not in public, "none" if "VID_2026" not in public else public[-300:]))
+    finally:
+        cam.shutdown()
+        cam.server_close()
+        post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
+    rn.record("import_fake_camera", checks, rn.log.since(i), (a, rn.speaker.offset()), expect_speech=False)
+
+
+def post_url(url: str, body: dict) -> dict:
+    rq = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(rq, timeout=10) as r:
+        return json.loads(r.read())
+
+
+def get_url(url: str) -> dict:
+    with urllib.request.urlopen(url, timeout=10) as r:
+        return json.loads(r.read())
+
+
 TESTS = ["startup", "session", "where_am_i", "menus_keep_tracking", "voice_help", "poi_list", "stt_room", "stt_poi", "stt_stairs",
-         "stt_late", "feedback", "feedback_only", "feedback_form", "pair_device", "upload_queue", "map_loading",
+         "stt_late", "feedback", "feedback_only", "feedback_form", "pair_device", "upload_queue", "import_fake_camera", "map_loading",
          "walked_lakehouse",
          "walked_fairhills_stairs"]
 
@@ -1259,6 +1408,7 @@ def run_tests(rn: Runner, log: Log, only: set[str] | None):
         ("tests_card", lambda: t_tests_card(rn)),
         ("pair_device", lambda: t_pair_device(rn)),
         ("upload_queue", lambda: t_upload_queue(rn)),
+        ("import_fake_camera", lambda: t_import_fake_camera(rn)),
         ("map_loading", lambda: t_map_loading(rn)),
         ("walked_lakehouse", lambda: t_walked(rn, "walked_lakehouse_be1ef2_trip2", "lakehouse_2026-11-18_be1ef2",
                                               LAKEHOUSE, 14.4, 26.8, _goal("lakehouse_2026-11-18_be1ef2", 2),

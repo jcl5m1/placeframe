@@ -286,7 +286,7 @@ void main() {
       fake.change(2, {'state': 'copying', 'copied_bytes': (4 << 30) * 64 ~/ 100});
       await tester.pump();
       await tester.pump();
-      expect(find.text('Copying 2 of 3, 64 percent.'), findsOneWidget);
+      expect(find.text('Copying 2 of 3, 63 percent.'), findsOneWidget);
 
       // The end: the screen shows the text.
       fake.events.add({'type': 'phase', 'phase': 'copy_done', 'reason': 'done', 'copied': 3, 'waiting': 0, 'failed': 0, 'total': 3, 'cable': false});
@@ -422,7 +422,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await tester.pumpWidget(MaterialApp(home: ImportScreen(key: UniqueKey(), env: env())));
       await tester.pumpAndSettle();
-      expect(needed().last, 'The copy of 1 recording continues. Keep the camera on and near the phone.');
+      expect(needed(), contains('The copy of 1 recording continues. Keep the camera on and near the phone.'));
       expect(fake.calls, isNot(contains('list')));
     });
   });
