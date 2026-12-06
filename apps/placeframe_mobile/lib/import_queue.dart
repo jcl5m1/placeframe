@@ -159,7 +159,8 @@ String rowLabel(QueueRow r, {required bool allowMetered}) =>
 // A wait for Wi-Fi, for the server or for a retry is normal and is not said. The sign-in line has its own path
 // (ImportQueue.takeSignInNotice), so it is said one time for all rows. The end of the copy from the camera is said one
 // time for all rows too (the "phase" event, lib/import_speech.dart): a row that goes to 'copied' or to
-// 'copy_waiting' is not said here.
+// 'copy_waiting' is not said here. The end of an upload and a ready map are said for all rows together
+// (UploadSpeech), not here.
 ({String text, String key})? spokenChange(QueueRow? before, QueueRow after) {
   if (before == null || before.state == after.state) {
     if (before != null && after.state == RowState.copying) {
@@ -179,15 +180,6 @@ String rowLabel(QueueRow r, {required bool allowMetered}) =>
     return null;
   }
   switch (after.state) {
-    case RowState.uploaded:
-      return (text: 'Uploaded: ${after.name}. Placeframe now builds the map.', key: 'import');
-    case RowState.processing:
-      // The copy was cleaned up after 'uploaded' (already said), or the server had the recording before.
-      return before.state == RowState.uploaded
-          ? null
-          : (text: 'Uploaded: ${after.name}. Placeframe now builds the map.', key: 'import');
-    case RowState.done:
-      return (text: after.jobText == null ? 'Map ready.' : 'Map ready: ${after.jobText}.', key: 'import');
     case RowState.jobFailed:
       return (text: 'Problem with the recording ${after.name}: ${after.errorText ?? 'the map build failed'}.', key: 'import');
     case RowState.failed:
@@ -200,6 +192,85 @@ String rowLabel(QueueRow r, {required bool allowMetered}) =>
   }
   return null;
 }
+
+// The spoken lines for the end of uploads and for ready maps.
+// - A round of uploads: the rows that are copied or uploaded (also when they wait), and the rows uploaded since the
+//   round began. Paused, cancelled and failed rows leave the round. The round ends when all its rows are uploaded.
+// - Uploads that end within [window] of the first of them give one line ("Uploaded 3 of 5."), with the count at the
+//   end of the window.
+// - "Map ready: <name>." is said one time for each map (the map's name, else its id): the other recordings of the
+//   same map that become ready are not said. The maps said are forgotten when no row is copied, uploaded or built
+//   any more, so the next import of the same map is said again.
+class UploadSpeech {
+  UploadSpeech(this.emit, {this.window = const Duration(seconds: 3)});
+
+  final void Function(({String text, String key}) line) emit;
+  final Duration window;
+  final _round = <int>{};
+  final _uploaded = <int>{};
+  final _ready = <String>{};
+  Timer? _batch;
+
+  static const _pending = {
+    RowState.selected, RowState.copying, RowState.copyWaiting, RowState.copied, RowState.uploading,
+    RowState.uploadWaiting,
+  };
+  static const _afterUpload = {RowState.uploaded, RowState.processing, RowState.done, RowState.jobFailed};
+  static const _building = {RowState.uploaded, RowState.processing};
+
+  // The rows at the start (the app opens while recordings wait or upload).
+  void track(Iterable<QueueRow> rows) => _round.addAll(rows.where((r) => _pending.contains(r.state)).map((r) => r.id));
+
+  // [rows]: all rows of the queue after this change.
+  void change(QueueRow? before, QueueRow after, Iterable<QueueRow> rows) {
+    if (_pending.contains(after.state)) {
+      _round.add(after.id);
+      _uploaded.remove(after.id);
+    } else if (!_afterUpload.contains(after.state)) {
+      removed(after.id);
+    } else if (before != null && before.state != after.state && !_afterUpload.contains(before.state)) {
+      _round.add(after.id);
+      _uploaded.add(after.id);
+      _batch ??= Timer(window, _flush);
+    }
+    if (after.state == RowState.done && before != null && before.state != RowState.done) {
+      if (_ready.add(after.jobText ?? after.mapId ?? '#${after.id}')) {
+        emit((text: mapReadyLine(after.jobText), key: 'import'));
+      }
+    }
+    if (!rows.any((r) => _pending.contains(r.state) || _building.contains(r.state))) _ready.clear();
+  }
+
+  void removed(int id) {
+    _round.remove(id);
+    _uploaded.remove(id);
+    if (_batch == null && _round.every(_uploaded.contains)) _endRound();
+  }
+
+  void _flush() {
+    _batch = null;
+    if (_uploaded.isEmpty) return;
+    emit((text: uploadedLine(_uploaded.length, _round.length), key: 'import'));
+    if (_round.every(_uploaded.contains)) _endRound();
+  }
+
+  void _endRound() {
+    _round.clear();
+    _uploaded.clear();
+  }
+
+  void dispose() => _batch?.cancel();
+}
+
+// "Uploaded 2 of 5.": the uploads of the round that ended, of all recordings of the round. A file name took about
+// 13 s to say, and the end of the copy from the camera waited behind such lines.
+String uploadedLine(int uploaded, int total) => total <= 1
+    ? 'Uploaded. Placeframe now builds the map.'
+    : uploaded >= total
+        ? 'Uploaded $uploaded of $total. Placeframe now builds the map.'
+        : 'Uploaded $uploaded of $total.';
+
+String mapReadyLine(String? name) => name == null ? 'Map ready.' : 'Map ready: $name.';
 
 class QueueChange {
   const QueueChange(this.id, this.row);
@@ -222,9 +293,11 @@ class QueueException implements Exception {
 }
 
 class ImportQueue {
-  ImportQueue({MethodChannel? channel, Stream<dynamic>? events})
+  ImportQueue({MethodChannel? channel, Stream<dynamic>? events, Duration uploadWindow = const Duration(seconds: 3)})
       : _channel = channel ?? const MethodChannel('placeframe/transfer'),
-        _events = events ?? const EventChannel('placeframe/transfer/events').receiveBroadcastStream();
+        _events = events ?? const EventChannel('placeframe/transfer/events').receiveBroadcastStream() {
+    _uploads = UploadSpeech(_spoken.add, window: uploadWindow);
+  }
 
   // The app's queue. Null on a platform or in a test without one.
   static ImportQueue? instance;
@@ -235,6 +308,7 @@ class ImportQueue {
   final _changes = StreamController<QueueChange>.broadcast();
   final _signIn = StreamController<void>.broadcast();
   final _spoken = StreamController<({String text, String key})>.broadcast();
+  late final UploadSpeech _uploads;
   final _camera = StreamController<Map<dynamic, dynamic>>.broadcast();
   StreamSubscription<dynamic>? _sub;
   bool allowMetered = false;
@@ -282,6 +356,7 @@ class ImportQueue {
     _rows
       ..clear()
       ..addEntries((list ?? const []).map((m) => QueueRow.fromMap(m as Map)).map((r) => MapEntry(r.id, r)));
+    _uploads.track(_rows.values);
     _changes.add(const QueueChange(0, null));
   }
 
@@ -290,13 +365,16 @@ class ImportQueue {
     switch (e['type']) {
       case 'row':
         final r = QueueRow.fromMap(e['row'] as Map);
-        final say = spokenChange(_rows[r.id], r);
+        final before = _rows[r.id];
+        final say = spokenChange(before, r);
         _rows[r.id] = r;
         _changes.add(QueueChange(r.id, r));
         if (say != null) _spoken.add(say);
+        _uploads.change(before, r, _rows.values);
       case 'removed':
         final id = (e['id'] as num).toInt();
         _rows.remove(id);
+        _uploads.removed(id);
         _changes.add(QueueChange(id, null));
       case 'sign_in_needed':
         _signIn.add(null);
@@ -371,6 +449,7 @@ class ImportQueue {
 
   void dispose() {
     _sub?.cancel();
+    _uploads.dispose();
     _changes.close();
     _signIn.close();
     _spoken.close();

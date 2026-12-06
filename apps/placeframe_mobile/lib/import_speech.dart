@@ -117,8 +117,10 @@ abstract final class ImportText {
 //   cable or a card" while the app says "No camera found. ... choose Search again." Then the cable step is said,
 //   not the old line.
 const importStateTag = 'import:screen';
+// - Priority 1, the lowest place in the speech queue: a hazard or a direction is never said after an import text
+//   (SpeechQueue.isImportCue). A hazard cuts an import text; a needed text is then said again after it.
 Cue importCue(double now, String text, String key, {bool state = false}) => Cue(now, CueKind.info, text,
-    priority: 3, key: key, keep: key == 'import', tag: state ? importStateTag : null, cancels: state ? const {importStateTag} : const {});
+    priority: 1, key: key, keep: key == 'import', tag: state ? importStateTag : null, cancels: state ? const {importStateTag} : const {});
 
 // How long the app waits for a text to be said before it opens an Android dialog: the speaking time of the text
 // (the slowest voice says about 2 words each second) and 5 s. A fixed 8 s opened the folder picker in the middle of

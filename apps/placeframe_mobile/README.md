@@ -187,6 +187,15 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   - **After the upload** the copy on the phone is deleted and the row follows the server's job (asked every 30 s
     while the Uploads screen is open, and about every 15 minutes in the background): "Map ready: <name>" or
     "Problem with the recording ...", also as notifications.
+  - **The spoken upload lines are short** (#529). The end of an upload is "Uploaded 2 of 5." with no file name
+    (a file name took about 13 s to say). The count is for the current round of uploads: the recordings that the
+    queue copies or uploads (also when they wait for Wi-Fi or a sign-in; not paused ones), and the ones uploaded
+    since the round began; the round ends when all of them
+    are uploaded. The last line of a round is "Uploaded 5 of 5. Placeframe now builds the map." (one recording:
+    "Uploaded. Placeframe now builds the map."). Uploads that end within 3 s of each other give one line, with the
+    count after the last of them. "Map ready: <name>." is said one time for each map, not for each recording of
+    the map: further recordings of the same map that become ready are not said, until no recording is copied,
+    uploaded or built any more.
   - **Settings > Uploads**: the list with the state of each recording, the progress, and **Pause**, **Resume**,
     **Try now**, **Retry**, **Cancel** and **Remove**. Each row is one sentence for TalkBack, each button names its
     recording and is at least 88 dp high. The app's voice says results and problems (cue key `import`); a wait
@@ -242,9 +251,18 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   - **Speech**: all texts are in `ImportText` (`lib/import_speech.dart`). The cue key `import` is always said;
     `import:progress` ("Copying VID_1.insv. 50 percent.") and `import:confirm` ("Selected. 3 selected.") only with
     Verbose speech. A normal wait (the search for the camera, the wait for Wi-Fi or for the server) is not said.
-    Two rules (`importCue`): (1) a text with the key `import` is never dropped because it waited in the speech
-    queue (`Cue.keep`; the queue drops other texts after 8 s): it tells the user what to do. (2) Each such text of
-    the Import screen is the screen's new state and cancels the screen's older texts (the rule of #283: a
+    Three rules (`importCue`): (1) a text with the key `import` is never dropped because it waited in the speech
+    queue (`Cue.keep`; the queue drops other texts of priority 1 after 4 s): it tells the user what to do. (2)
+    Import texts have the lowest place in the speech queue (#529): directions and hazards always come first. The
+    queue's order is: stairs now (priority 4); turns, the start of a route, "off the route" (3); hazards such as
+    stairs and obstacles, arrival, position lost (2); other cues of priority 1 (doors, a narrow passage, "Position
+    found"); then import texts (priority 1, `import` and `import:*` keys). A cue of priority 2 or more, and every
+    hazard cue (kind `warning`, also the narrow passage of priority 1), cuts an import text that is being said and
+    is queued before the waiting import texts; any other cue is queued before the waiting import texts too. A cut
+    import text with `Cue.keep` waits and is said again from its start after the cue that cut it. Import texts
+    without `Cue.keep` (`import:progress`, `import:confirm`) are therefore dropped after 4 s of waiting in the
+    queue, not after 8 s as at priority 3. (3) Each such text of the Import screen is the screen's new state and
+    cancels the screen's older texts (the rule of #283: a
     message that is not true any more is not said): one that waits is removed, one that is being said is cut.
     Example: the user chooses **Use a cable or a card** while the app says "No camera found. ... choose Search
     again."; the app stops that line and says the cable step at once. The text of the step is also the first

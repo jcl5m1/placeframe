@@ -52,7 +52,9 @@ class FakeTransfer {
 
   void cameraEvent(String state, [String? detail]) => events.add({'type': 'camera', 'state': state, 'detail': detail});
 
-  ImportQueue queue() => ImportQueue(channel: channel, events: events.stream);
+  // [uploadWindow]: no wait in the tests unless a test checks the batching of the 'Uploaded' lines.
+  ImportQueue queue({Duration uploadWindow = Duration.zero}) =>
+      ImportQueue(channel: channel, events: events.stream, uploadWindow: uploadWindow);
 
   Map<String, dynamic> add(int id, String state, {String name = 'VID_1.insv', int size = 1 << 30, int uploaded = 0, String? code, String? text}) {
     final r = <String, dynamic>{
