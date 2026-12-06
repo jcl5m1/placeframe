@@ -211,6 +211,33 @@ class StageLog(unittest.TestCase):
             self.assertGreater(rows[0]["peak_rss_gib"], 0.0)
             self.assertGreaterEqual(rows[0]["peak_rss_gib"], rows[0]["rss_gib"] - 0.1)
             self.assertFalse((Path(tmp) / "samples.txt").exists())
+            if memory_log.glibc_malloc_used():  # task #484: the glibc heap numbers
+                for key in ("heap_arena_gib", "heap_used_gib", "heap_free_gib", "heap_mmap_gib"):
+                    self.assertGreaterEqual(rows[0][key], 0.0, key)
+                self.assertGreaterEqual(rows[0]["arenas"], 1)
+
+
+class ReleaseMemory(unittest.TestCase):
+    """Task #484: gc.collect() and malloc_trim(0) give the free heap pages back to the system."""
+
+    @unittest.skipUnless(memory_log.glibc_malloc_used(), "glibc malloc only")
+    def test_trim_gives_back_freed_small_blocks(self):
+        with mock.patch.dict("os.environ", {"RECONSTRUCTOR_MALLOC_TRIM": "1"}):
+            blocks = [bytearray(1000) for _ in range(300_000)]  # 0.3 GB of small blocks in the heap (not mmap)
+            del blocks
+            row = memory_log.release_memory("test")
+        self.assertIsNotNone(row)
+        self.assertEqual(row["trim"], "test")
+        self.assertLess(row["rss_after_gib"], row["rss_before_gib"] - 0.1)
+
+    def test_off(self):
+        with mock.patch.dict("os.environ", {"RECONSTRUCTOR_MALLOC_TRIM": "0"}):
+            self.assertIsNone(memory_log.release_memory("test"))
+
+    def test_other_allocator(self):
+        with mock.patch.dict("os.environ", {"LD_PRELOAD": "/usr/lib/x86_64-linux-gnu/libjemalloc.so.2"}):
+            self.assertEqual(memory_log.heap_stats(), {})
+            self.assertIsNone(memory_log.release_memory("test"))
 
 
 if __name__ == "__main__":

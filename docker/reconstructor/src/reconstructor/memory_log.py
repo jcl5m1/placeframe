@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+import ctypes
+import ctypes.util
+import gc
 import json
 import os
+import re
 import subprocess
+import tempfile
 import sys
 import time
 from pathlib import Path
@@ -16,6 +21,16 @@ from typing import Any
 # (every 0.5 s for RAM, every 2 s for GPU memory); gpu_gib: this process's GPU memory (nvidia-smi), gpu_device_gib:
 # all processes on the GPU; hwm_gib: the process peak so far (VmHWM). With RECONSTRUCTOR_STAGE_LOG=<file>, each line
 # is also appended to that file as JSON.
+#
+# Task #484: each line also has the glibc heap numbers of mallinfo2() at the end of the stage: heap_arena_gib (bytes
+# that malloc holds from the system outside mmap: the main heap and the other arenas' heaps), heap_used_gib (bytes in
+# use: small blocks + mmap blocks), heap_free_gib (free bytes that malloc keeps; malloc_trim can give back the free
+# pages of it), heap_mmap_gib (blocks of their own mmap) and arenas (the arena count). The keys are absent if the
+# process does not use glibc's malloc (for example jemalloc by LD_PRELOAD).
+#
+# release_memory() (task #484) runs gc.collect() and malloc_trim(0) at a stage border: after the matching and just
+# before the mapper. The build has then deleted the descriptors and the matches, but glibc keeps their pages as free
+# heap. RECONSTRUCTOR_MALLOC_TRIM=0 turns it off.
 #
 # A separate sampler process takes the samples: long COLMAP steps (bundle adjustment) hold the GIL, so a thread of
 # this process would miss their peaks.
@@ -31,6 +46,88 @@ def _status() -> dict[str, str]:
 
 def _kib(value: str) -> float:
     return float(value.split()[0]) * 1024
+
+
+class _Mallinfo2(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_size_t) for name in (
+        "arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks", "fsmblks", "uordblks", "fordblks", "keepcost",
+    )]
+
+
+def _libc() -> ctypes.CDLL | None:
+    try:
+        libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6")
+        libc.mallinfo2.restype = _Mallinfo2
+        libc.malloc_trim.argtypes = [ctypes.c_size_t]
+        libc.malloc_trim.restype = ctypes.c_int
+        libc.malloc_info.argtypes = [ctypes.c_int, ctypes.c_void_p]
+        libc.fopen.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+        libc.fopen.restype = ctypes.c_void_p
+        libc.fclose.argtypes = [ctypes.c_void_p]
+        return libc
+    except (OSError, AttributeError):  # not glibc (musl) or glibc older than 2.33
+        return None
+
+
+_LIBC = _libc()
+
+
+def glibc_malloc_used() -> bool:
+    """False when another allocator replaces glibc's malloc (jemalloc by LD_PRELOAD): its numbers are then empty."""
+    return _LIBC is not None and "malloc" not in os.environ.get("LD_PRELOAD", "")
+
+
+def _arena_count() -> int:
+    """Arenas of glibc's malloc: the <heap nr=...> elements of malloc_info()."""
+    if _LIBC is None:
+        return 0
+    with tempfile.NamedTemporaryFile(prefix="malloc_info_") as tmp:
+        stream = _LIBC.fopen(tmp.name.encode(), b"w")
+        if not stream:
+            return 0
+        _LIBC.malloc_info(0, stream)
+        _LIBC.fclose(stream)
+        return len(re.findall(r"<heap nr=", Path(tmp.name).read_text()))
+
+
+def heap_stats() -> dict[str, Any]:
+    """glibc heap numbers (GiB) for a [memory] line; empty if glibc's malloc is not used."""
+    if not glibc_malloc_used():
+        return {}
+    try:
+        info = _LIBC.mallinfo2()
+        return {
+            "heap_arena_gib": round(info.arena / GIB, 2),
+            "heap_used_gib": round((info.uordblks + info.hblkhd) / GIB, 2),
+            "heap_free_gib": round(info.fordblks / GIB, 2),
+            "heap_mmap_gib": round(info.hblkhd / GIB, 2),
+            "arenas": _arena_count(),
+        }
+    except Exception:  # noqa: BLE001 - memory logging must never stop a build
+        return {}
+
+
+def malloc_trim_enabled() -> bool:
+    return os.environ.get("RECONSTRUCTOR_MALLOC_TRIM", "1") != "0"
+
+
+def release_memory(where: str) -> dict[str, Any] | None:
+    """gc.collect() and malloc_trim(0): give the free heap pages back to the system. One [memory] trim line."""
+    if not malloc_trim_enabled() or not glibc_malloc_used():
+        return None
+    t0 = time.time()
+    before = _kib(_status().get("VmRSS", "0 kB"))
+    try:
+        gc.collect()
+        _LIBC.malloc_trim(0)
+    except Exception as e:  # noqa: BLE001
+        print(f"{TAG} trim {where}: {e}")
+        return None
+    after = _kib(_status().get("VmRSS", "0 kB"))
+    row = {"trim": where, "seconds": round(time.time() - t0, 1), "rss_before_gib": round(before / GIB, 2),
+           "rss_after_gib": round(after / GIB, 2)} | heap_stats()
+    print(f"{TAG} {json.dumps(row)}", flush=True)
+    return row
 
 
 class StageMemory:
@@ -103,7 +200,7 @@ class StageMemory:
             "gpu_device_gib": round(device / GIB, 2),
             "hwm_gib": round(_kib(status.get("VmHWM", "0 kB")) / GIB, 2),
             "threads": int(status.get("Threads", "0").strip() or 0),
-        }
+        } | heap_stats()
 
 
 def _gpu(pid: int) -> tuple[float, float]:
