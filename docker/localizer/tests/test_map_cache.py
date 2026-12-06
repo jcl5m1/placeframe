@@ -405,3 +405,35 @@ def test_a_warm_load_waiting_for_the_slot_does_not_block_a_request_load_of_its_p
     finally:
         mc.sleep = old_sleep
     assert order[0] == "request" and a in cache
+
+
+class Missing(Exception):
+    pass
+
+
+def test_a_final_error_is_kept_for_its_time_and_logged_once(capsys: pytest.CaptureFixture[str]) -> None:
+    clock = [0.0]
+    cache = MapCache(int(5 * GIB), measure=Memory(), clock=lambda: clock[0], final=(Missing,), final_s=60.0)
+    a, tries = uuid4(), []
+
+    def missing():
+        tries.append(1)
+        raise Missing(f"map {a}: its files are missing")
+
+    assert cache.ready(a, missing) is None
+    wait_until(lambda: not cache.loading(a))
+    for _ in range(5):
+        with pytest.raises(Missing):
+            cache.ready(a, missing)
+    assert len(tries) == 1
+    clock[0] = 61.0  # the time is over: the next request loads again, still missing, not logged again
+    assert cache.ready(a, missing) is None
+    wait_until(lambda: not cache.loading(a))
+    with pytest.raises(Missing):
+        cache.ready(a, missing)
+    assert len(tries) == 2
+    assert capsys.readouterr().out.count("its files are missing") == 1
+    clock[0] = 122.0  # the files are back
+    assert cache.ready(a, lambda: FakeMap(1.0)) is None
+    wait_until(lambda: a in cache)
+    assert cache.ready(a, missing) is not None

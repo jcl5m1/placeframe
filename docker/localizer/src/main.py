@@ -24,7 +24,7 @@ from core.axis_convention import AxisConvention
 from core.camera_config import CameraConfig
 from core.reconstruction_metrics import ReconstructionMetrics
 import numpy as np
-from litestar import get, post
+from litestar import Response, get, post
 from litestar.datastructures import UploadFile
 from litestar.enums import RequestEncodingType
 from litestar.exceptions import HTTPException
@@ -33,6 +33,7 @@ from litestar.openapi.spec import Server
 from litestar.params import Body
 from litestar.status_codes import (
     HTTP_400_BAD_REQUEST,
+    HTTP_404_NOT_FOUND,
     HTTP_409_CONFLICT,
     HTTP_413_REQUEST_ENTITY_TOO_LARGE,
     HTTP_415_UNSUPPORTED_MEDIA_TYPE,
@@ -46,7 +47,7 @@ from scipy.spatial.transform import Rotation
 
 from core.calibration import CalibrationArtifact
 from . import warmup
-from .map import MAP_MANIFESTS, Map, ledgers, load_map
+from .map import MAP_MANIFESTS, Map, MapFilesMissing, ledgers, load_map
 from .map_cache import MapCache
 from .rectify import CameraImageMismatch, rectify
 from .landmarks import FrameLandmarks, NotLocalized, frame_landmarks, not_localized_response
@@ -192,8 +193,14 @@ def build_hold_active(heavy_dir: Path | None = None) -> bool:
 
 # Loaded maps of this process: least recently used ones dropped above LOCALIZER_MAP_CACHE_GB (map_cache.py, #295).
 # The idle drop keeps the maps of the warm list (task #445).
-_maps: MapCache[Map] = MapCache(on_free=_forget_map, pinned=_warm_list, estimate=_estimate, load_slot=_load_slot,
-                               headroom=_container_headroom)
+_maps: MapCache[Map] = MapCache(
+    on_free=_forget_map,
+    pinned=_warm_list,
+    estimate=_estimate,
+    load_slot=_load_slot,
+    headroom=_container_headroom,
+    final=(MapFilesMissing,),
+)
 _sessions = Sessions()
 # Tile plans of places built as tiles (fleet/tiler.py map groups, mounted with the manifests; tiles.py, #295).
 _tile_groups = TileGroups(MAP_MANIFESTS / "groups")
@@ -288,6 +295,25 @@ def map_loading_response(_request: object, e: MapLoading):
     )
 
 
+# A map whose files are missing in the bucket (task #532; map.MapFilesMissing): 404 map_files_missing, not 500. The map
+# cache keeps the answer for LOCALIZER_MISSING_S, so the bucket is not listed again on every request.
+class MissingMapFiles(Exception):
+    def __init__(self, ids: list[UUID]) -> None:
+        super().__init__(ids)
+        self.ids = ids
+
+
+def map_files_missing_response(_request: object, e: MissingMapFiles) -> Response[dict[str, object]]:
+    return Response(
+        {
+            "status_code": HTTP_404_NOT_FOUND,
+            "detail": "The map's files are missing on the server",
+            "extra": {"code": "map_files_missing", "maps": [str(i) for i in e.ids]},
+        },
+        status_code=HTTP_404_NOT_FOUND,
+    )
+
+
 def _load_and_record(id: UUID, metrics: ReconstructionMetrics) -> Map:
     m = checked_load_map(id, metrics)
     warmup.record_map(RECONSTRUCTIONS_DIR, id, metrics)  # so a restart warms it (warmup.py, task #378)
@@ -315,7 +341,11 @@ def require_maps(ids: list[UUID], metrics: dict[UUID, ReconstructionMetrics]) ->
     """The maps of a request; all loads start at once. MapLoading (503) while one of them is not loaded yet, but only
     when all of them fit in the map cache together: a request whose maps do not fit gets an answer from the maps
     that are loaded (the others load meanwhile), never 503 again and again; 503 only when none is loaded."""
-    maps = {id: ready_map(id, metrics[id]) for id in dict.fromkeys(ids)}
+    states = {id: map_state(id, metrics[id]) for id in dict.fromkeys(ids)}
+    missing = [id for id, m in states.items() if isinstance(m, MapFilesMissing)]
+    if missing and len(missing) == len(states):
+        raise MissingMapFiles(missing)
+    maps = {id: m for id, m in states.items() if not isinstance(m, MapFilesMissing)}
     loading = [id for id, m in maps.items() if m is None]
     ready = {id: m for id, m in maps.items() if m is not None}
     if loading:
@@ -325,6 +355,13 @@ def require_maps(ids: list[UUID], metrics: dict[UUID, ReconstructionMetrics]) ->
         print(f"maps {', '.join(str(i)[:8] for i in maps)}: {total / 2**30:.1f} GiB together, more than the map cache; "
               f"answering from the loaded ones ({', '.join(str(i)[:8] for i in ready)})")
     return ready
+
+
+def map_state(id: UUID, metrics: ReconstructionMetrics) -> Map | MapFilesMissing | None:
+    try:
+        return ready_map(id, metrics)
+    except MapFilesMissing as e:
+        return e
 
 
 def warm_map(id: UUID, metrics: ReconstructionMetrics) -> None:
@@ -380,7 +417,11 @@ def rectified_query(camera: CameraConfig, image: bytes):
 @post(
     "/localization",
     operation_class=MultipartRequestOperation,
-    exception_handlers={NotLocalized: not_localized_response, MapLoading: map_loading_response},
+    exception_handlers={
+        NotLocalized: not_localized_response,
+        MapLoading: map_loading_response,
+        MissingMapFiles: map_files_missing_response,
+    },
 )
 async def localize_image(
     data: Annotated[LocalizationRequest, Body(media_type=RequestEncodingType.MULTI_PART)],
@@ -453,7 +494,7 @@ class TrackedLocalizationRequest(MultipartRequestModel):
 @post(
     "/localization/track",
     operation_class=MultipartRequestOperation,
-    exception_handlers={MapLoading: map_loading_response},
+    exception_handlers={MapLoading: map_loading_response, MissingMapFiles: map_files_missing_response},
 )
 async def localize_tracked(
     data: Annotated[TrackedLocalizationRequest, Body(media_type=RequestEncodingType.MULTI_PART)],
@@ -479,22 +520,29 @@ async def localize_tracked(
         # meanwhile). Else the frame gets 503 map_loading and no tracker has seen it.
         maps: dict[UUID, Map] = {}
         loading: list[UUID] = []
+        missing: list[UUID] = []
         if single:
             try:
                 maps |= require_maps([UUID(i) for i in single], data.metrics)
             except MapLoading as e:
                 loading += e.ids
+            except MissingMapFiles as e:
+                missing += e.ids
         for group, (router, _) in groups.items():
             tracker = _sessions.get(data.session_id, f"group:{group}")
             tiles, _why = tiles_to_try(
                 router, tracker.tile, tracker.predicted_map_from_camera(odom_from_camera), hint, tracker.confident
             )
-            ready = {UUID(t): m for t in tiles if (m := ready_map(UUID(t), data.metrics[UUID(t)])) is not None}
+            states = {UUID(t): map_state(UUID(t), data.metrics[UUID(t)]) for t in tiles}
+            ready = {i: m for i, m in states.items() if m is not None and not isinstance(m, MapFilesMissing)}
             maps |= ready
+            missing += [i for i, m in states.items() if isinstance(m, MapFilesMissing)]
             if not ready:
-                loading += [UUID(t) for t in tiles]
+                loading += [i for i, m in states.items() if m is None]
         if loading:
             raise MapLoading(loading)
+        if missing and not maps:  # every map of the frame is missing in the bucket
+            raise MissingMapFiles(missing)
         return maps
 
     maps = await await_maps(frame_maps)

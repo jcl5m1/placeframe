@@ -201,6 +201,8 @@ async def _localize(
             landmarks.extend(_with_map_id(r, reconstruction_id_to_map_id) for r in _failed_landmarks(e))
             if (loading := _map_loading(status, cast(str | None, e.body), e.headers)) is not None:
                 raise loading from e
+            if (missing := _map_files_missing(status, cast(str | None, e.body))) is not None:
+                raise missing from e
             if status in LOCALIZER_CLIENT_ERRORS:
                 # The localizer's reason (no matches, confidence below the gate, an unreadable image, ...) tells
                 # clients why a frame failed.
@@ -287,6 +289,8 @@ async def localize_tracked(
         _record_tracked(request, data, image, received_at, started, None, response.status_code, None)
         if (loading := _map_loading(response.status_code, response.text, response.headers)) is not None:
             raise loading
+        if (missing := _map_files_missing(response.status_code, response.text)) is not None:
+            raise missing
         if response.status_code in LOCALIZER_CLIENT_ERRORS:  # the image or a field was refused: the same 4xx
             raise api_error(
                 response.status_code, LOCALIZER_CLIENT_ERRORS[response.status_code], _tracked_detail(response)
@@ -367,6 +371,21 @@ def _map_loading(status: int | None, body: str | None, headers: Any) -> HTTPExce
         f"The map is loading; try again in {retry_after} s",
         headers={"Retry-After": retry_after},
     )
+
+
+# The localizer answers 404 with extra.code "map_files_missing" when a map's files are missing in the bucket (task
+# #532): the client gets the same 404 and code, not a 502.
+def _map_files_missing(status: int | None, body: str | None) -> HTTPException | None:
+    if status != HTTP_404_NOT_FOUND:
+        return None
+    try:
+        answer = cast(object, json.loads(body or ""))
+    except (TypeError, ValueError):
+        return None
+    extra = cast(dict[str, object], answer).get("extra") if isinstance(answer, dict) else None
+    if not isinstance(extra, dict) or cast(dict[str, object], extra).get("code") != "map_files_missing":
+        return None
+    return api_error(HTTP_404_NOT_FOUND, "map_files_missing", "The map's files are missing on the server")
 
 
 def _tracked_detail(response: httpx.Response) -> str:

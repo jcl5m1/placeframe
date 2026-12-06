@@ -81,6 +81,19 @@ class MapChanged(Exception):
     pass
 
 
+# A map whose files are not in the bucket (deleted, or never uploaded; task #532): pycolmap's "sfm_model files do not
+# exist" answered 500 on every request for it. It is told from a damaged map before any download, so the request gets a
+# clear answer and the map cache can keep it for a while instead of listing the bucket on every request.
+class MapFilesMissing(Exception):
+    def __init__(self, id: UUID, why: str) -> None:
+        super().__init__(f"map {id}: its files are missing in the bucket ({why})")
+        self.id = id
+
+
+# The objects under <id>/ that the text model needs besides sfm_model/ (_read_map reads all of them).
+MODEL_FILES = (GLOBAL_DESCRIPTORS_FILE, FEATURES_FILE, OPQ_MATRIX_FILE, PQ_QUANTIZER_FILE)
+
+
 # Approved landmark removals (task #330): placeframe-insta360 landmark_ledger.py (#315) keeps one ledger per map
 # version, LANDMARK_LEDGER_DIR/<map id>.json, with the reconstruction it describes ("reconstruction_id") and, after an
 # admin approves, "approved": {"points": [POINT3D_ID, ...], "by", "at"}. The ids are those of that reconstruction's
@@ -352,7 +365,10 @@ def load_map(
         for page in s3_client.get_paginator("list_objects_v2").paginate(Bucket=reconstruction_bucket, Prefix=f"{id}/")
         for obj in page.get("Contents", [])
     ]
-    if USE_BUNDLE and f"{id}/{BUNDLE_KEY}" in keys and _listed_bundle(id):
+    bundle = USE_BUNDLE and f"{id}/{BUNDLE_KEY}" in keys and _listed_bundle(id)
+    if not bundle and (missing := missing_files(id, keys)):
+        raise MapFilesMissing(id, missing)
+    if bundle:
         folder, how = shared_bundle(id, s3_client, reconstruction_bucket, reconstructions_dir)
         t1 = time.monotonic()
         copy = _copy_id(folder)
@@ -375,16 +391,7 @@ def load_map(
     downloaded: dict[str, Path] = {}
     kept = 0
     for key in keys:
-        if not (
-            key.startswith(f"{id}/sfm_model/")
-            or key
-            in {
-                f"{id}/{GLOBAL_DESCRIPTORS_FILE}",
-                f"{id}/{FEATURES_FILE}",
-                f"{id}/{OPQ_MATRIX_FILE}",
-                f"{id}/{PQ_QUANTIZER_FILE}",
-            }
-        ):
+        if not (key.startswith(f"{id}/sfm_model/") or key in {f"{id}/{f}" for f in MODEL_FILES}):
             continue
 
         rel = key[len(str(id)) :].lstrip("/")
@@ -422,6 +429,15 @@ def download_dir(reconstructions_dir: Path) -> Path:
     )
     PRIVATE_DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
     return PRIVATE_DOWNLOAD_DIR
+
+
+def missing_files(id: UUID, keys: list[str]) -> str | None:
+    if not keys:
+        return f"no object under {id}/"
+    absent = [f for f in MODEL_FILES if f"{id}/{f}" not in keys]
+    if not any(k.startswith(f"{id}/sfm_model/") for k in keys):
+        absent.insert(0, "sfm_model/")
+    return "no " + ", ".join(absent) if absent else None
 
 
 def discard_shared_bundle(id: UUID, folder: Path, copy: str | None) -> None:
