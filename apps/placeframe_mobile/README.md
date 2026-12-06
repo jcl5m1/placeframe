@@ -138,6 +138,181 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   - The app does not log the code (no `PF:EV` event, no issue report log line has it).
   - Errors are said and shown: "This server cannot pair devices yet." (`503`), "Too many codes. Try again later."
     (`429`), "A map is not found. Choose the maps again." (`404`), "No connection to the server."
+- **Uploads** (work item #512, part 1 of the Insta360 import; design: placeframe-insta360
+  `docs/insta360_app_import.md`): a queue of `.insv` recordings on the phone that upload to the map updater in the
+  background. Android 14 or later.
+  - **The queue** is native (Kotlin, `android/.../transfer/`): SQLite file `transfer.db` in the app's
+    `noBackupFilesDir`. Each row has the file, its size and SHA-256, the target map, the server and the user, the
+    state and the retry data. A row never goes to another server or user. Dart only shows the state and sends
+    commands (platform channel `placeframe/transfer`, events `placeframe/transfer/events`).
+  - **The upload** is a user-initiated data transfer job (`UploadJobService`). It runs on a network that is not
+    metered (Wi-Fi). The Settings switch **Upload recordings on mobile data** allows each network with internet
+    access. Android keeps the job over an app restart and a phone restart, and stops and starts it with the
+    network. One recording at a time, oldest first, in pieces of 8 MB, with the map updater's protocol
+    (`POST /uploads/check`, `POST /uploads`, `PATCH` and `GET /uploads/{id}`; placeframe-insta360
+    `docs/client_api.md` section 10). After each interruption the server's offset decides where the upload
+    continues. A notification shows the progress and has **Pause**.
+  - **A lost network** is a wait (`upload_waiting`, code `no_network`), not a retry. Android reports the loss of
+    a network some time after the sockets fail, so a connection error can come while Android still reports the
+    network: the row then gets a retry with backoff first. When the loss is reported within 30 s after the error
+    (Android stops the job in the retry wait, or the next try finds no network), `Uploader` takes the retry count
+    back and the row waits for the network (`Uploader.LOSS_WINDOW_MS`).
+  - **After a process end** (Android stops the app's process for memory, or the app has a failure, in the middle
+    of an upload): Android 14 makes the upload job ready again, but it gives no time for the next start. The job
+    starts when the job scheduler looks at it the next time: mostly at once, but 340 s later in one emulator run
+    (`JobSchedulerService.onJobCompletedLocked` sends no check for the new job), and the app cannot schedule a
+    user-initiated job from the background. So the app has **watchdog jobs** (`UploadScheduler` in
+    `transfer/UploadJob.kt`, job ids 51202 and 51203): a normal job with a start delay of 60 s that the running
+    upload schedules again every 20 s. While the upload runs, the watchdog never starts. When the process is
+    gone, the watchdog starts after its delay and continues the upload itself (one run of a normal job is 10
+    minutes at most; Android then runs it again). When Android starts the upload job, that job takes over. When
+    the user opens the app and Android has the upload job but does not run it, the app schedules the job again,
+    and Android starts it at once. **What the user sees after a background kill:** the progress notification
+    goes away; about 1 to 2 minutes later it is back and the upload continues from the server's offset, with no
+    action of the user. If the user did not open the app for a day or more, Android can hold the watchdog back
+    for up to 31 minutes more (job batching for apps that are not in the "active" bucket). In battery saver and
+    in Doze, Android holds all jobs until the phone is in use again. A force stop in Android's settings cancels
+    all jobs: the upload continues when the user opens the app. After a phone restart Android starts the upload
+    job itself (the job is persisted).
+  - **Answers of the server**: `409` continue from the server's offset; `422` send the piece again; `401` one token
+    refresh, then the request again; `404` a new upload from the start; `429` and `507` wait (`Retry-After`, else
+    5 minutes); `400`, `413`, `415` permanent failure with the server's text; `5xx` and network errors wait 5 s,
+    10 s ... to 5 minutes, plus 0 to 20 %. A server that checks the file's SHA-256 can answer `verifying` (the app
+    asks every 5 s) or `corrupt` (the app sends the file one more time, then the row fails).
+  - **The token**: on Android the refresh token is in `TokenStore` (EncryptedSharedPreferences), and only this
+    store refreshes, for the screens and for the job. The refresh token of an older app version moves there one
+    time. When the session ended, the user's rows wait in the state "Sign in again to continue the upload": the
+    copies stay on the phone, there is one notification and one spoken line when the app is open, and the rows
+    continue after the next sign-in. This is not counted as an upload error.
+  - **After the upload** the copy on the phone is deleted and the row follows the server's job (asked every 30 s
+    while the Uploads screen is open, and about every 15 minutes in the background): "Map ready: <name>" or
+    "Problem with the recording ...", also as notifications.
+  - **Settings > Uploads**: the list with the state of each recording, the progress, and **Pause**, **Resume**,
+    **Try now**, **Retry**, **Cancel** and **Remove**. Each row is one sentence for TalkBack, each button names its
+    recording and is at least 88 dp high. The app's voice says results and problems (cue key `import`); a wait
+    for Wi-Fi or for the server is a normal state and is not said; progress at 25, 50 and 75 percent and button
+    confirmations only with Verbose speech.
+  - **Debug builds**: **Add a local file to the queue** on the Uploads screen opens Android's file picker, copies
+    the picked `.insv` into the app's storage and adds it to the queue, to a new map or to the map in use.
+  - **For the camera import** (later work items): a source copies a recording into
+    `noBackupFilesDir/imports/` and calls the channel method `enqueue` (or adds a row in the state `copied` with
+    `TransferDb.insert`). The queue owns the file from then on.
+- **Import from camera** (work item #514, part 3 of the Insta360 import): the screens and the copy from a camera
+  to the phone. This version has a fake camera only; the cable source (#515) and the Insta360 SDK source (#516)
+  are new implementations of one interface.
+  - **Open**: the button **Import from camera** on the Capture tab, or the voice command "import from camera".
+    The voice command "import status" opens the list of Settings > Uploads.
+  - **Connect**: the app says "Turn the camera on and keep it near the phone. Searching for the camera.", then
+    "Found: X5. Connecting.", then "Connected to the X5. Battery 80 percent. 5 recordings, 3 are new. 3 selected,
+    14.8 gigabytes." Before each Android system dialog the app says what comes and which button to choose
+    ("Android now asks to connect to the camera. Choose Connect."), and the dialog opens only after the line is
+    said (the app waits for the end of the speech; the limit is the speaking time of the line, `sayTimeout`).
+    The line for the notification permission is said only when Android will show that dialog: not when the
+    permission is there, not on Android 12 and older, and not after the user refused two times (Android shows no
+    dialog then). The button **Use a cable or a card** starts the cable source (see **Cable or card** below).
+  - **The list**: newest first. Each recording is one sentence for TalkBack: "Today 14:05, 12 minutes, 6.2
+    gigabytes, new, selected." The states are **New**, **Copying to this phone**, **Copy not complete**, **On
+    this phone**, **Uploading**, **Uploaded**, **Map ready** and **Not supported yet** (a recording that the
+    camera wrote as two files, `_00_` and `_10_`). The state comes from the phone's queue first, then from the
+    server (`POST /uploads/check`, asked again every 30 s while the list is open). Without an answer from the
+    server the rows say "server state not known". New recordings of 30 seconds or longer are selected; a shorter
+    one is not, and the user can select it. When the camera gives no duration, the app shows an estimate from
+    the size ("about 12 minutes").
+  - **Where the recordings go** (the choices of the web upload page): **Choose a map myself** (the default is the
+    map in use) with **Name for the updated map** and **Make the updated map the active one** (on); or **Create a
+    new map** with a name and a folder. **Pick the map by GPS** is shown but not active: the server cannot do it
+    for an app upload yet (#517). When it can, `ImportEnv.gpsTarget` makes it the default. **Upload on**: Wi-Fi
+    only (default), or Wi-Fi and mobile data. **Keep the copies on this phone after the upload** (off).
+  - **Start import** (phase A): the chosen recordings become queue rows in the state `selected`, oldest first, and
+    `CopyService` (a foreground service of type `connectedDevice`, with a progress notification) copies them one
+    file at a time to `noBackupFilesDir/imports/<id>_<name>.part`. A complete copy is checked (the size of the
+    camera's list, `ftyp` at bytes 4 to 8, the Insta360 trailer magic at the end), gets its SHA-256, is renamed to
+    `.insv`, and its row moves to `copied`: from there the upload queue has it. The upload of the first recording
+    can start while the next one is copied.
+  - **Free space**: the selected bytes plus 2 GB must be free. If not, only the oldest recordings that fit are
+    copied, and the app says how much is missing. Below 1 GB free the copy stops ("The phone's storage is full").
+  - **A broken connection**: the copy opens the file again from the bytes on the phone (`Range`; a camera without
+    `Range` starts the file again). After 3 tries with no new byte the camera is gone: the rows go to
+    `copy_waiting`, the app says "The camera is not connected. 1 of 3 recordings is on the phone. Turn the camera
+    on and open Import to continue.", and the next connection to the same camera continues the copy by itself, also
+    after an app restart.
+  - **The end**: the app disconnects from the camera and says "All 3 recordings are on the phone. You can turn the
+    camera off. The upload starts when the phone is on Wi-Fi." In the background this is a notification, and the
+    app says it when the user opens the app again.
+  - **Speech**: all texts are in `ImportText` (`lib/import_speech.dart`). The cue key `import` is always said;
+    `import:progress` ("Copying VID_1.insv. 50 percent.") and `import:confirm` ("Selected. 3 selected.") only with
+    Verbose speech. A normal wait (the search for the camera, the wait for Wi-Fi or for the server) is not said.
+    Two rules (`importCue`): (1) a text with the key `import` is never dropped because it waited in the speech
+    queue (`Cue.keep`; the queue drops other texts after 8 s): it tells the user what to do. (2) Each such text of
+    the Import screen is the screen's new state and cancels the screen's older texts (the rule of #283: a
+    message that is not true any more is not said): one that waits is removed, one that is being said is cut.
+    Example: the user chooses **Use a cable or a card** while the app says "No camera found. ... choose Search
+    again."; the app stops that line and says the cable step at once. The text of the step is also the first
+    line of the screen (a live region), so TalkBack can read it again.
+  - **Start import** is a bar at the bottom of the screen in the list step (as **Stop localizing** on the Localize
+    tab): the list of recordings and options is longer than the screen, and the primary button must not be below
+    it. TalkBack finds it by touch at the bottom edge; it is the last control in the swipe order.
+  - **`CameraSource`** (`transfer/CameraSource.kt`): `connect(listener)`, `info()`, `list()`, `open(path, offset)`,
+    `thumbnail(path)`, `disconnect()`. All calls block and run on one thread; a problem is a `CameraException`
+    with a code of `CameraErr`. A new source adds one line to `Cameras.factories` (`transfer/CopyService.kt`). The
+    interface has no delete: the app never deletes on the camera.
+  - **The fake camera**: `tool/fake_insta360/osc_mock.py` is an OSC camera over HTTP (file list, files with
+    `Range`) with faults (`--drop-after`, `--stall-after`, `--speed`, `--no-range`, `--gone`, and the same as
+    controls on `POST /mock`). Debug builds have the source `fake` (`FakeCameraSource`, default address
+    `http://10.0.2.2:8765`, or `--dart-define=PF_FAKE_CAMERA=http://host:port`); the screen uses it only in a
+    `PF_SIM` build or with that define. Release builds do not have it.
+  - **Cable or card** (work item #515, `transfer/SafCameraSource.kt`, source id `saf`): the camera as a USB drive,
+    a card in a card reader, or a folder on the phone, read through Android's folder picker (Storage Access
+    Framework). It needs no camera SDK.
+    - **The flow.** The app says "Turn the camera on and connect it to the phone with the cable. Searching for the
+      camera's drive." When Android has mounted a removable drive: "Found: (the drive's name). Connecting.", then
+      "Android now shows a folder list. Choose the camera's drive, then choose Use this folder, then choose Allow.
+      If the list shows the camera's drive already, choose Use this folder at once." The picker opens only after
+      the line is said, at the drive when Android can do that. The app keeps the read permission of the chosen
+      folder: the next import of the same card opens no picker. Then: "Connected to the X5. 5 recordings, 3 are
+      new. 3 selected, 14.8 gigabytes." (The model is read from the newest recording; a drive without it is "the
+      camera drive", a folder of the phone is "the folder (name)". The battery is not known.)
+    - **No drive.** When the screen opens by itself and the phone sees no drive, no picker opens: the app says "The
+      phone does not see the camera as a drive. Turn the camera on and connect the cable again. If the camera's
+      screen asks for a USB mode, choose File Transfer. Then choose Use a cable or a card." The button waits 10 s
+      for a drive and then opens the picker with its own line (so a folder on the phone can be chosen).
+      "File Transfer" is the mode name in the Insta360 manual for the X5 and X4, which says that the first cable
+      connection starts this mode and that the camera keeps the last mode. That the camera asks on its screen,
+      and what the X3 shows, are inferences until the test with the real cameras (#517).
+    - **Files of one recording on an Insta360 card (X3, X5).** `DCIM/Camera01/VID_<date>_<time>_00_<number>.insv`
+      is the recording: one file (on the X5 with two video tracks, one for each lens). `LRV_<date>_<time>_.._<number>.lrv`
+      is a small copy of it: the app uses it only for the row's picture, and matches it by date, time and number.
+      `IMG_*.insp` are photos: not listed. A recording of two files (`_00_` and `_10_`, older cameras and some
+      modes) is one row, "Not supported yet".
+    - **Where the app looks.** In the chosen folder, and: when it has a `DCIM` folder, in `DCIM` and in each folder
+      of `DCIM`; else in each folder of the chosen folder. Thus the drive, `DCIM`, `Camera01` and a plain folder
+      of recordings all work. A chosen folder with no `.insv` file is refused ("This folder has no Insta360
+      recordings.") and not kept.
+    - **Time, length, model.** The time of a recording is the time in its file name (`VID_YYYYMMDD_HHMMSS`, read as
+      the phone's local time), so it is the same in each list; the server's upload fingerprint needs that. A file
+      with another name uses the drive's file time. The length comes from the MP4 header (`moov` > `mvhd`) and the
+      model from the Insta360 data block at the file's end (`transfer/InsvFile.kt`): a few small reads for each
+      file, one time for each file name and size.
+    - **One file at a time.** The camera in USB drive mode fails on parallel reads. `open()` closes the stream of
+      the call before; while a recording is copied, the source reads no header and no picture, and the list is
+      the last list.
+    - **Resume.** `open(path, offset)` seeks to the offset. A drive that Android gives as a stream with no random
+      access starts the file again (`Opened.offset` is 0); this case has no unit test (the test framework cannot
+      make such a file).
+    - **The drive goes away in the middle of a copy.** The source waits up to 60 s for the drive (the app says
+      "The camera's drive is not connected. Connect the cable again. The copy then continues by itself.") and
+      continues from the bytes on the phone ("The camera's drive is connected again. The copy continues."). After
+      60 s the rows go to `copy_waiting`, and the app says "The camera is not connected. 1 of 3 recordings is on
+      the phone. Connect the cable again and open Import to continue." The next connection of the same card
+      continues the copy with no picker.
+    - **Problems**: no folder chosen, a folder with no recordings, and a permission that Android took away each
+      have a text that says what to do (`ImportText.cable...`).
+    - **Queue name.** The row's `camera_serial` is `card-<Android's volume id>` for a drive and `folder-<hash>` for a
+      folder of the phone, so the same card is the same camera for the duplicate rule and for the resume.
+    - **Tests**: `InsvFileTest` and `SafCameraSourceTest` (a test documents provider stands in for the drive), the
+      group "the cable source" in `test/camera_import_test.dart`, and the emulator test `import_folder`
+      (`tool/sim_test/run_all.py`: a folder of the emulator's storage stands in for the drive, and the test presses
+      "Use this folder" and "Allow" in Android's own windows).
 - **Capture**: record frames + AR poses + the best GPS fix while walking, then upload (`POST /capture_sessions`),
   build (`POST /reconstructions`), follow the build status and create a map when it succeeds. The capture includes
   `location.json`, so Placeframe places the new map on the globe and **Nearby** finds it.
@@ -167,6 +342,11 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
 | `lib/devices_screen.dart` | Settings > Devices: the device list, Rename, Change maps, Remove, and the Pair a device screen |
 | `lib/test_guide.dart` | The spoken test guide and its bar over every tab |
 | `lib/voice_feedback.dart` | Voice feedback: the keyword match, the report, the spoken thanks, reports kept offline |
+| `lib/import_queue.dart` | The upload queue as the screens see it: rows, state texts, spoken texts, the channel calls |
+| `lib/import_speech.dart` | All spoken texts of Import from camera (`ImportText`), the app's voice for the queue, and the sign-in line |
+| `lib/camera_import.dart` | Import from camera: the list's rules, the camera channel calls, the screen |
+| `lib/uploads_screen.dart` | Settings > Uploads |
+| `android/.../transfer/` | The upload queue (`TransferDb`), the upload (`Uploader`, `UploadClient`, `UploadJobService`), the token store (`TokenStore`), the job state poll (`JobPoller`), the channel (`TransferPlugin`) |
 | `lib/issue_report.dart` | Report an issue (top bar button, Settings): text, screenshot of the app, screen, map, version, device, last log lines and errors → `<map-updater>/issues` (`source` app or voice) |
 | `android/.../ArFrameStreamer.kt` | ARCore session without a view (offscreen EGL), CPU image → JPEG |
 | `ios/Runner/AppDelegate.swift` | `ArFramesPlugin`: ARKit session without a view, captured image → JPEG |
@@ -203,6 +383,26 @@ Issue reports carry the app's git commit when the build passes it: `--dart-defin
 Gradle uses a 2 GB heap and no daemon (`android/gradle.properties`). On a shared host, cap the build's memory,
 for example `systemd-run --user -p MemoryMax=6G --working-directory=$PWD flutter build apk --debug`.
 
+### Release build: R8 rules and the smoke test
+
+`flutter build apk --release` runs R8 (the Flutter Gradle plugin sets minify and resource shrink for release, with
+`proguard-android-optimize.txt`, Flutter's rules and `android/app/proguard-rules.pro`). Debug builds do not run R8,
+so the unit tests and the debug emulator tests cannot see a class that R8 removed.
+
+- Android Gradle plugin 9 runs R8 in strict full mode: a rule `-keep class X` with no members keeps the class but
+  not its constructor without parameters. Room 2.6.1 (it comes with WorkManager 2.10.0) has only such a rule, and
+  Room makes `WorkDatabase_Impl` by name. Without our rule the release APK stopped at the start
+  (`NoSuchMethodException: androidx.work.impl.WorkDatabase_Impl.<init> []`, work item #512).
+- `android/app/proguard-rules.pro` has the rules for the classes that are made by name: Room databases,
+  `androidx.startup` initializers, WorkManager workers and input mergers, and the app's services, receivers,
+  providers and activities (the upload job is stored by Android with its class name).
+- When you add a library, or a class that is made by name (reflection, the manifest, a stored class name), add its
+  rule there and read `build/app/outputs/mapping/release/configuration.txt` (all rules) and `usage.txt` (what R8
+  removed).
+- **A release smoke test is required before each install on a phone**:
+  `tool/sim_test/run_all.sh --only release_smoke --install-apk <the APK for the phone>`. It must pass for the
+  commit that is installed. See "Release smoke test" below.
+
 iOS needs a Mac with Xcode (or a cloud build service) and an Apple developer account to install on a device;
 ARKit world tracking requires an iPhone/iPad with an A12 chip or newer.
 
@@ -215,7 +415,8 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
 ```
 
 - **The app under test** is the real debug APK, built with `--dart-define=PF_SIM=true` (and the test server as
-  `PF_SERVER` / `PF_MAPPER_URL`). `PF_SIM` exists only in debug builds (`kDebugMode`); release builds are unchanged.
+  `PF_SERVER` / `PF_MAPPER_URL`). `PF_SIM` exists only in debug builds (`kDebugMode`); release builds are unchanged
+  (the only exception is the release smoke test's own APK, built with `PF_SIM_RELEASE=true`).
   With it, `lib/sim.dart` replaces ARCore (an emulator has none): when localization starts (by itself after the
   sign-in) it plays a scenario from
   the test server, either a **recorded phone walk** (placeframe-insta360 `research/spoken_directions/tracks`: the
@@ -256,6 +457,46 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
   test server has the device pairing API in memory (`DeviceStubs` in `sim_server.py`), and `POST /sim/pair` is the
   device camera that reads the code. The test checks the spoken guidance and a hint, "Found. Paired: Hall camera. It
   localizes in <map>.", Undo (`DELETE /devices/{id}`), the empty list, and that the code is not in the log.
+- **Upload queue** (`upload_queue`, work item #512): the test makes recordings of 20 and 80 MB in the app's private
+  storage and adds them with the test command `{"op": "transfer", "method": "enqueue", ...}`. The test server has
+  the upload protocol in memory (`UploadStubs` in `sim_server.py`; `POST /sim/uploads` sets failures, a slow
+  network and the valid token). The test checks: the upload in 8 MB pieces with the same SHA-256, the copy
+  deleted; the upload continues after a process kill with no app start in 180 s (`KILL_RESTART_S`: the watchdog
+  job's delay of 60 s, the start of the process, the rest of the upload; the result says if Android's upload
+  job or the watchdog continued); the same when the test also cancels Android's upload job, so only the watchdog
+  can continue; in airplane mode the row waits (`upload_waiting`, code
+  `no_network`, no retry count, no error speech) and continues when the network is back; on mobile data (the emulator's
+  Wi-Fi off; its mobile data is metered) a running upload and a new recording wait, and continue on Wi-Fi, or with
+  the setting "Upload recordings on mobile data"; a `401`
+  makes one token refresh; an ended session gives the sign-in state with one notification and one spoken line, and
+  the row continues after the sign-in. The row states come from the app's database file (`run-as ... cat
+  no_backup/transfer.db`): the answer of the channel method `queue` in the log is cut after about 1000 characters
+  (two rows are longer), and a test command gets no answer in airplane mode.
+- **Import tests** (`import_fake_camera` #514, `import_folder` #515). `import_fake_camera` takes the notification
+  permission back before the first import (`pm revoke`; the test install gives all permissions), so Android shows
+  its real dialog: the test checks the spoken line before it and chooses Allow. The second import in the same
+  test has the permission: no line, no dialog. `import_folder` chooses **Use a cable or a card** while the app
+  still says the lines of the search, and checks that the cable step is said in 3 s, that the old lines are not
+  said after it, and that Android's folder picker opens only after its line ended. The taps use the scroll-to
+  of the test command (`{"op": "tap", ..., "scroll": true}`: a tap that finds no control scrolls the list one
+  step). **Storage:** the app keeps 2 GB free, and the Play Store of the emulator fills the 6 GB data partition
+  with updates of Google apps (0.8 GB free on 12-05: the app refused each copy). `run_all.py` removes the
+  updates of the Google apps that no test uses when less than 2.4 GB are free (`make_space`).
+- **System log**: each run also writes `logcat_system.txt` (the upload code's tag `PFTransfer`, Android's job
+  scheduler, process starts and ends, networks, and warnings of all tags), next to `logcat.txt` (the app's lines).
+- **Release smoke test** (`release_smoke`, work item #512; the last test of a full run, or `--only release_smoke`):
+  builds a release APK with the simulation input (`PF_SIM=true`, `PF_SIM_RELEASE=true`, and
+  `--android-project-arg=pf_sim_cleartext=true`: plain HTTP to the test server, which a normal release build
+  refuses; the same R8 settings as the APK for a phone), installs it on a clean emulator and checks: the app starts, signs the test user
+  in and lists the maps; Android's crash log has no `FATAL EXCEPTION`; Settings > Uploads opens; a 9 MB recording
+  that the app makes (test command `make_file`: a release build has no `run-as`) uploads to the test server after
+  one token refresh (the queue database, the upload job service, the token store's encrypted preferences); the row
+  is in `processing`; WorkManager has its job scheduled; the app's log has no missing class or method
+  (`NoSuchMethodException`, `ClassNotFoundException` ...). With `--install-apk PATH` it also installs the APK that
+  will go on a phone (no simulation input: it shows the sign-in screen), and checks that it starts and stays up
+  for 20 s with no `FATAL EXCEPTION`. The smoke APK is moved to `build/pf_sim/app-release-sim.apk`, away from
+  Flutter's output folder: do not install it on a phone. Not covered: ARCore, the camera and the real sign-in
+  (Keycloak in the browser) in a release build; these need a phone.
 - **What is checked** comes from the app's `PF:EV {json}` log lines (cues with text, kind and priority; TTS start
   and end; route requests, routes, re-routes, errors; speech results and the matched destination; certainty and
   guidance state). They are also useful in device logs (`adb logcat | grep PF:EV`).
@@ -265,7 +506,8 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
   (`system-images;android-34;google_apis_playstore;x86_64`); the AVD is in `~/pf_data/sim_test/avd`. The host's adb
   sees it as `emulator-5580`. `run_all.sh` stops it at the end (`docker rm -f pf-sim-emulator`).
 - **Through bin/heavy, few disk writes** (task #135): `run_all.py` (and `demo_video.py`) start themselves under
-  `bin/heavy --class android-emulator --mem 6G` (one such job at a time; it waits while the machine is loaded and
+  `bin/heavy --class android-emulator --mem 8G` (`PF_SIM_HEAVY_MEM`; 6G was too small: the kernel stopped the R8
+  release build of `release_smoke`, Java at 3.2 GB next to the emulator; one such job at a time; it waits while the machine is loaded and
   shows in the job report; `PF_SIM_NO_HEAVY=1` runs directly), and `start.sh` labels the container
   `heavy.unit=$HEAVY_UNIT`, so heavy counts it and stops it with the job. A full run wrote 1.6-2.1 GB and read
   4.4-7 GB (11-19: "128 GB" in the job report, read+written and counted twice by LVM; really ~55 GB read, ~9 GB
@@ -287,6 +529,17 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
 Not covered: the camera, ARCore and the real localizer (replaced by the recorded answers), vibration (logged
 only), TalkBack itself (the tests use the same accessibility actions, but no screen reader runs), and the voice
 quality as a listener would judge it.
+
+## Unit tests
+
+```bash
+flutter analyze && flutter test                      # Dart
+cd android && JAVA_HOME=~/sdk/jdk ANDROID_HOME=~/sdk/android ./gradlew :app:testDebugUnitTest   # Kotlin (upload queue, camera copy)
+```
+
+The Kotlin tests (`android/app/src/test`) use Robolectric for SQLite and OkHttp's MockWebServer with a fake map
+updater that follows the real protocol (`FakeMapper.kt`), and a fake camera with faults (`MockCamera.kt`: a drop in
+the middle of a file, a slow link, a stall, no `Range`, camera gone) for the copy from the camera (`CopierTest.kt`).
 
 ## Status
 

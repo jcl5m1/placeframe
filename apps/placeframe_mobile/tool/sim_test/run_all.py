@@ -31,6 +31,7 @@ import json
 import math
 import os
 import re
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -97,6 +98,50 @@ def clear_app() -> None:
     adb("shell", "rm", "-rf", f"/sdcard/Android/data/{PACKAGE}", f"/sdcard/Android/media/{PACKAGE}")
 
 
+NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
+
+
+def notifications_granted() -> bool:
+    return f"{NOTIFICATIONS}: granted=true" in adb("shell", "dumpsys", "package", PACKAGE)
+
+
+def window_focus() -> str:
+    """The window that has the input focus (for example the permission dialog of Android, or the app)."""
+    return " ".join(line.strip() for line in adb("shell", "dumpsys", "window").splitlines() if "mCurrentFocus" in line)
+
+
+# Google apps that no test uses. The Play Store of the emulator updates them by itself, and each update is a second
+# copy of the app in the data partition (6 GB): on 12-05 the partition had 0.8 GB free, and the app refused each
+# copy from a camera ("Not enough space on the phone": its rule keeps 2 GB free, SpaceRule in Copier.kt).
+# Not in the list: Google Play services, the Google app (speech recognition), the text-to-speech engine, the keyboard.
+UNUSED_APPS = ["com.google.android.youtube", "com.google.android.apps.youtube.music", "com.google.android.apps.maps",
+               "com.google.android.gm", "com.google.android.apps.photos", "com.google.android.apps.docs",
+               "com.google.android.calendar", "com.google.android.apps.messaging", "com.google.android.dialer",
+               "com.google.android.contacts", "com.google.android.deskclock", "com.google.android.apps.wellbeing",
+               "com.android.chrome", "com.google.android.apps.restore"]
+SPACE_MB = 2400  # the app's 2 GB that stay free, and the test recordings (42 MB from the camera, 80 MB uploads)
+
+
+def free_mb() -> int:
+    """The free space of the emulator's data partition in MB (0: not known)."""
+    line = adb("shell", "df", "-k", "/data/user/0").strip().splitlines()[-1].split()
+    return int(line[3]) // 1024 if len(line) > 3 and line[3].isdigit() else 0
+
+
+def make_space() -> int:
+    """Makes room on the emulator when it has less than SPACE_MB free: removes the Play Store updates of the Google
+    apps that no test uses (each app falls back to the version of the system image). Returns the free MB."""
+    free = free_mb()
+    if free >= SPACE_MB:
+        return free
+    for p in UNUSED_APPS:
+        adb("shell", "pm", "uninstall-system-updates", p, timeout=120)
+    adb("shell", "pm", "trim-caches", "4096M", timeout=120)
+    time.sleep(5)
+    print(f"emulator storage: {free} MB free, {free_mb()} MB after the updates of {len(UNUSED_APPS)} unused Google apps were removed", flush=True)
+    return free_mb()
+
+
 def install_apk(apk: Path) -> None:
     """Installs the APK unless the same one (by SHA-1) is installed already: an install writes its 200 MB again."""
     sha = hashlib.sha1(apk.read_bytes()).hexdigest()
@@ -115,7 +160,7 @@ def under_heavy(argv: list[str]) -> None:
     heavy = os.environ.get("PF_SIM_HEAVY", str(HOME / "github" / "jcl5m1" / "discord_agent" / "bin" / "heavy"))
     if os.environ.get("HEAVY_UNIT") or os.environ.get("PF_SIM_NO_HEAVY") or not os.access(heavy, os.X_OK):
         return
-    os.execv(heavy, [heavy, "--class", "android-emulator", "--mem", os.environ.get("PF_SIM_HEAVY_MEM", "6G"),
+    os.execv(heavy, [heavy, "--class", "android-emulator", "--mem", os.environ.get("PF_SIM_HEAVY_MEM", "8G"),
                      "--name", "sim-test " + Path(argv[0]).stem, "--", sys.executable, "-u", *argv])
 
 
@@ -162,6 +207,10 @@ def room_goal(map_id: str, label: str) -> tuple[int, list[float]]:
 
 # ------------------------------------------------------------------------------------------------ the app's log
 
+SYSTEM_TAGS = ["PFTransfer:V", "JobScheduler:V", "JobServiceContext:V", "JobScheduler.Concurrency:V", "JobScheduler.Connectivity:V",
+               "JobScheduler.Quota:V", "ActivityManager:I", "ConnectivityService:I", "AndroidRuntime:E"]
+
+
 class Log:
     """adb logcat (flutter tag) into a file; the PF:EV lines parsed as they come."""
 
@@ -170,6 +219,10 @@ class Log:
         self.f = path.open("w")
         self.proc = subprocess.Popen([ADB, "-s", SERIAL, "logcat", "-v", "epoch", "flutter:I", "*:S"],
                                      stdout=subprocess.PIPE, text=True)
+        # The system's side of the same time, for the cause of a failure: the upload job (tag PFTransfer), Android's
+        # job scheduler, the start and the end of processes, the networks. Only warnings of the other tags.
+        self.system = subprocess.Popen([ADB, "-s", SERIAL, "logcat", "-v", "epoch", *SYSTEM_TAGS, "*:W"],
+                                       stdout=path.with_name("logcat_system.txt").open("w"), stderr=subprocess.DEVNULL)
         self.events: list[dict] = []
         self.lines: list[str] = []
         self.lock = threading.Lock()
@@ -222,6 +275,7 @@ class Log:
 
     def close(self):
         self.proc.terminate()
+        self.system.terminate()
         self.f.close()
 
 
@@ -433,9 +487,10 @@ class Runner:
         self.speaker = Speaker()
         self.results: list[dict] = []
 
-    def tap(self, label: str, timeout: float = 15) -> str | None:
+    def tap(self, label: str, timeout: float = 15, scroll: bool = False) -> str | None:
+        """scroll: when the screen has no such control, its list scrolls one step (lib/sim.dart), for the next try."""
         i = self.log.mark()
-        post("/sim/command", {"op": "tap", "label": label})
+        post("/sim/command", {"op": "tap", "label": label, "scroll": scroll})
         e = self.log.wait(i, lambda e: e["ev"] == "tap" and e.get("want") == label, timeout)
         return e.get("label") if e else None
 
@@ -446,9 +501,10 @@ class Runner:
         e = self.log.wait(i, lambda e: e["ev"] == "labels", 15)
         return [x["label"] for x in (e or {}).get("labels", [])]
 
-    def tap_retry(self, label: str, tries: int = 10) -> str | None:
+    def tap_retry(self, label: str, tries: int = 10, scroll: bool = False) -> str | None:
+        """scroll: a scroll-to. Each try that does not find the control scrolls the screen's list one step."""
         for _ in range(tries):
-            got = self.tap(label)
+            got = self.tap(label, scroll=scroll)
             if got:
                 return got
             time.sleep(1)
@@ -1056,13 +1112,830 @@ def t_pair_device(rn: Runner):
     ], ev, (a, rn.speaker.offset()))
 
 
+REFLECTION_ERRORS = ("NoSuchMethodException", "ClassNotFoundException", "NoSuchFieldException", "NoClassDefFoundError",
+                     "NoSuchMethodError", "InstantiationException", "AbstractMethodError")
+
+
+def crash_report(pid: str) -> tuple[str, list[str]]:
+    """Android's crash log (FATAL EXCEPTION of each process) and the app's log lines that show a class or a method
+    that R8 removed (a library can catch such an error and go on without the feature)."""
+    crash = adb("logcat", "-b", "crash", "-d", timeout=60)
+    lines = adb("logcat", "-d", f"--pid={pid}", timeout=120).splitlines() if pid else []
+    return crash, [ln for ln in lines if any(x in ln for x in REFLECTION_ERRORS)]
+
+
+def started_apk(apk: Path) -> str:
+    """Installs [apk] on a clean emulator (the app's old data removed) with all permissions, and starts it."""
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("uninstall", PACKAGE, timeout=120)
+    adb("shell", "rm", "-f", "/data/local/tmp/pf_sim_apk.sha1")  # the next debug test installs its APK again
+    adb("install", "-g", str(apk), check=True, timeout=300)
+    adb("logcat", "-b", "crash", "-c")
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    return str(apk)
+
+
+def t_release_smoke(rn: Runner, sim_apk: Path, install_apk: Path | None):
+    """The release build starts and its upload queue works. Release builds go through R8, which removes and renames
+    classes; debug builds do not. A class that a library makes by name (WorkManager's Room database, a worker, a
+    service of the manifest) can be gone only in the release build, and the app then stops at the start (#512).
+    Part 1: a release APK with the simulation input (PF_SIM, PF_SIM_RELEASE) starts, signs in (the token store with
+    its encrypted preferences), lists the maps, opens Settings > Uploads, adds a small recording and uploads it to
+    the test server (the queue database, the upload job service, a token refresh, WorkManager's job poll).
+    Part 2 (--install-apk): the APK that will go on a phone starts and stays up for 20 s. Run this test before
+    each install on a phone."""
+    mb = 1 << 20
+    checks = []
+    i = rn.log.mark()
+    n = rn.log.line_count()
+    post("/sim/scenario", {"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
+    post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
+    started_apk(sim_apk)
+    first = rn.log.wait_line("PF: auto-login ok", 60, since=n) and rn.log.wait_line("PF: selected", 40, since=n)
+    time.sleep(5)
+    pid = adb("shell", "pidof", PACKAGE).strip()
+    crash, missing = crash_report(pid)
+    tdir = rn.out / "release_smoke"
+    tdir.mkdir(parents=True, exist_ok=True)
+    (tdir / "crash_at_start.txt").write_text(crash)
+    checks.append(("the release APK starts: the test user is signed in, the maps are listed, the app runs",
+                   bool(first and pid), f"first screen={bool(first)} pid={pid or 'none'}"))
+    checks.append(("no FATAL EXCEPTION at the start", "FATAL EXCEPTION" not in crash,
+                   "none" if "FATAL EXCEPTION" not in crash else crash[crash.index("FATAL EXCEPTION"):][:600]))
+
+    def command(body: dict, ev: str, timeout: float = 30) -> dict:
+        j = rn.log.mark()
+        post("/sim/command", body)
+        return rn.log.wait(j, lambda e: e["ev"] == ev, timeout) or {}
+
+    if first and pid:
+        # The Uploads screen, with the empty queue (the queue database is read).
+        nav = [rn.tap_retry("Settings", 5), rn.tap_retry("Uploads", 5)]
+        time.sleep(2)
+        empty = rn.labels("recordings")
+        checks.append(("Settings > Uploads opens and shows the empty list", bool(all(nav) and any("No recordings" in x for x in empty)),
+                       f"taps={nav} labels={empty}"))
+        # A recording of 9 MB (2 pieces), made by the app. The access token is not valid any more, so the upload
+        # job must refresh it with the refresh token from the encrypted preferences.
+        size = 9 * mb
+        blob = bytearray((k * 31 + 7) & 0xFF for k in range(size))
+        blob[4:8] = b"ftyp"
+        before = json.loads(urllib.request.urlopen(SERVER + "/sim/uploads", timeout=10).read())["refreshes"]
+        post("/sim/uploads", {"token": "sim-token-2"})
+        made = command({"op": "make_file", "name": "VID_smoke_1.insv", "size": size}, "make_file")
+        added = command({"op": "transfer", "method": "enqueue", "id": "smoke", "args": {
+            "paths": [made.get("path", "")], "target": {"new_map": True}, "server": DEFINES["PF_MAPPER_URL"],
+            "user": DEFINES["PF_USER"]}}, "transfer")
+
+        def upload() -> dict:
+            ups = json.loads(urllib.request.urlopen(SERVER + "/sim/uploads", timeout=10).read())
+            return {**next((u for u in ups["uploads"] if u["filename"] == "VID_smoke_1.insv"), {}), "refreshes": ups["refreshes"]}
+
+        end = time.time() + 120
+        while time.time() < end and not upload().get("complete"):
+            time.sleep(1)
+        u = upload()
+        checks.append(("a recording added in the release build uploads (queue database, upload job service)",
+                       bool(added.get("result") and u.get("complete") and u.get("sha256_now") == hashlib.sha256(blob).hexdigest()),
+                       f"file={made.get('path') or made.get('error')} ids={added.get('result')} err={added.get('error')} "
+                       f"complete={u.get('complete')} pieces={len(u.get('pieces', []))}"))
+        checks.append(("the upload job refreshed the token (the token store reads its encrypted preferences)",
+                       u["refreshes"] - before == 1, f"refreshes={u['refreshes'] - before}"))
+        time.sleep(4)
+        rows = command({"op": "transfer", "method": "queue", "id": "smoke-q"}, "transfer").get("result") or []
+        shown = rn.labels("VID_smoke_1")
+        jobs = adb("shell", "dumpsys", "jobscheduler", PACKAGE)
+        checks.append(("the row is in processing and the Uploads screen shows it",
+                       bool(rows and rows[0].get("state") == "processing" and shown),
+                       f"state={rows[0].get('state') if rows else None} labels={shown}"))
+        checks.append(("WorkManager has the job state poll scheduled (its database opened)",
+                       "androidx.work.impl.background.systemjob.SystemJobService" in jobs,
+                       "SystemJobService job found" if "SystemJobService" in jobs else "no WorkManager job"))
+        pid2 = adb("shell", "pidof", PACKAGE).strip()
+        crash, missing = crash_report(pid2)
+        (tdir / "crash_after_upload.txt").write_text(crash)
+        (tdir / "missing_classes.txt").write_text("\n".join(missing))
+        checks.append(("no FATAL EXCEPTION after the upload, and the app still runs with the same process",
+                       "FATAL EXCEPTION" not in crash and pid2 == pid,
+                       f"pid {pid} -> {pid2 or 'none'}" + ("" if "FATAL EXCEPTION" not in crash else " " + crash[crash.index("FATAL EXCEPTION"):][:600])))
+        checks.append(("the app's log has no class or method that is missing (removed by R8)", not missing,
+                       "none" if not missing else " | ".join(missing[:5])[:800]))
+    events = rn.log.since(i)
+
+    if install_apk is not None:
+        # The APK for the phone has no simulation input: it shows the sign-in screen. It must start and stay up.
+        started_apk(install_apk)
+        time.sleep(20)
+        pid = adb("shell", "pidof", PACKAGE).strip()
+        top = adb("shell", "dumpsys", "activity", "activities")
+        resumed = any(PACKAGE in ln for ln in top.splitlines() if "ResumedActivity" in ln)
+        crash, missing = crash_report(pid)
+        (tdir / "crash_install_apk.txt").write_text(crash)
+        checks.append((f"the APK for the phone starts and stays up for 20 s ({install_apk.name})",
+                       bool(pid and resumed and "FATAL EXCEPTION" not in crash),
+                       f"pid={pid or 'none'} resumed={resumed}" + ("" if "FATAL EXCEPTION" not in crash else " " + crash[crash.index("FATAL EXCEPTION"):][:600])))
+        checks.append(("the log of the APK for the phone has no class or method that is missing", not missing,
+                       "none" if not missing else " | ".join(missing[:5])[:800]))
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("uninstall", PACKAGE, timeout=120)  # the debug tests must not run on the release APK
+    post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
+    rn.record("release_smoke", checks, events, None, expect_speech=False,
+              extra={"sim_apk": str(sim_apk), "install_apk": str(install_apk) if install_apk else None})
+
+
+def queue_rows(tmp: Path) -> list[dict]:
+    """The rows of the app's recording queue, read from its database file (no_backup/transfer.db) through run-as
+    (debug builds). The channel method 'queue' is not used for this: its answer comes through the log, where a line
+    is cut after about 1000 characters (two rows are longer), and the test command needs the network (no answer in
+    airplane mode)."""
+    tmp.mkdir(parents=True, exist_ok=True)
+    for _ in range(4):
+        for suffix in ("", "-wal"):
+            r = subprocess.run([ADB, "-s", SERIAL, "exec-out", f"run-as {PACKAGE} cat no_backup/transfer.db{suffix}"],
+                               capture_output=True, timeout=30)
+            (tmp / f"transfer.db{suffix}").write_bytes(r.stdout if r.returncode == 0 else b"")
+        (tmp / "transfer.db-shm").unlink(missing_ok=True)
+        try:
+            con = sqlite3.connect(tmp / "transfer.db")
+            con.row_factory = sqlite3.Row
+            rows = [dict(r) for r in con.execute("SELECT * FROM transfer ORDER BY id")]
+            con.close()
+            return rows
+        except sqlite3.Error:  # the app wrote between the two copies: read again
+            time.sleep(0.5)
+    return []
+
+
+def transfer_log(out: Path, since: int = 0) -> list[str]:
+    """The lines of the app's upload code (logcat tag PFTransfer) in logcat_system.txt, from line number [since]."""
+    lines = (out / "logcat_system.txt").read_text(errors="replace").splitlines()[since:]
+    return [line.split("PFTransfer:", 1)[1].strip() for line in lines if "PFTransfer:" in line]
+
+
+def system_log_lines(out: Path) -> int:
+    return len((out / "logcat_system.txt").read_text(errors="replace").splitlines())
+
+
+# The limit for "the upload continues after the app's process ended, with no app start".
+# Android 14 makes the upload job ready again after the process end, but it gives no time for the next start: the job
+# starts when the job scheduler looks at it the next time. In most runs that is at once; in the run of 12-05 it was
+# 340 s later (JobSchedulerService.onJobCompletedLocked sends no check for the new job). So the app has a watchdog job
+# (UploadScheduler in UploadJob.kt): a normal job that starts WATCH_DELAY_MS = 60 s after its last renewal and
+# continues the upload itself. Android starts a job at the end of its delay, and it does not hold a normal job back
+# while the app is in the "active" bucket (the user opened it in the last hours; the emulator test is that case).
+# The limit is: 60 s (the watchdog's delay) + 45 s (the start of the job and of the app's process on this emulator)
+# + 30 s (the rest of the 80 MB: 8 pieces with the test server's 1.5 s delay) = 135 s; the test allows 180 s.
+# On a phone that is not used for a day or more, Android can hold the watchdog back for up to 31 minutes more.
+KILL_RESTART_S = 180
+
+
+def default_network_metered() -> bool | None:
+    """True when the phone's default network is metered (Android's connectivity service); None: no network.
+    In the emulator, mobile data is metered and the Wi-Fi is not."""
+    text = adb("shell", "dumpsys", "connectivity", timeout=60)
+    m = re.search(r"Active default network: (\d+)", text)
+    if not m:
+        return None
+    line = next((ln for ln in text.splitlines() if "NetworkAgentInfo{" in ln and f"network{{{m.group(1)}}}" in ln), None)
+    return None if line is None else "IS_UNMETERED" not in line
+
+
+def set_wifi(on: bool) -> bool | None:
+    """Wi-Fi on or off; with it off the emulator has mobile data only. Waits until Android's default network is the
+    new one (Wi-Fi needs about 10 s to connect) and returns if that network is metered."""
+    adb("shell", "svc", "wifi", "enable" if on else "disable")
+    end = time.time() + 45
+    while time.time() < end and default_network_metered() is on:
+        time.sleep(1)
+    return default_network_metered()
+
+
+def t_upload_queue(rn: Runner):
+    """The recording upload queue: a file in the app's storage is added by the test command (no camera), uploads to
+    the test server in pieces, continues after a process kill and after airplane mode, waits on a metered network
+    until the setting allows mobile data, refreshes the token after a 401, and waits for a sign-in (one
+    notification, one spoken line) when the session ended. The file is made here; nothing goes to a real server."""
+    mb = 1 << 20
+    i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
+    a = rn.speaker.offset()
+    post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
+    imports = f"/data/data/{PACKAGE}/no_backup/imports"
+
+    def transfer(method: str, args: dict | None = None, timeout: float = 20):
+        j = rn.log.mark()
+        post("/sim/command", {"op": "transfer", "method": method, "args": args or {}, "id": f"{method}-{time.time()}"})
+        e = rn.log.wait(j, lambda e: e["ev"] == "transfer" and e.get("method") == method, timeout)
+        return (e or {}).get("result"), (e or {}).get("error", None if e else "no answer")
+
+    def make(name: str, size: int) -> str:
+        """A test recording of [size] bytes in the app's private storage; returns its SHA-256."""
+        local = rn.out / name
+        blob = bytearray(os.urandom(mb)) * (size // mb)
+        blob[4:8] = b"ftyp"
+        local.write_bytes(blob)
+        adb("push", str(local), f"/data/local/tmp/{name}", timeout=300)
+        adb("shell", "chmod", "644", f"/data/local/tmp/{name}")
+        adb("shell", f"run-as {PACKAGE} sh -c 'mkdir -p no_backup/imports && cp /data/local/tmp/{name} no_backup/imports/{name}'", timeout=300)
+        adb("shell", "rm", f"/data/local/tmp/{name}")
+        local.unlink()
+        return hashlib.sha256(blob).hexdigest()
+
+    def enqueue(name: str):
+        return transfer("enqueue", {"paths": [f"{imports}/{name}"], "target": {"new_map": True}, "server": DEFINES["PF_MAPPER_URL"],
+                                    "user": DEFINES["PF_USER"]})
+
+    def uploads() -> dict:
+        with urllib.request.urlopen(SERVER + "/sim/uploads", timeout=10) as r:
+            return json.loads(r.read())
+
+    def upload(name: str) -> dict:
+        return next((u for u in uploads()["uploads"] if u["filename"] == name), {})
+
+    def wait_for(pred, timeout: float, step: float = 1.0) -> bool:
+        end = time.time() + timeout
+        while time.time() < end:
+            if pred():
+                return True
+            time.sleep(step)
+        return False
+
+    def row(name: str) -> dict:
+        return next((r for r in queue_rows(rn.out / "upload_queue_db") if r["name"] == name), {})
+
+    def stopped_at(name: str, quiet: float = 8, timeout: float = 45) -> tuple[int, int, float]:
+        """Waits until the server's offset of the upload did not change for [quiet] seconds. Returns the offset at the
+        start and at the end of the quiet time (equal when the upload stopped; not equal after [timeout]) and the
+        seconds until the last change. The first version of the test read the offset 8 s and 16 s after the command:
+        on 12-05 the emulator needed 9 s from 'airplane-mode enable' to the cut of the connection, the upload sent
+        two more pieces, and the check failed with the row in the right state."""
+        t0 = time.time()
+        last, since = upload(name).get("offset", 0), time.time()
+        while time.time() - t0 < timeout:
+            time.sleep(1)
+            now = upload(name).get("offset", 0)
+            if now != last:
+                last, since = now, time.time()
+            elif time.time() - since >= quiet:
+                return last, now, since - t0
+        return last, upload(name).get("offset", 0) + 1, since - t0
+
+    def has_copy(name: str) -> bool:
+        return name in adb("shell", f"run-as {PACKAGE} ls no_backup/imports")
+
+    checks = []
+    unsupported, _ = transfer("unsupported")
+    # The emulator's Android keeps its state between runs. A job that Android runs again after a process kill is under
+    # the app's job quota, and many test runs use it up: then that job waits until the app is open. Start with a
+    # full quota, as a phone with normal use has.
+    adb("shell", "cmd", "jobscheduler", "reset-execution-quota", PACKAGE)
+    # 1. A plain upload: 20 MB is 3 pieces of 8 MB.
+    sha1 = make("VID_sim_1.insv", 20 * mb)
+    ids, err = enqueue("VID_sim_1.insv")
+    done1 = wait_for(lambda: upload("VID_sim_1.insv").get("complete"), 90)
+    u1 = upload("VID_sim_1.insv")
+    time.sleep(2)
+    r1 = row("VID_sim_1.insv")
+    checks.append(("the phone can run the upload job (Android 14)", unsupported is None, str(unsupported)))
+    checks.append(("a local file added by the test command uploads in 8 MB pieces", bool(ids and done1 and len(u1.get("pieces", [])) == 3),
+                   f"ids={ids} err={err} pieces={u1.get('pieces')}"))
+    checks.append(("the server has the same bytes (SHA-256), client 'app', the whole-file hash sent",
+                   u1.get("sha256_now") == sha1 and u1.get("sha256") == sha1 and u1.get("client") == "app",
+                   f"client={u1.get('client')} sha_ok={u1.get('sha256_ok')}"))
+    checks.append(("the row is in processing and the copy on the phone is deleted",
+                   r1.get("state") == "processing" and not has_copy("VID_sim_1.insv"), f"state={r1.get('state')} local_path={r1.get('local_path')}"))
+    said_up = rn.log.wait(i, lambda e: e["ev"] == "cue" and e.get("text", "").startswith("Uploaded: VID_sim_1.insv"), 10)
+    checks.append(("the app says 'Uploaded' (the app is open)", bool(said_up), said_up["text"] if said_up else "no cue"))
+
+    # 2. A process kill in the middle: Android starts the job again and the upload continues from the server's offset.
+    post("/sim/uploads", {"delay_ms": 1500})
+    sha2 = make("VID_sim_2.insv", 80 * mb)
+    enqueue("VID_sim_2.insv")
+    started = wait_for(lambda: upload("VID_sim_2.insv").get("offset", 0) >= 16 * mb, 90)
+    pid = adb("shell", "pidof", PACKAGE).strip()
+    mark2 = system_log_lines(rn.out)
+    adb("shell", f"run-as {PACKAGE} kill -9 {pid}")
+    t_kill = time.time()
+    at_kill = upload("VID_sim_2.insv").get("offset", 0)
+    time.sleep(3)
+    dead = adb("shell", "pidof", PACKAGE).strip() != pid
+    wait_for(lambda: upload("VID_sim_2.insv").get("offset", 0) > at_kill + 8 * mb, 30)
+    (rn.out / "upload_queue_jobscheduler_after_kill.txt").write_text(adb("shell", "dumpsys", "jobscheduler", PACKAGE))
+    done2 = wait_for(lambda: upload("VID_sim_2.insv").get("complete"), KILL_RESTART_S - (time.time() - t_kill), 2)
+    took2 = time.time() - t_kill
+    u2 = upload("VID_sim_2.insv")
+    offsets = [p[0] for p in u2.get("pieces", [])]
+    starts2 = [line for line in transfer_log(rn.out, mark2) if "starts" in line]
+    checks.append((f"after a process kill the upload continues with no app start, in {KILL_RESTART_S} s (Android's upload job or the app's watchdog job)",
+                   bool(started and dead and done2 and u2.get("sha256_now") == sha2 and len(offsets) == len(set(offsets)) == 10),
+                   f"killed at {at_kill // mb} MB, dead={dead}, complete={done2} after {took2:.0f} s, pieces={len(offsets)}, started by: {starts2}"))
+    app_running = bool(adb("shell", "pidof", PACKAGE).strip())
+
+    # 2b. The case of 12-05 on purpose: Android does not start the upload job again. The test kills the process and
+    # cancels the upload job from the shell, so only the app's watchdog job can continue the upload. The app is not
+    # started. (The app in front first: the test command that adds a recording needs it.)
+    n = rn.log.line_count()
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    rn.log.wait_line("PF: selected", 40, since=n)
+    time.sleep(3)
+    sha2b = make("VID_sim_2b.insv", 80 * mb)
+    enqueue("VID_sim_2b.insv")
+    started2b = wait_for(lambda: upload("VID_sim_2b.insv").get("offset", 0) >= 16 * mb, 90)
+    pid = adb("shell", "pidof", PACKAGE).strip()
+    mark2b = system_log_lines(rn.out)
+    adb("shell", f"run-as {PACKAGE} kill -9 {pid}")
+    cancelled = adb("shell", "cmd", "jobscheduler", "cancel", PACKAGE, "51201").strip()
+    t_kill = time.time()
+    at_kill2b = upload("VID_sim_2b.insv").get("offset", 0)
+    time.sleep(5)
+    adb("shell", "cmd", "jobscheduler", "cancel", PACKAGE, "51201")  # also a job that Android started again at once
+    (rn.out / "upload_queue_jobscheduler_watchdog.txt").write_text(adb("shell", "dumpsys", "jobscheduler", PACKAGE))
+    done2b = wait_for(lambda: upload("VID_sim_2b.insv").get("complete"), KILL_RESTART_S - (time.time() - t_kill), 2)
+    took2b = time.time() - t_kill
+    u2b = upload("VID_sim_2b.insv")
+    offsets2b = [p[0] for p in u2b.get("pieces", [])]
+    log2b = transfer_log(rn.out, mark2b)
+    by_watchdog = any("upload watchdog" in line and "starts" in line for line in log2b)
+    checks.append((f"Android does not start the upload job again (cancelled by the test): the watchdog job continues the upload in {KILL_RESTART_S} s, with no app start",
+                   bool(started2b and done2b and by_watchdog and u2b.get("sha256_now") == sha2b and len(offsets2b) == len(set(offsets2b)) == 10),
+                   f"killed at {at_kill2b // mb} MB, cancel: {cancelled}, complete={done2b} after {took2b:.0f} s, pieces={len(offsets2b)}, "
+                   f"log: {[line for line in log2b if 'starts' in line or 'end' in line][-4:]}"))
+
+    # The app in front again for the next steps.
+    j = rn.log.mark()
+    n = rn.log.line_count()
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    rn.log.wait_line("PF: selected", 40, since=n)
+    time.sleep(3)
+
+    # 3. Airplane mode in the middle: the job stops, and continues when the network is back.
+    # A piece takes 3 s here (not 1.5 s), so the 64 MB after the command take 24 s or more: the emulator can need
+    # 10 s to cut the connection, and the upload must not be complete before that.
+    post("/sim/uploads", {"delay_ms": 3000})
+    sha3 = make("VID_sim_3.insv", 80 * mb)
+    enqueue("VID_sim_3.insv")
+    wait_for(lambda: upload("VID_sim_3.insv").get("offset", 0) >= 16 * mb, 90)
+    adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
+    off_a, off_b, cut3 = stopped_at("VID_sim_3.insv")
+    r3 = row("VID_sim_3.insv")
+    adb("shell", "cmd", "connectivity", "airplane-mode", "disable")
+    done3 = wait_for(lambda: upload("VID_sim_3.insv").get("complete"), 300, 2)
+    u3 = upload("VID_sim_3.insv")
+    time.sleep(2)
+    r3_end = row("VID_sim_3.insv")
+    errors3 = [e["text"] for e in rn.log.since(j) if e["ev"] == "cue" and "VID_sim_3" in e.get("text", "")
+               and not e["text"].startswith("Uploaded")]
+    checks.append(("airplane mode stops the upload: the row waits for the network, with no retry count and no error speech",
+                   bool(16 * mb <= off_a == off_b < 80 * mb and r3.get("state") == "upload_waiting"
+                        and r3.get("error_code") == "no_network" and r3.get("retries") == 0 and not errors3),
+                   f"offset {off_a // mb} MB = {off_b // mb} MB (the last piece {cut3:.0f} s after the command), state={r3.get('state')} "
+                   f"code={r3.get('error_code')} retries={r3.get('retries')} spoken={errors3}"))
+    checks.append(("the upload continues by itself when the network is back",
+                   bool(done3 and u3.get("sha256_now") == sha3 and r3_end.get("state") == "processing" and r3_end.get("retries") == 0),
+                   f"complete={done3} state={r3_end.get('state')} retries={r3_end.get('retries')}"))
+
+    # 4. A metered network (Wi-Fi off: mobile data only). Android stops the upload job, and the row waits for Wi-Fi
+    # with no retry count.
+    post("/sim/uploads", {"delay_ms": 3000})
+    sha4 = make("VID_sim_4.insv", 80 * mb)
+    enqueue("VID_sim_4.insv")
+    wait_for(lambda: upload("VID_sim_4.insv").get("offset", 0) >= 16 * mb, 90)
+    metered = set_wifi(False)
+    off_a, off_b, _ = stopped_at("VID_sim_4.insv")
+    r4 = row("VID_sim_4.insv")
+    job = adb("shell", "dumpsys", "jobscheduler", PACKAGE)
+    (rn.out / "upload_queue_jobscheduler_mobile_data.txt").write_text(job)
+    checks.append(("Wi-Fi goes away in the middle of an upload (mobile data only): the row waits for Wi-Fi, with no retry count",
+                   bool(metered and 16 * mb <= off_a == off_b < 80 * mb and r4.get("state") == "upload_waiting"
+                        and r4.get("error_code") == "no_network" and r4.get("retries") == 0),
+                   f"network metered={metered} offset {off_a // mb} MB = {off_b // mb} MB state={r4.get('state')} "
+                   f"code={r4.get('error_code')} retries={r4.get('retries')} job_unmetered={'UNMETERED' in job or 'NOT_METERED' in job}"))
+    # A recording that is added on mobile data does not start.
+    post("/sim/uploads", {"delay_ms": 300})
+    make("VID_sim_4b.insv", 20 * mb)
+    enqueue("VID_sim_4b.insv")
+    time.sleep(20)
+    r4b = row("VID_sim_4b.insv")
+    waits = not upload("VID_sim_4.insv").get("complete") and not upload("VID_sim_4b.insv").get("offset")
+    checks.append(("on mobile data a new recording waits (Wi-Fi only by default)",
+                   bool(metered and waits and r4b.get("state") == "copied" and r4b.get("retries") == 0),
+                   f"network metered={metered} offset={upload('VID_sim_4b.insv').get('offset')} state={r4b.get('state')}"))
+    # Wi-Fi again: the two uploads continue by themselves.
+    unmetered = set_wifi(True) is False
+    done4 = wait_for(lambda: upload("VID_sim_4.insv").get("complete") and upload("VID_sim_4b.insv").get("complete"), 300, 2)
+    u4 = upload("VID_sim_4.insv")
+    offsets4 = [p[0] for p in u4.get("pieces", [])]
+    checks.append(("on Wi-Fi the uploads continue by themselves, from the server's offset",
+                   bool(unmetered and done4 and u4.get("sha256_now") == sha4 and len(offsets4) == len(set(offsets4)) == 10),
+                   f"network metered={not unmetered} complete={bool(done4)} pieces={len(offsets4)}"))
+    # With the setting 'Upload recordings on mobile data' the upload uses mobile data.
+    metered = set_wifi(False)
+    make("VID_sim_4c.insv", 20 * mb)
+    enqueue("VID_sim_4c.insv")
+    time.sleep(15)
+    held = not upload("VID_sim_4c.insv").get("offset")
+    _, serr = transfer("settings", {"allow_metered": True})
+    done4c = wait_for(lambda: upload("VID_sim_4c.insv").get("complete"), 120, 2)
+    checks.append(("with 'Upload recordings on mobile data' it uploads on mobile data",
+                   bool(metered and held and done4c), f"network metered={metered} waited before={held} complete={done4c} err={serr}"))
+    transfer("settings", {"allow_metered": False})
+    set_wifi(True)
+    time.sleep(5)
+
+    # 5. The access token is not valid any more (401): one refresh, then the upload goes on.
+    before = uploads()["refreshes"]
+    post("/sim/uploads", {"token": "sim-token-2"})
+    make("VID_sim_5.insv", 20 * mb)
+    enqueue("VID_sim_5.insv")
+    done5 = wait_for(lambda: upload("VID_sim_5.insv").get("complete"), 120, 2)
+    refreshes = uploads()["refreshes"] - before
+    checks.append(("a 401 makes one token refresh in the background, and the upload completes", bool(done5 and refreshes == 1),
+                   f"complete={done5} refreshes={refreshes}"))
+
+    # 6. The session ended (the refresh is refused): the row waits for the sign-in, the copy stays, one notification
+    # and one spoken line; no retry count.
+    k = rn.log.mark()
+    post("/sim/uploads", {"token": "sim-token-3", "refuse_refresh": True})
+    make("VID_sim_6.insv", 20 * mb)
+    enqueue("VID_sim_6.insv")
+    said = rn.log.wait(k, lambda e: e["ev"] == "cue" and e.get("text", "").startswith("Sign in again to continue the upload"), 60)
+    time.sleep(3)
+    r6 = row("VID_sim_6.insv")
+    notes = adb("shell", "dumpsys", "notification", "--noredact")
+    lines = [e for e in rn.log.since(k) if e["ev"] == "cue" and e.get("text", "").startswith("Sign in again")]
+    checks.append(("an ended session: the row waits for the sign-in, with the copy and no retry count",
+                   r6.get("state") == "upload_waiting" and r6.get("error_code") == "sign_in" and r6.get("retries") == 0 and has_copy("VID_sim_6.insv"),
+                   f"state={r6.get('state')} code={r6.get('error_code')} retries={r6.get('retries')}"))
+    checks.append(("one notification and one spoken line 'Sign in again to continue the upload'",
+                   bool(said and len(lines) == 1 and notes.count("Sign in again to continue the upload") >= 1),
+                   f"cues={len(lines)} in notifications={notes.count('Sign in again to continue the upload')}"))
+    # 7. The user signs in again (the app starts again and signs the test user in): the row continues by itself.
+    post("/sim/uploads", {"refuse_refresh": False})
+    n = rn.log.line_count()
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    rn.log.wait_line("PF: auto-login ok", 40, since=n)
+    done6 = wait_for(lambda: upload("VID_sim_6.insv").get("complete"), 120, 2)
+    time.sleep(2)
+    r6b = row("VID_sim_6.insv")
+    checks.append(("after the sign-in the row continues by itself", bool(done6 and r6b.get("state") == "processing"),
+                   f"complete={done6} state={r6b.get('state')} code={r6b.get('error_code')}"))
+    public = adb("shell", "ls", "-R", f"/sdcard/Android/data/{PACKAGE}", "/sdcard/Download", "/sdcard/DCIM")
+    checks.append(("no copy of a recording is in a public folder", "VID_sim_" not in public, "none" if "VID_sim_" not in public else public[-300:]))
+    post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
+    rn.record("upload_queue", checks, rn.log.since(i), (a, rn.speaker.offset()), expect_speech=False,
+              extra={"app_running_after_kill": app_running})
+
+
+def t_import_fake_camera(rn: Runner):
+    """Import from camera with the fake camera (tool/fake_insta360/osc_mock.py, an OSC camera on this computer): the
+    Capture tab's button opens the screen, the app connects, lists the recordings (new and 30 s or longer are
+    selected; the 20 s one and the pair of two files are not), Start copies them one at a time into the app's
+    storage (with one connection drop in the middle of a file), the app says "You can turn the camera off", the
+    upload to the test server continues after a process kill, and a job state of the test server gives "Map ready".
+    All taps go through the accessibility tree, as TalkBack does. Nothing goes to a real server."""
+    sys.path.insert(0, str(HERE.parent / "fake_insta360"))
+    import osc_mock  # noqa: PLC0415
+    mb = 1 << 20
+    cam_dir = rn.out / "fake_camera"
+    cam, cam_state = osc_mock.serve(osc_mock.arguments(["--port", "8765", "--dir", str(cam_dir), "--size-mb", "24", "--speed", "6"]))
+    threading.Thread(target=cam.serve_forever, daemon=True).start()
+    checks = []
+    try:
+        post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 1500})
+        # The first import of a new install: the notification permission is not given yet. The test's install gives
+        # all permissions (adb install -g), so this one is taken back here, with the marks of an answer of the user.
+        # Then Android shows its dialog as on a new phone. The other case (the permission is there, no dialog) is the
+        # second import at the end of this test.
+        adb("shell", "am", "force-stop", PACKAGE)
+        adb("shell", "pm", "revoke", PACKAGE, NOTIFICATIONS)
+        adb("shell", "pm", "clear-permission-flags", PACKAGE, NOTIFICATIONS, "user-set", "user-fixed")
+        dialog_comes = not notifications_granted()
+        # The folder of the test import_folder, if a run that was stopped left it: it has recordings with the same
+        # names, and this test checks that no copy of a recording is in a public folder.
+        adb("shell", "rm", "-rf", SIM_FOLDER)
+        i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
+        a = rn.speaker.offset()
+        rn.wait_certain(i, 40)
+
+        def cue(start: str, timeout: float, since: int | None = None):
+            return rn.log.wait(i if since is None else since, lambda e: e["ev"] == "cue" and e.get("text", "").startswith(start), timeout)
+
+        def step(name: str, timeout: float, since: int | None = None):
+            return rn.log.wait(i if since is None else since, lambda e: e["ev"] == "import" and e.get("step") == name, timeout)
+
+        def uploads() -> list[dict]:
+            with urllib.request.urlopen(SERVER + "/sim/uploads", timeout=10) as r:
+                return json.loads(r.read())["uploads"]
+
+        def wait_for(pred, timeout: float, pause: float = 1.0) -> bool:
+            end = time.time() + timeout
+            while time.time() < end:
+                if pred():
+                    return True
+                time.sleep(pause)
+            return False
+
+        def transfer(method: str, args: dict | None = None, timeout: float = 20):
+            j = rn.log.mark()
+            post("/sim/command", {"op": "transfer", "method": method, "args": args or {}, "id": f"{method}-{time.time()}"})
+            e = rn.log.wait(j, lambda e: e["ev"] == "transfer" and e.get("method") == method, timeout)
+            return (e or {}).get("result")
+
+        room = free_mb()
+        checks.append(("the emulator has room for the copy (the app keeps 2 GB free; else it refuses the import)", room >= SPACE_MB - 200, f"{room} MB free"))
+        # 1. Open and connect.
+        rn.tap_retry("Capture")
+        time.sleep(1.5)
+        opened = rn.tap_retry("Import from camera")
+        # The first time Android asks for the notification permission: the app says which button to choose, then the
+        # dialog opens. The test chooses Allow in the dialog. With the permission there already, the app must say
+        # nothing about notifications and Android shows no dialog.
+        line = "Android now asks to send notifications."
+        asked = cue(line, 15 if dialog_comes else 5)
+        allowed = False
+        for _ in range(10 if dialog_comes else 0):
+            time.sleep(1.5)
+            adb("shell", "uiautomator", "dump", "/sdcard/pf_ui.xml")
+            ui = adb("shell", "cat", "/sdcard/pf_ui.xml")
+            m = re.search(r'text="Allow"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', ui)
+            if m:
+                x0, y0, x1, y1 = map(int, m.groups())
+                adb("shell", "input", "tap", str((x0 + x1) // 2), str((y0 + y1) // 2))
+                allowed = True
+                break
+        time.sleep(1)
+        granted = notifications_granted()
+        if not granted:  # the dialog was not found: the permission by adb, so the rest of the test can go on
+            adb("shell", "pm", "grant", PACKAGE, NOTIFICATIONS)
+        focus = window_focus()
+        if "permissioncontroller" in focus:
+            # Only when Android's permission dialog is really open: BACK closes it. BACK with no dialog closes the
+            # Import screen (that was the failure of 12-05, when the permission was there and no dialog came).
+            adb("shell", "input", "keyevent", "BACK")
+        if dialog_comes:
+            checks.append(("before Android's notification dialog the app says 'Choose Allow', and the dialog has that button",
+                           bool(asked and allowed and granted), f"cue={bool(asked)} dialog button found={allowed} granted after={granted}"))
+        else:
+            checks.append(("the notification permission is there already: the app says no notification line, and no dialog opens",
+                           not asked and "permissioncontroller" not in focus, f"cue={bool(asked)} focus={focus}"))
+        searching = cue("Turn the camera on and keep it near the phone", 15)
+        found = cue("Found: X5. Connecting.", 20)
+        connected = step("connected", 30)
+        said = cue("Connected to the X5. Battery 80 percent. 5 recordings, 4 are new. 3 selected", 15)
+        if said:
+            rn.log.wait(i, lambda e: e["ev"] == "tts_done" and e["id"] == said["id"], 20)
+        checks.append(("the Capture tab has the button Import from camera", bool(opened), str(opened)))
+        checks.append(("the app says the steps of the connection", bool(searching and found), f"searching={bool(searching)} found={bool(found)}"))
+        checks.append(("connected: 5 recordings, 4 new, 3 selected (said and logged)",
+                       bool(said and connected and connected.get("recordings") == 5 and connected.get("selected") == 3),
+                       f"event={connected} cue={(said or {}).get('text')}"))
+
+        # 2. The list, as TalkBack reads it.
+        rows = rn.labels("gigabytes,") + rn.labels("megabytes,")
+        selected = [r for r in rows if r.endswith("new, selected.")]
+        short = [r for r in rows if "20 seconds" in r and r.endswith("new, not selected.")]
+        pair = [r for r in rows if "not supported yet" in r]
+        checks.append(("each recording is one sentence; 3 are selected, the 20 s one is not, the pair is not supported",
+                       len(selected) == 3 and len(short) == 1 and len(pair) == 1, f"rows={rows}"))
+
+        # 3. A new map, then Start. One connection drop in the middle of the first file.
+        new_map = rn.tap_retry("Create a new map", scroll=True)  # the list is longer than the screen
+        post_url("http://127.0.0.1:8765/mock", {"drop_once": 2 * mb, "clear": True})
+        j = rn.log.mark()
+        start = rn.tap_retry("Start import", scroll=True)  # at the bottom of the screen, no scroll needed
+        started = cue("Copying 3 recordings from the camera", 15, j)
+        copy_end = step("copy_end", 180, j)
+        # The line waits in the speech queue behind the lines "Uploaded: <file name> ..." of the small test recordings
+        # (their upload ends before the copy of the last one; each such line takes 13 s). It is never dropped
+        # (Cue.keep), so the limit is the time of two such lines and a margin, not the 15 s of the first version.
+        off = cue("All 3 recordings are on the phone. You can turn the camera off.", 60, j)
+        mock = get_url("http://127.0.0.1:8765/mock")
+        ranges = [r for r in mock["requests"] if r.get("range")]
+        checks.append(("Start: the app says how many recordings it copies", bool(new_map and start and started), (started or {}).get("text", "no cue")))
+        checks.append(("the copy ends with all 3 recordings on the phone, and the app says 'You can turn the camera off'",
+                       bool(copy_end and copy_end.get("reason") == "done" and copy_end.get("copied") == 3 and off),
+                       f"event={copy_end} cue={(off or {}).get('text')}"))
+        checks.append(("after the connection drop the copy continues with a Range request",
+                       len(ranges) >= 1 and ranges[0]["start"] > 0, f"range requests={[(r['name'], r['start']) for r in ranges]}"))
+        checks.append(("the camera gets one file request at a time", mock["max_parallel"] == 1, f"max parallel={mock['max_parallel']}"))
+
+        # 4. The upload: a process kill in the middle, then it continues by itself.
+        began = wait_for(lambda: any(u.get("offset", 0) >= 8 * mb for u in uploads()), 120)
+        pid = adb("shell", "pidof", PACKAGE).strip()
+        adb("shell", f"run-as {PACKAGE} kill -9 {pid}")
+        time.sleep(3)
+        dead = adb("shell", "pidof", PACKAGE).strip() != pid
+        want = {n: hashlib.sha256((cam_dir / n).read_bytes()).hexdigest() for n in
+                ("VID_20261205_140500_00_003.insv", "VID_20261205_100000_00_002.insv", "VID_20261203_083000_00_000.insv")}
+        all_up = wait_for(lambda: sum(1 for u in uploads() if u.get("complete")) == 3, 400, 2)
+        ups = {u["filename"]: u for u in uploads()}
+        same = all(ups.get(n, {}).get("sha256_now") == h for n, h in want.items())
+        groups = {u.get("group") for u in ups.values()}
+        checks.append(("the upload continues after a process kill, and the server has the same bytes of the 3 recordings",
+                       bool(began and dead and all_up and same), f"began={began} dead={dead} complete={all_up} same bytes={same}"))
+        checks.append(("the 3 recordings go to one new map", len(groups) == 1 and None not in groups and all(u.get("new_map") for u in ups.values()),
+                       f"groups={groups}"))
+        left = adb("shell", f"run-as {PACKAGE} ls no_backup/imports")
+        checks.append(("the copies on the phone are deleted after the upload", wait_for(lambda: ".insv" not in adb("shell", f"run-as {PACKAGE} ls no_backup/imports"), 20),
+                       left.strip() or "empty"))
+
+        # 5. The app in front again; the server's job ends: "Map ready".
+        n = rn.log.line_count()
+        k = rn.log.mark()
+        adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+        rn.log.wait_line("PF: selected", 40, since=n)
+        time.sleep(3)
+        for u in uploads():
+            post("/sim/uploads", {"job": {"id": u["id"], "state": "succeeded", "map_name": "Lakehouse import"}})
+        transfer("refresh")
+        ready = cue("Map ready: Lakehouse import", 30, k)
+        # The queue from the app's database file: the answer of the channel method 'queue' in the log is cut after
+        # about 1000 characters (three rows are longer), so it gave no rows.
+        time.sleep(2)
+        rows_now = queue_rows(rn.out / "import_fake_camera_db")
+        checks.append(("a finished job on the server gives 'Map ready' (said, and in the queue)",
+                       bool(ready) and sum(1 for r in rows_now if r.get("state") == "done") == 3,
+                       f"cue={(ready or {}).get('text')} states={[r.get('state') for r in rows_now]}"))
+
+        # 6. Import again: the recordings show as on the server, and nothing new is selected but the rest.
+        k = rn.log.mark()
+        rn.tap_retry("Capture")
+        time.sleep(1.5)
+        rn.tap_retry("Import from camera")
+        again = step("connected", 40, k)
+        checks.append(("the next import shows the 3 recordings as done: 1 is new (the short one), none is selected",
+                       bool(again and again.get("new") == 1 and again.get("selected") == 0), f"event={again}"))
+        # The second import: the notification permission is there, so no line about it and no dialog.
+        time.sleep(2)
+        lines2 = [e["text"] for e in rn.log.since(k) if e["ev"] == "cue" and e.get("text", "").startswith(line)]
+        focus2 = window_focus()
+        checks.append(("the next import, with the notification permission: no notification line, no dialog, the screen stays open",
+                       bool(again) and notifications_granted() and not lines2 and "permissioncontroller" not in focus2
+                       and bool(rn.labels("Start import")), f"lines={lines2} focus={focus2}"))
+        public = adb("shell", "ls", "-R", f"/sdcard/Android/data/{PACKAGE}", "/sdcard/Download", "/sdcard/DCIM")
+        checks.append(("no copy of a recording is in a public folder", "VID_2026" not in public, "none" if "VID_2026" not in public else public[-300:]))
+    finally:
+        cam.shutdown()
+        cam.server_close()
+        post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
+    rn.record("import_fake_camera", checks, rn.log.since(i), (a, rn.speaker.offset()), expect_speech=False)
+
+
+SIM_FOLDER = "/sdcard/Download/pf_camera"  # lib/main.dart opens the folder picker here in a PF_SIM build
+
+
+def t_import_folder(rn: Runner):
+    """Import from a folder through Android's folder picker (the cable source "Use a cable or a card"): the test
+    puts the folders of a camera card (DCIM/Camera01 with recordings, small copies, a pair of two files) into a
+    folder of the emulator's storage, which stands in for the camera's drive. No test camera runs, so the screen
+    shows "Use a cable or a card". The app says which buttons to choose, Android's folder picker opens, the test
+    chooses "Use this folder" and "Allow" in Android's own windows, the app lists the recordings, copies 3 of them
+    into its storage and uploads them to the test server. A second connection needs no picker."""
+    sys.path.insert(0, str(HERE.parent / "fake_insta360"))
+    import osc_mock  # noqa: PLC0415
+    card = rn.out / "fake_card"
+    osc_mock.make_files(card / "DCIM" / "Camera01", 8)
+    adb("shell", "rm", "-rf", SIM_FOLDER)
+    adb("push", str(card), SIM_FOLDER, check=True, timeout=300)
+    checks = []
+
+    def press(text: str, tries: int = 12) -> bool:
+        """Presses a button of an Android system window by its text (the picker and its dialog are not our app)."""
+        for _ in range(tries):
+            time.sleep(1.5)
+            adb("shell", "uiautomator", "dump", "/sdcard/pf_ui.xml")
+            ui = adb("shell", "cat", "/sdcard/pf_ui.xml")
+            m = re.search(rf'text="{text}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', ui, re.IGNORECASE)
+            if m:
+                x0, y0, x1, y1 = map(int, m.groups())
+                adb("shell", "input", "tap", str((x0 + x1) // 2), str((y0 + y1) // 2))
+                return True
+        return False
+
+    try:
+        post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
+        adb("shell", "pm", "grant", PACKAGE, NOTIFICATIONS)
+        i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
+        a = rn.speaker.offset()
+        rn.wait_certain(i, 40)
+
+        def cue(start: str, timeout: float, since: int | None = None):
+            return rn.log.wait(i if since is None else since, lambda e: e["ev"] == "cue" and e.get("text", "").startswith(start), timeout)
+
+        def step(name: str, timeout: float, since: int | None = None):
+            return rn.log.wait(i if since is None else since, lambda e: e["ev"] == "import" and e.get("step") == name, timeout)
+
+        def uploads() -> list[dict]:
+            with urllib.request.urlopen(SERVER + "/sim/uploads", timeout=10) as r:
+                return json.loads(r.read())["uploads"]
+
+        def wait_for(pred, timeout: float, pause: float = 1.0) -> bool:
+            end = time.time() + timeout
+            while time.time() < end:
+                if pred():
+                    return True
+                time.sleep(pause)
+            return False
+
+        def transfer(method: str, args: dict | None = None, timeout: float = 30):
+            j = rn.log.mark()
+            post("/sim/command", {"op": "transfer", "method": method, "args": args or {}, "id": f"{method}-{time.time()}"})
+            return rn.log.wait(j, lambda e: e["ev"] == "transfer" and e.get("method") == method, timeout) or {}
+
+        room = free_mb()
+        checks.append(("the emulator has room for the copy (the app keeps 2 GB free; else it refuses the import)", room >= SPACE_MB - 200, f"{room} MB free"))
+        # 1. No camera answers: the screen shows the cable source.
+        rn.tap_retry("Capture")
+        time.sleep(1.5)
+        rn.tap_retry("Import from camera")
+        failed = step("failed", 40)
+        # The user chooses the cable source at once, while the app still says the lines of the search with no result
+        # ("Turn the camera on ... Searching", then "No camera found ... choose Search again").
+        j = rn.log.mark()
+        button = rn.tap_retry("Use a cable or a card", scroll=True)
+        t_tap = next((e["_wall"] for e in rn.log.since(j) if e["ev"] == "tap" and e.get("label")), 0.0)  # the phone's clock
+        cable = cue("Turn the camera on and connect it to the phone with the cable.", 15, j)
+        # The emulator has no removable drive: after the search the app says the picker's buttons, then the picker opens.
+        line = cue("The phone does not see the camera as a drive. Android now shows a folder list.", 30, j)
+        dialog = rn.log.wait(j, lambda e: e["ev"] == "import" and e.get("step") == "dialog", 5)
+        old = [e["text"] for e in rn.log.since(j) if e["ev"] == "cue" and e.get("text", "").startswith(("No camera found", "Turn the camera on and keep"))]
+        checks.append(("the button 'Use a cable or a card' is active, and the app says the cable step", bool(button and cable), f"button={button} cue={bool(cable)}"))
+        checks.append(("the cable step is said at once (in 3 s), and the old lines of the search are not said after the user's choice",
+                       bool(failed and cable and cable["_wall"] - t_tap < 3 and not old),
+                       f"cable step {(cable['_wall'] - t_tap) if cable else -1:.1f} s after the tap; old lines after it={old}"))
+        checks.append(("before the folder picker the app says which buttons to choose", bool(line and dialog and dialog.get("kind") == "folder_picker_no_drive"),
+                       (line or {}).get("text", "no cue")))
+        said_end = rn.log.wait(j, lambda e: e["ev"] == "tts_done" and e["id"] == line["id"], 40) if line else None
+        opened = rn.log.wait(j, lambda e: e["ev"] == "import" and e.get("step") == "dialog_said", 15)
+        checks.append(("Android's folder picker opens only after the line was said to its end",
+                       bool(said_end and said_end.get("how") == "done" and opened and opened["_wall"] >= said_end["_wall"] - 0.3),
+                       f"line end={said_end} picker asked {(opened['_wall'] - said_end['_wall']) if opened and said_end else None} s after it"))
+        use = press("Use this folder")
+        allow = press("Allow")
+        checks.append(("Android's folder picker opens at the folder and has the buttons 'Use this folder' and 'Allow'", use and allow, f"use={use} allow={allow}"))
+        connected = step("connected", 40, j)
+        said = cue("Connected to the folder pf_camera. 5 recordings, 4 are new. 3 selected", 15, j)
+        checks.append(("the recordings of DCIM/Camera01 are listed: 5 recordings, 4 new, 3 selected (said and logged)",
+                       bool(said and connected and connected.get("recordings") == 5 and connected.get("selected") == 3),
+                       f"event={connected} cue={(said or {}).get('text')}"))
+        rows = rn.labels("megabytes,") + rn.labels("gigabytes,")
+        timed = [r for r in rows if r.startswith("5 December 14:05") or r.startswith("Today 14:05")]
+        exact = [r for r in rows if "about" not in r and ("minutes" in r or "seconds" in r)]
+        pair = [r for r in rows if "not supported yet" in r]
+        checks.append(("each row has the time of the file name and the length from the file's header; the pair is not supported",
+                       len(timed) == 1 and len(exact) >= 4 and len(pair) == 1, f"rows={rows}"))
+
+        # 2. Copy and upload.
+        rn.tap_retry("Create a new map", scroll=True)  # the list is longer than the screen
+        j = rn.log.mark()
+        rn.tap_retry("Start import", scroll=True)  # at the bottom of the screen, no scroll needed
+        started = cue("Copying 3 recordings from the camera", 15, j)
+        copy_end = step("copy_end", 180, j)
+        checks.append(("the copy ends with all 3 recordings on the phone",
+                       bool(started and copy_end and copy_end.get("reason") == "done" and copy_end.get("copied") == 3), f"event={copy_end}"))
+        want = {n: hashlib.sha256((card / "DCIM" / "Camera01" / n).read_bytes()).hexdigest() for n in
+                ("VID_20261205_140500_00_003.insv", "VID_20261205_100000_00_002.insv", "VID_20261203_083000_00_000.insv")}
+        all_up = wait_for(lambda: sum(1 for u in uploads() if u.get("complete")) == 3, 300, 2)
+        ups = {u["filename"]: u for u in uploads()}
+        same = all(ups.get(n, {}).get("sha256_now") == h for n, h in want.items())
+        checks.append(("the server has the same bytes of the 3 recordings", bool(all_up and same), f"complete={all_up} same bytes={same}"))
+        kept = adb("shell", "ls", f"{SIM_FOLDER}/DCIM/Camera01")
+        checks.append(("the recordings are still in the folder (the app does not delete)", all(n in kept for n in want), kept.strip()[-200:]))
+
+        # 3. A second connection of the same folder: the kept permission, no picker.
+        j = rn.log.mark()
+        info = transfer("connect", {"source": "saf", "options": {"auto": True}})
+        asked = [e for e in rn.log.since(j) if e["ev"] == "import" and e.get("step") == "dialog"]
+        checks.append(("the next connection of the same folder needs no folder picker",
+                       bool((info.get("result") or {}).get("serial", "").startswith("folder-")) and not asked, f"answer={info} dialogs={asked}"))
+        transfer("disconnect")
+    finally:
+        adb("shell", "rm", "-rf", SIM_FOLDER)
+        post("/sim/uploads", {"clear": True, "token": "sim-token", "refuse_refresh": False, "fail": [], "delay_ms": 0})
+    rn.record("import_folder", checks, rn.log.since(i), (a, rn.speaker.offset()), expect_speech=False)
+
+
+def post_url(url: str, body: dict) -> dict:
+    rq = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(rq, timeout=10) as r:
+        return json.loads(r.read())
+
+
+def get_url(url: str) -> dict:
+    with urllib.request.urlopen(url, timeout=10) as r:
+        return json.loads(r.read())
+
+
 TESTS = ["startup", "session", "where_am_i", "menus_keep_tracking", "voice_help", "poi_list", "stt_room", "stt_poi", "stt_stairs",
-         "stt_late", "feedback", "feedback_only", "feedback_form", "pair_device", "map_loading",
+         "stt_late", "feedback", "feedback_only", "feedback_form", "pair_device", "upload_queue", "import_fake_camera", "import_folder", "map_loading",
          "walked_lakehouse",
-         "walked_fairhills_stairs"]
+         "walked_fairhills_stairs", "release_smoke"]
+# The release APK with the simulation input, for the test release_smoke only. It is kept apart from Flutter's output
+# folder, so nobody installs it on a phone as "the release APK".
+SIM_RELEASE_APK = APP / "build" / "pf_sim" / "app-release-sim.apk"
 
 
-def run_tests(rn: Runner, log: Log, only: set[str] | None):
+def run_tests(rn: Runner, log: Log, only: set[str] | None, install_apk: Path | None = None):
     def want(n):
         return only is None or n in only
 
@@ -1087,6 +1960,9 @@ def run_tests(rn: Runner, log: Log, only: set[str] | None):
                                    delay=2.0)),
         ("tests_card", lambda: t_tests_card(rn)),
         ("pair_device", lambda: t_pair_device(rn)),
+        ("upload_queue", lambda: t_upload_queue(rn)),
+        ("import_fake_camera", lambda: t_import_fake_camera(rn)),
+        ("import_folder", lambda: t_import_folder(rn)),
         ("map_loading", lambda: t_map_loading(rn)),
         ("walked_lakehouse", lambda: t_walked(rn, "walked_lakehouse_be1ef2_trip2", "lakehouse_2026-11-18_be1ef2",
                                               LAKEHOUSE, 14.4, 26.8, _goal("lakehouse_2026-11-18_be1ef2", 2),
@@ -1095,6 +1971,8 @@ def run_tests(rn: Runner, log: Log, only: set[str] | None):
                                                      "fairhills_2026-11-17_bc5550", FAIRHILLS, 31.0, 48.6,
                                                      _goal("fairhills_2026-11-17_bc5550", 2),
                                                      _offline("fairhills_2026-11-17_bc5550", 2), stairs=True)),
+        # The last test: it replaces the debug APK on the emulator with the release APK.
+        ("release_smoke", lambda: t_release_smoke(rn, SIM_RELEASE_APK, install_apk)),
     ]
     for n, f in steps:
         if not want(n):
@@ -1154,6 +2032,12 @@ def emulator_running() -> bool:
 
 
 def stop_emulator() -> None:
+    # The emulator is stopped hard. Without a sync the last changes of its storage are lost: on 12-05 the folder
+    # that import_folder had removed at its end was there again in the next run.
+    try:
+        adb("shell", "sync", timeout=60)
+    except (subprocess.TimeoutExpired, OSError):
+        pass
     subprocess.run(["docker", "rm", "-f", os.environ.get("PF_SIM_CONTAINER", "pf-sim-emulator")], capture_output=True)
 
 
@@ -1162,6 +2046,7 @@ def main() -> int:
     ap.add_argument("--no-build", action="store_true", help="use the APK already built")
     ap.add_argument("--keep-emulator", action="store_true", help="leave the emulator running at the end")
     ap.add_argument("--only", help="comma-separated: " + ",".join(TESTS))
+    ap.add_argument("--install-apk", type=Path, help="release_smoke: the APK that will go on a phone; it must start too")
     ap.add_argument("--out", type=Path)
     a = ap.parse_args()
     under_heavy([str(Path(__file__).resolve()), *sys.argv[1:]])
@@ -1171,11 +2056,27 @@ def main() -> int:
     apk = APP / "build" / "app" / "outputs" / "flutter-apk" / "app-debug.apk"
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=APP, capture_output=True, text=True).stdout.strip()
     env = dict(os.environ, JAVA_HOME=str(HOME / "sdk" / "jdk"), ANDROID_HOME=str(SDK))
-    if not a.no_build:
+    only = set(a.only.split(",")) if a.only else None
+    if only and only - set(TESTS):
+        ap.error(f"unknown test: {', '.join(sorted(only - set(TESTS)))}")
+    if a.install_apk and not a.install_apk.is_file():
+        ap.error(f"no such APK: {a.install_apk}")
+    defs = [f"--dart-define={k}={v}" for k, v in DEFINES.items()]
+    if not a.no_build and only != {"release_smoke"}:
         print("building the debug APK with the simulation input ...", flush=True)
-        defs = [f"--dart-define={k}={v}" for k, v in DEFINES.items()]
         subprocess.run([FLUTTER, "build", "apk", "--debug", *defs], cwd=APP, check=True, env=env,
                        stdout=(out / "build.log").open("w"), stderr=subprocess.STDOUT)
+    if not a.no_build and (only is None or "release_smoke" in only):
+        # The same Gradle and R8 settings as the APK for a phone. Different: the Dart defines, and plain HTTP is
+        # allowed (the test server has no HTTPS; a release build refuses plain HTTP).
+        print("building the release APK with the simulation input ...", flush=True)
+        made = APP / "build" / "app" / "outputs" / "flutter-apk" / "app-release.apk"
+        subprocess.run([FLUTTER, "build", "apk", "--release", *defs, "--dart-define=PF_SIM_RELEASE=true",
+                        "--android-project-arg=pf_sim_cleartext=true"], cwd=APP,
+                       check=True, env=env, stdout=(out / "build_release.log").open("w"), stderr=subprocess.STDOUT)
+        SIM_RELEASE_APK.parent.mkdir(parents=True, exist_ok=True)
+        made.replace(SIM_RELEASE_APK)
+        made.with_name(made.name + ".sha1").unlink(missing_ok=True)
     srv = sim_server.serve(SERVER_PORT, out / "requests.jsonl")
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     print("starting the emulator ...", flush=True)
@@ -1183,7 +2084,9 @@ def main() -> int:
     log = None
     try:
         time.sleep(20)  # booted, but the system services are still starting (2 GB guest)
-        install_apk(apk)
+        if only != {"release_smoke"}:
+            install_apk(apk)
+        make_space()
         for cmd in (["settings", "put", "system", "screen_off_timeout", "1800000"], ["svc", "power", "stayon", "true"],
                     ["input", "keyevent", "KEYCODE_WAKEUP"], ["wm", "dismiss-keyguard"],
                     ["cmd", "media_session", "volume", "--stream", "3", "--set", "15"]):
@@ -1193,13 +2096,13 @@ def main() -> int:
                 print("slow: adb shell", *cmd, flush=True)
         log = Log(out / "logcat.txt")
         rn = Runner(out, log)
-        run_tests(rn, log, set(a.only.split(",")) if a.only else None)
+        run_tests(rn, log, only, a.install_apk.resolve() if a.install_apk else None)
         log.close()
         log = None
         if not a.keep_emulator:
             stop_emulator()
         rn.transcribe_all()
-        meta = {"started": started, "apk": str(apk), "commit": commit, "serial": SERIAL,
+        meta = {"started": started, "apk": str(SIM_RELEASE_APK if only == {"release_smoke"} else apk), "commit": commit, "serial": SERIAL,
                 "image": "system-images;android-34;google_apis_playstore;x86_64"}
         write_report(out, rn.results, meta)
         print()

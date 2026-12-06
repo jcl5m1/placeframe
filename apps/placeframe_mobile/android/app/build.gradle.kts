@@ -31,6 +31,10 @@ android {
         manifestPlaceholders += mapOf("appAuthRedirectScheme" to "org.outernet.placeframe")
     }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
@@ -38,6 +42,14 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+}
+
+// The release smoke test (tool/sim_test, test release_smoke) talks plain HTTP to its test server on the host
+// (http://10.0.2.2:8170). A release build made with -Ppf_sim_cleartext=true
+// (flutter build apk --android-project-arg=pf_sim_cleartext=true) uses the debug manifest overlay, which allows plain
+// HTTP. All other release builds keep Android's default (HTTPS only). The R8 input is the same in the two builds.
+if (project.findProperty("pf_sim_cleartext") == "true") {
+    android.sourceSets.getByName("release").manifest.srcFile("src/debug/AndroidManifest.xml")
 }
 
 kotlin {
@@ -52,4 +64,12 @@ flutter {
 
 dependencies {
     implementation("com.google.ar:core:1.57.0")
+    // The recording upload queue (kotlin/.../transfer): HTTP client, encrypted token storage, the job state poll.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("androidx.security:security-crypto:1.1.0")
+    implementation("androidx.work:work-runtime:2.10.0")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
 }

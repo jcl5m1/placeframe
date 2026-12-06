@@ -4,7 +4,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:geolocator/geolocator.dart';
+import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'ar_frames.dart';
@@ -15,9 +19,12 @@ import 'device_tests.dart';
 import 'devices_screen.dart';
 import 'floorplan.dart';
 import 'geo.dart';
+import 'import_queue.dart';
+import 'import_speech.dart';
 import 'issue_report.dart';
 import 'localization.dart';
 import 'login_screen.dart';
+import 'camera_import.dart';
 import 'capture_view.dart';
 import 'map_picker.dart';
 import 'navigate.dart';
@@ -27,6 +34,7 @@ import 'sim.dart';
 import 'test_guide.dart';
 import 'tests_card.dart';
 import 'top_down.dart';
+import 'uploads_screen.dart';
 import 'voice_command.dart';
 import 'walk_replay.dart';
 
@@ -48,6 +56,17 @@ Future<void> main() async {
   PoiStore.defaultClient = MapperPoiClient(baseUrl: () => config.mapperUrl, token: auth.token);
   // Issue reports (#126) too.
   IssueReporter.instance = IssueReporter(baseUrl: () => config.mapperUrl, token: auth.token);
+  // The recording upload queue (lib/import_queue.dart): the queue and the upload job are native and run in the
+  // background; here the app reads the state.
+  if (Platform.isAndroid) {
+    final queue = ImportQueue();
+    try {
+      await queue.start();
+      ImportQueue.instance = queue;
+    } catch (e) {
+      debugPrint('PF: upload queue not available: $e');
+    }
+  }
   if (Sim.enabled) Sim.listen(config.serverUrl); // emulator tests (lib/sim.dart): commands from the test server
   runApp(PlaceframeApp(config: config, auth: auth, api: PlaceframeApi(config, auth)));
 }
@@ -84,10 +103,19 @@ class _PlaceframeAppState extends State<PlaceframeApp> {
           builder: (_) => DeviceTestScreen(test: test, client: client, started: started, afterGuide: true)));
     };
     if (widget.auth.loggedIn) _session.begin();
+    // The app's voice for the upload queue: uploaded, map ready, problems, and the sign-in line.
+    final queue = ImportQueue.instance;
+    if (queue != null) {
+      _importSpeech = ImportSpeech(queue, (text, key) => _sayImport(_session, text, key))
+        ..start();
+    }
   }
+
+  ImportSpeech? _importSpeech;
 
   @override
   void dispose() {
+    _importSpeech?.dispose();
     _session.dispose();
     super.dispose();
   }
@@ -165,7 +193,9 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
       nav: widget.session.nav,
       pois: widget.session.pois,
       pairDevice: (context) => Navigator.of(context)
-          .push(MaterialPageRoute<void>(builder: (_) => PairDeviceScreen(env: DevicesEnv.of(widget.session)))));
+          .push(MaterialPageRoute<void>(builder: (_) => PairDeviceScreen(env: DevicesEnv.of(widget.session)))),
+      importFromCamera: ImportQueue.instance == null ? null : (context) => openImportFromCamera(context, widget.session),
+      importStatus: ImportQueue.instance == null ? null : (context) => openImportStatus(context, widget.session));
 
   @override
   Widget build(BuildContext context) {
@@ -642,6 +672,21 @@ class _CaptureScreenState extends State<CaptureScreen> {
   Widget build(BuildContext context) {
     final s = _session;
     return ListView(padding: const EdgeInsets.all(16), children: [
+      // Recordings of an Insta360 camera (lib/camera_import.dart): copied to the phone, then uploaded on Wi-Fi.
+      if (ImportQueue.instance != null && s == null) ...[
+        Semantics(
+            label: 'Import from camera',
+            hint: 'Copies recordings from an Insta360 camera and uploads them',
+            button: true,
+            excludeSemantics: true,
+            onTap: () => openImportFromCamera(context, widget.session),
+            child: FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(88)),
+                icon: const Icon(Icons.camera_alt_outlined),
+                label: const Text('Import from camera'),
+                onPressed: () => openImportFromCamera(context, widget.session))),
+        const SizedBox(height: 16),
+      ],
       TextField(controller: _name, enabled: s == null, decoration: const InputDecoration(labelText: 'Capture name (optional)')),
       const SizedBox(height: 8),
       SegmentedButton<bool>(
@@ -807,6 +852,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 .push(MaterialPageRoute<void>(builder: (_) => DevicesScreen(env: DevicesEnv.of(widget.session!))))),
         const SizedBox(height: 12),
       ],
+      // The recordings that upload to Placeframe in the background (lib/import_queue.dart).
+      if (ImportQueue.instance != null && widget.session != null) ...[
+        FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(88)),
+            icon: const Icon(Icons.cloud_upload_outlined),
+            label: const Text('Uploads'),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => UploadsScreen(env: uploadsEnv(widget.session!))))),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          value: ImportQueue.instance!.allowMetered,
+          onChanged: (v) async {
+            try {
+              await ImportQueue.instance!.setAllowMetered(v);
+            } catch (_) {}
+            if (mounted) setState(() {});
+          },
+          title: const Text('Upload recordings on mobile data'),
+          subtitle: const Text('Off: recordings upload only on Wi-Fi. On: they also upload on mobile data. A recording '
+              'is 2 to 10 gigabytes.'),
+        ),
+        const SizedBox(height: 12),
+      ],
       // Microphone first in Report an issue (#317): the microphone opens with the form, sent when the speech ends.
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
@@ -873,3 +941,88 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
 // ECEF of a GPS fix (exposed for callers that query maps by position).
 List<double> ecefOf(Position p) => ecefFromGeodetic(p.latitude, p.longitude, p.altitude);
+
+// ------------------------------------------------------------------------------------- import from camera
+
+// [state]: a new state of the Import screen; it cancels the screen's older texts (importCue in import_speech.dart).
+void _sayImport(LocalizationSession session, String text, String key, {bool state = false}) {
+  final sp = session.nav.speaker;
+  sp.say(importCue(sp.now, text, key, state: state));
+}
+
+// The notification permission. Android shows its dialog only on Android 13 and newer, and not after the user
+// refused two times; the app says "Android now asks ..." only when the dialog will come.
+const _notificationsRefusedKey = 'notifications_refused_for_good';
+Future<bool> _notificationDialogComes() async {
+  final granted = await Permission.notification.isGranted;
+  if (granted) return false;
+  int? sdk;
+  try {
+    if (Platform.isAndroid) sdk = (await DeviceInfoPlugin().androidInfo).version.sdkInt;
+  } catch (_) {}
+  final prefs = await SharedPreferences.getInstance();
+  return notificationDialogComes(granted: granted, sdk: sdk, refusedForGood: prefs.getBool(_notificationsRefusedKey) ?? false);
+}
+
+Future<void> _askNotifications() async {
+  final status = await Permission.notification.request();
+  final prefs = await SharedPreferences.getInstance();
+  if (status.isPermanentlyDenied) {
+    await prefs.setBool(_notificationsRefusedKey, true);
+  } else if (prefs.containsKey(_notificationsRefusedKey)) {
+    await prefs.remove(_notificationsRefusedKey);
+  }
+}
+
+UploadsEnv uploadsEnv(LocalizationSession session) => UploadsEnv(
+    queue: ImportQueue.instance!,
+    say: (text, key) => _sayImport(session, text, key),
+    server: () => session.config.mapperUrl,
+    user: () => session.config.username,
+    mapId: () => session.selected.firstOrNull,
+    debug: kDebugMode,
+    askNotifications: _askNotifications);
+
+// Import status: the recordings with the state of each one (the button, and the voice command "import status").
+void openImportStatus(BuildContext context, LocalizationSession session) {
+  Sim.event({'ev': 'import', 'step': 'status_open'});
+  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => UploadsScreen(env: uploadsEnv(session))));
+}
+
+// The fake camera of the tests: its address, when the build names one (--dart-define=PF_FAKE_CAMERA=http://...).
+const _fakeCameraUrl = String.fromEnvironment('PF_FAKE_CAMERA');
+
+// Import from camera (the button on the Capture tab, and the voice command "import from camera").
+void openImportFromCamera(BuildContext context, LocalizationSession session) {
+  final queue = ImportQueue.instance;
+  if (queue == null) return _sayImport(session, 'Import from camera is not available on this device.', 'import');
+  Sim.event({'ev': 'import', 'step': 'open'});
+  final sp = session.nav.speaker;
+  Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => ImportScreen(
+              env: ImportEnv(
+            camera: CameraImport(queue),
+            // Each needed text of the screen is its new state: it cancels the screen's older texts.
+            say: (text, key) => _sayImport(session, text, key, state: key == 'import'),
+            sayAndWait: (text, key) =>
+                sp.sayAndWait(importCue(sp.now, text, key, state: key == 'import'), timeout: sayTimeout(text)),
+            server: () => session.config.mapperUrl,
+            user: () => session.config.username,
+            maps: () async {
+              final maps = await session.api.maps();
+              maps.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+              return maps;
+            },
+            mapInUse: () => session.selected.firstOrNull,
+            notificationsNeeded: _notificationDialogComes,
+            askNotifications: _askNotifications,
+            openStatus: (context) => openImportStatus(context, session),
+            testCamera: Sim.enabled || _fakeCameraUrl.isNotEmpty,
+            sourceOptions: {
+              if (_fakeCameraUrl.isNotEmpty) 'fake': {'url': _fakeCameraUrl},
+              // The emulator test of the cable source: Android's folder picker opens at the test's folder.
+              if (Sim.enabled)
+                'saf': {'initial_uri': 'content://com.android.externalstorage.documents/document/primary%3ADownload%2Fpf_camera'},
+            },
+          ))));
+}
