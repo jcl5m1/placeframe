@@ -42,6 +42,9 @@ HEADROOM_WAIT_S = 30.0  # a load waits this long for the free memory it needs, t
 GUARD_LOW = int(float(os.environ.get("LOCALIZER_GUARD_GB", "1.5")) * GIB)  # the memory guard keeps this much free
 GUARD_S = 2.0
 REQUESTED_S = 60.0
+# A map whose load failed with a final error (MapCache's final: its files are missing in the bucket, task #532) gets
+# that error again for this long without a new load (a new listing of the bucket); then the next request loads it.
+FINAL_S = float(os.environ.get("LOCALIZER_MISSING_S", "60"))
 WARM_WAIT_S = 600.0  # a warm load waits this long for a free moment of the load slot, then is given up
 _BUSY = object()  # a warm load that found the load slot busy  # a map that a request asked for in this time is dropped last (its request may wait for another map)
 
@@ -105,6 +108,8 @@ class MapCache(Generic[M]):
         estimate: Callable[[UUID], int] | None = None,
         load_slot: Callable[[bool], AbstractContextManager[object]] | None = None,
         headroom: Callable[[], int | None] | None = None,
+        final: tuple[type[BaseException], ...] = (),
+        final_s: float = FINAL_S,
     ) -> None:
         self.limit_bytes = limit_bytes
         self.idle_s = idle_s
@@ -117,6 +122,12 @@ class MapCache(Generic[M]):
         self._load_lock = Lock()  # one load at a time: the memory growth of a load is measured alone
         self._pending: set[UUID] = set()  # maps that load now, or wait for the load lock
         self._failed: dict[UUID, BaseException] = {}  # the error of the last background load of a map
+        # The errors that a load gives again until something outside changes (task #532): kept for final_s with the
+        # time they happened, and logged once per map until it loads.
+        self.final = final
+        self.final_s = final_s
+        self._final: dict[UUID, tuple[BaseException, float]] = {}
+        self._reported: set[UUID] = set()
         # Memory (task #445, after the OOM of 12-03 20:56): the size of a map before it loads (its size at an earlier
         # load, else estimate()), so room is made before the load and not after it; the maps that a request asked for
         # in the last REQUESTED_S are dropped last; load_slot() is held around each load (a slot shared by the
@@ -166,6 +177,9 @@ class MapCache(Generic[M]):
                 self._pending.add(map_id)
         try:
             return self._load(map_id, load, optional=optional)
+        except self.final as e:
+            self._record_failure(map_id, e)
+            raise
         finally:
             if own:
                 with self._lock:
@@ -180,6 +194,11 @@ class MapCache(Generic[M]):
             m = self._touch(map_id)
             if m is not None:
                 return m
+            final = self._final.get(map_id)
+            if final is not None and map_id not in self._pending:
+                if self._clock() - final[1] < self.final_s:
+                    raise final[0].with_traceback(None)
+                del self._final[map_id]
             if map_id not in self._pending and map_id in self._failed:
                 raise self._failed.pop(map_id)
         self._start(map_id, load, replace=False)
@@ -203,10 +222,10 @@ class MapCache(Generic[M]):
             try:
                 self._load(map_id, load, replace)
             except BaseException as e:  # given to the next request for the map (ready)
-                print(f"map cache: loading {map_id} failed ({type(e).__name__}: {e})")
-                if not replace:
-                    with self._lock:
-                        self._failed[map_id] = e
+                if replace:
+                    print(f"map cache: loading {map_id} again failed ({type(e).__name__}: {e})")
+                else:
+                    self._record_failure(map_id, e)
             finally:
                 with self._lock:
                     self._pending.discard(map_id)
@@ -266,6 +285,8 @@ class MapCache(Generic[M]):
             with self._lock:
                 self._entries[map_id] = _Entry(m, size, self._clock())
                 self._entries.move_to_end(map_id)
+                self._reported.discard(map_id)
+                self._final.pop(map_id, None)
                 self.loads += 1
                 dropped = self._evict(keep=map_id)
             print(
@@ -276,6 +297,19 @@ class MapCache(Generic[M]):
         if dropped:
             trim_heap()  # frees the dropped maps that no running request uses
         return m
+
+    def _record_failure(self, map_id: UUID, e: BaseException) -> None:
+        if not isinstance(e, self.final):
+            print(f"map cache: loading {map_id} failed ({type(e).__name__}: {e})")
+            with self._lock:
+                self._failed[map_id] = e
+            return
+        with self._lock:
+            self._final[map_id] = (e, self._clock())
+            first = map_id not in self._reported
+            self._reported.add(map_id)
+        if first:
+            print(f"map cache: {e}; answered so for {self.final_s:.0f} s at a time, not logged again until it loads")
 
     def expected_bytes(self, map_id: UUID) -> int:
         """The size of the map: measured at an earlier load in this process, else the estimate, else 0."""

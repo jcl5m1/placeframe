@@ -3,6 +3,7 @@ directory, and a file already downloaded by another process is kept when its sha
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -90,3 +91,19 @@ def test_a_map_without_a_manifest_is_downloaded_every_time(setup) -> None:
     client.downloads.clear()
     assert load(setup) == "map"
     assert len(client.downloads) == len(FILES)
+
+
+def test_a_map_without_objects_is_missing(setup) -> None:
+    id, client, dir = setup
+    client.files = {}
+    with pytest.raises(map_module.MapFilesMissing, match=re.escape(f"no object under {id}/")):
+        load_map(id, client, "bucket", dir, None)
+    assert client.downloads == []
+
+
+def test_a_map_without_its_model_files_is_missing(setup) -> None:
+    id, client, dir = setup
+    client.files = {"features.h5": b"features", "global_descriptors.h5": b"global"}
+    with pytest.raises(map_module.MapFilesMissing, match=re.escape("no sfm_model/, opq_matrix.tf, pq_quantizer.pq")):
+        load_map(id, client, "bucket", dir, None)
+    assert client.downloads == []
