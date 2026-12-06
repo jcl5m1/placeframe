@@ -110,6 +110,7 @@ void main() {
         Cue(t, CueKind.warning, 'Caution, stairs going down ahead in 3 metres.', priority: priority, key: 'ev:hazard:h1');
     Cue turn(double t) => Cue(t, CueKind.turn, 'Turn left now.', priority: 3, key: 'turn:1:now');
 
+    // #537: a hazard also cuts the answer that is being said; the answer is said again after the hazards.
     test('a hazard queued after an import text is said first', () {
       final v = _Voice();
       final s = Speaker(v)..now = 10;
@@ -117,15 +118,16 @@ void main() {
       s.say(importCue(10, ImportText.cableSearching, 'import'));
       s.say(Cue(10.5, CueKind.warning, 'Narrow passage in 2 metres.', priority: 1, key: 'ev:hazard:n1'));
       s.say(hazard(10.6));
-      expect(v.texts, ['You are in the kitchen.']);
+      expect(v.texts, ['You are in the kitchen.', 'Narrow passage in 2 metres.', 'Caution, stairs going down ahead in 3 metres.']);
       s.now = 11;
-      for (var i = 0; i < 3; i++) {
+      for (var i = 0; i < 2; i++) {
         v.onDone!(v.spoken.last.$1);
       }
       expect(v.texts, [
         'You are in the kitchen.',
-        'Caution, stairs going down ahead in 3 metres.',
         'Narrow passage in 2 metres.',
+        'Caution, stairs going down ahead in 3 metres.',
+        'You are in the kitchen.',
         ImportText.cableSearching,
       ]);
     });
@@ -139,14 +141,15 @@ void main() {
       s.say(hazard(10.2));
       s.say(turn(10.3));
       s.say(Cue(10.4, CueKind.door, 'Door on the left.', priority: 1, key: 'ev:door:d1'));
-      expect(v.texts, ['You are in the kitchen.']);
+      expect(v.texts, ['You are in the kitchen.', 'Caution, stairs going down ahead in 3 metres.']);
       for (var i = 0; i < 5; i++) {
         v.onDone!(v.spoken.last.$1);
       }
       expect(v.texts, [
         'You are in the kitchen.',
-        'Turn left now.',
         'Caution, stairs going down ahead in 3 metres.',
+        'You are in the kitchen.',
+        'Turn left now.',
         'Door on the left.',
         'Uploaded 1 of 2.',
         ImportText.lowBattery(10),

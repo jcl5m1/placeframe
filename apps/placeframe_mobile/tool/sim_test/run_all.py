@@ -659,6 +659,7 @@ def t_where_am_i(rn: Runner):
     if cue:
         rn.log.wait(i, lambda e: e["ev"] == "tts_done" and e["id"] == cue["id"], 15)
     time.sleep(1)
+    cut = hazard_cuts_answer(rn)
     ev = rn.log.since(i)
     found = next((e for e in ev if e["ev"] == "cue" and e.get("key") == "certain"), None)
     rn.record("where_am_i", [
@@ -667,7 +668,44 @@ def t_where_am_i(rn: Runner):
         ("nothing said about the position at the first fix", found is None, found["text"] if found else "quiet"),
         ("'Where am I?' says the room (start in the bathroom)", bool(cue and "bathroom" in cue["text"]),
          cue["text"] if cue else "no cue"),
+        *cut,
     ], ev, (a, rn.speaker.offset()))
+
+
+HAZARD_TEXT = "Caution, a chair ahead in 2 metres."
+
+
+def hazard_cuts_answer(rn: Runner) -> list[tuple]:
+    """#537: a hazard cue while the answer to 'Where am I?' is said: the answer is cut, the hazard is said in full,
+    then the answer again in full. The hazard comes in through the test command 'cue' (lib/sim.dart), as the
+    guidance engine gives it to the speech queue."""
+    i = rn.log.mark()
+    rn.tap_retry("Where am I?")
+    ans = rn.log.wait(i, lambda e: e["ev"] == "cue" and e.get("key") == "where", 15)
+    started = ans and rn.log.wait(i, lambda e: e["ev"] == "tts_start" and e["id"] == ans["id"], 10)
+    time.sleep(1.0)  # the answer is being said (it is longer than 3 s)
+    post("/sim/command", {"op": "cue", "kind": "warning", "priority": 2, "key": "ev:hazard:sim", "text": HAZARD_TEXT,
+                          "id": f"hazard-{time.time()}"})
+    haz = rn.log.wait(i, lambda e: e["ev"] == "cue" and e.get("key") == "ev:hazard:sim", 10)
+    again = haz and rn.log.wait(i, lambda e: e["ev"] == "cue" and e.get("key") == "where" and e["id"] != ans["id"], 20)
+    if again:
+        rn.log.wait(i, lambda e: e["ev"] == "tts_done" and e["id"] == again["id"], 20)
+    time.sleep(1)
+    ev = rn.log.since(i)
+    dones = {e["id"]: e.get("how") for e in ev if e["ev"] == "tts_done"}
+    said = [e for e in ev if e["ev"] == "cue"]
+    order = [("hazard" if c["key"] == "ev:hazard:sim" else c["key"]) for c in said]
+    return [
+        ("second 'Where am I?' answer started", bool(started), ans["text"] if ans else "no cue"),
+        ("hazard cue said at once, cutting the answer", bool(ans and haz and dones.get(ans["id"]) == "cut"),
+         f"answer end: {dones.get(ans['id']) if ans else None}"),
+        ("hazard said in full", bool(haz and dones.get(haz["id"]) == "done"),
+         f"{dones.get(haz['id']) if haz else None}"),
+        ("the answer said again in full after the hazard",
+         bool(again and ans and again["text"] == ans["text"] and dones.get(again["id"]) == "done"),
+         " | ".join(order)),
+        ("spoken order: answer, hazard, answer", order[:3] == ["where", "hazard", "where"], " | ".join(order)),
+    ]
 
 
 def t_menus_keep_tracking(rn: Runner):

@@ -37,6 +37,8 @@ class Sim {
   // Set by the localization session: the floor plan and the route being followed (follow mode).
   static NavPlan? Function()? plan;
   static NavRoute? Function()? route;
+  // Set by the localization session: the app's speech queue (Speaker.say), for the test command 'cue'.
+  static void Function(Cue c)? say;
 
   static final _frames = StreamController<ArFrame>.broadcast();
   static final _poses = StreamController<ArPose>.broadcast();
@@ -65,6 +67,8 @@ class Sim {
   //   {"op": "labels", "match": "stop"}                logs the labels of the screen that contain match (all without)
   //   {"op": "transfer", "method": "queue", "args": {}}  a method of the recording transfer channel
   //   {"op": "make_file", "name": "VID_x.insv", "size": 9437184}  a test recording in the app's private storage
+  //   {"op": "cue", "kind": "warning", "priority": 2, "key": "ev:hazard:sim", "text": "..."}  a cue for the speech
+  //                                                    queue, as the guidance engine gives it (the hazard order test)
   static Timer? _commands;
   static SemanticsHandle? _semantics;
 
@@ -145,6 +149,12 @@ class Sim {
         _makeFile(cmd['name'] as String, (cmd['size'] as num).toInt()).then(
             (path) => event({'ev': 'make_file', 'id': cmd['id'], 'path': path}),
             onError: (Object e) => event({'ev': 'make_file', 'id': cmd['id'], 'error': '$e'}));
+      case 'cue':
+        final say = Sim.say;
+        event({'ev': 'sim_cue', 'id': cmd['id'], 'ok': say != null});
+        say?.call(Cue(0, CueKind.values.byName(cmd['kind'] as String? ?? 'warning'), cmd['text'] as String,
+            priority: (cmd['priority'] as num?)?.toInt() ?? 2, key: cmd['key'] as String? ?? 'ev:hazard:sim',
+            haptic: Haptic.warning));
       case 'tap':
         final want = (cmd['label'] as String).toLowerCase();
         final taps = [for (final e in nodes) if (e.$2.getSemanticsData().hasAction(SemanticsAction.tap)) e];

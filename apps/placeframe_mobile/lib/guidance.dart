@@ -818,8 +818,10 @@ class Cue {
   final CueKind kind;
   final String text;
   final Haptic haptic;
-  // 2: interrupts what is being said (stairs, hazards, off route); 1: queued; 0: may be dropped when late. Import
-  // texts (keys 'import' and 'import:*') are priority 1 and below every other cue of priority 1 (SpeechQueue).
+  // 2 or more: interrupts a lower cue being said (stairs now 4; turns, answers 3; hazards, arrival 2); 1: queued; 0:
+  // may be dropped when late. A hazard (kind warning) comes before every cue that is not a hazard, whatever its
+  // priority. Import texts (keys 'import' and 'import:*') are priority 1 and below every other cue of priority 1
+  // (SpeechQueue).
   final int priority;
   final String key;
   @override
@@ -1962,16 +1964,21 @@ class GuidanceEngine {
 
 // ------------------------------------------------------------------------------------------------ speech
 
-// What to say when cues come faster than speech: one cue at a time. Priority 2 (stairs, hazards, turns now, off
-// route, arrival) cuts a lower cue short; priority 0 (room names) is dropped when something else is being said or
-// waits; a queued cue older than [maxAgeSeconds] is dropped (not a cue with [Cue.keep]), and so is an early turn
-// warning once the "turn now" of that turn is queued. The app speaks the returned cues with TTS; the replay simulates the speaking time.
+// What to say when cues come faster than speech: one cue at a time. A hazard (kind warning) comes before every other
+// cue: it cuts any other cue being said and is said before every other waiting cue; no other cue cuts it. Among
+// hazards, and among the other cues, a cue of priority 2 or more cuts a lower one (stairs now 4, turns and answers 3,
+// hazards and arrival 2). Priority 0 (room names) is dropped when something else is being said; a queued cue older
+// than [maxAgeSeconds] is dropped (not a cue with [Cue.keep]), and so is an early turn warning once the "turn now" of
+// that turn is queued. A cue that a hazard cut is said again after the hazards while it is still valid (_cutBy). The
+// app speaks the returned cues with TTS; the replay simulates the speaking time.
 class SpeechQueue {
   SpeechQueue({this.maxAgeSeconds = 4.0});
   final double maxAgeSeconds;
   final List<Cue> _queue = [];
   Cue? speaking;
   final List<Cue> dropped = [];
+  // The cues that a hazard cut and that wait to be said again, with the time of the cut.
+  final Map<Cue, double> _cutAt = Map.identity();
 
   // A new cue. Returns the cue to speak at once (stop what is being said), or null (queued, or dropped).
   // [progress]: the user's distance along the route; a cue about a point the user has passed by more than 0.5 m
@@ -1980,7 +1987,7 @@ class SpeechQueue {
     if (c.cancels.isNotEmpty) {
       _queue.removeWhere((q) => c.cancels.contains(q.tag) && _drop(q));
       final cur = speaking;
-      if (cur != null && c.cancels.contains(cur.tag)) {
+      if (cur != null && c.cancels.contains(cur.tag) && !isHazard(cur)) {
         dropped.add(cur);
         return speaking = c; // cut it: it is no longer true
       }
@@ -1990,13 +1997,19 @@ class SpeechQueue {
       _queue.removeWhere((q) => q.kind != CueKind.warning && q.kind != CueKind.position && _drop(q));
     }
     if (c.key.endsWith(':now')) _queue.removeWhere((q) => q.key == c.key.replaceFirst(':now', ':pre') && _drop(q));
+    // A newer instruction replaces a cut instruction that waits to be said again.
+    if (isInstruction(c)) _queue.removeWhere((q) => _cutAt.containsKey(q) && isInstruction(q) && _drop(q));
     final cur = speaking;
     if (cur == null) return speaking = c;
     final stale = progress != null && cur.routeS != null && cur.kind != CueKind.arrive && progress > cur.routeS! + 0.5;
-    if (c.priority >= 2 && (cur.priority < c.priority || stale && cur.priority == c.priority) ||
-        c.kind == CueKind.warning && isImportCue(cur) && !isImportCue(c)) {
-      // A more urgent cue, a hazard over an import text, or one about a point the user has passed: say the new cue
-      // now. The cut cue is not repeated, but a cut cue that the user must hear (Cue.keep) waits and is said again.
+    final sameTier = isHazard(c) == isHazard(cur);
+    if (isHazard(c) && !isHazard(cur)) {
+      _cutBy(cur, now);
+      return speaking = c;
+    }
+    if (sameTier && c.priority >= 2 && (cur.priority < c.priority || stale && cur.priority == c.priority)) {
+      // A more urgent cue, or one about a point the user has passed: say the new cue now. The cut cue is not
+      // repeated, but a cut cue that the user must hear (Cue.keep) waits and is said again.
       if (cur.keep) _queue.insert(_placeOf(cur, first: true), cur);
       return speaking = c;
     }
@@ -2008,6 +2021,20 @@ class SpeechQueue {
     return null;
   }
 
+  // Safety warnings: stairs, obstacles, a step in the floor, a narrow passage (RouteEvent kinds hazard, stairs and
+  // stairs_now).
+  static bool isHazard(Cue c) => c.kind == CueKind.warning;
+
+  // Directions about the route: a cut one is said again only within the queue's time limit, counted from the cut,
+  // and before the user passes its point.
+  static bool isDirection(Cue c) => const {
+        CueKind.route, CueKind.turn, CueKind.arrive, CueKind.offRoute, CueKind.door, CueKind.room
+      }.contains(c.kind);
+
+  // A cue that tells the user the next thing to do on the route: a newer one replaces a cut one.
+  static bool isInstruction(Cue c) =>
+      const {CueKind.route, CueKind.turn, CueKind.arrive, CueKind.offRoute}.contains(c.kind) && c.priority >= 1;
+
   // Import texts (Import from camera, the upload queue: lib/import_speech.dart) come after every other cue: a
   // hazard or a direction never waits behind them.
   static bool isImportCue(Cue c) => c.key == 'import' || c.key.startsWith('import:');
@@ -2015,26 +2042,43 @@ class SpeechQueue {
   // True while [c] waits in the queue (not being said).
   bool waiting(Cue c) => _queue.any((q) => identical(q, c));
 
-  // Where a cue goes in the queue: after the cues of a higher place (a higher priority; at priority 1, the other
-  // cues before the import texts) and, unless [first], after the cues of the same place. [first]: a cut cue that
-  // is said again goes before the cues of its own place.
+  // A hazard cut [c]: it waits and is said again, from its start, after the hazards, unless it is not worth it (a
+  // room name or "On route" of priority 0, an import progress or confirmation text) or a newer instruction waits.
+  void _cutBy(Cue c, double now) {
+    final repeat = c.keep || c.priority > 0 && !isImportCue(c);
+    final replaced = isInstruction(c) && _queue.any((q) => isInstruction(q) && q.t >= c.t);
+    if (!repeat || replaced) {
+      dropped.add(c);
+      return;
+    }
+    _cutAt[c] = now;
+    _queue.insert(_placeOf(c, first: true), c);
+  }
+
+  // Where a cue goes in the queue: after the cues of a higher place (hazards first, by priority; then the other cues
+  // by priority; at priority 1, the other cues before the import texts) and, unless [first], after the cues of the
+  // same place. [first]: a cut cue that is said again goes before the cues of its own place.
   int _placeOf(Cue c, {bool first = false}) {
-    int place(Cue q) => 2 * q.priority + (isImportCue(q) ? 0 : 1);
+    int place(Cue q) => isHazard(q) ? 100 + q.priority : 2 * q.priority + (isImportCue(q) ? 0 : 1);
     final p = place(c);
     final i = _queue.indexWhere((q) => first ? place(q) <= p : place(q) < p);
     return i < 0 ? _queue.length : i;
   }
 
   // The cue being said has ended. Returns the next cue to say, or null. [progress]: the user's distance along the
-  // route now; a queued cue about a point already passed is dropped.
+  // route now; a queued cue about a point already passed is dropped. A cut cue's age counts from the cut; a cut
+  // answer or status line is not dropped for its age.
   Cue? finished(double now, {double? progress}) {
     speaking = null;
     while (_queue.isNotEmpty) {
       final c = _queue.removeAt(0);
+      final cutAt = _cutAt.remove(c);
+      final from = cutAt ?? c.t;
+      final kept = c.keep || cutAt != null && !isDirection(c);
       final passed = progress != null && c.routeS != null && c.kind != CueKind.arrive &&
           !c.key.contains('stairs_now') && c.routeS! < progress + (c.priority >= 3 ? -1.5 : 0.3);
       final age = c.kind == CueKind.position ? 2 * maxAgeSeconds : maxAgeSeconds; // "Position found." may wait
-      if (passed || !c.keep && (now - c.t > age && c.priority < 2 || now - c.t > 2 * maxAgeSeconds)) {
+      if (passed || !kept && (now - from > age && c.priority < 2 || now - from > 2 * maxAgeSeconds)) {
         dropped.add(c);
         continue;
       }
@@ -2045,10 +2089,12 @@ class SpeechQueue {
 
   void clear() {
     _queue.clear();
+    _cutAt.clear();
     speaking = null;
   }
 
   bool _drop(Cue c) {
+    _cutAt.remove(c);
     dropped.add(c);
     return true;
   }

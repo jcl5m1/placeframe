@@ -62,6 +62,8 @@ class LocalizationSession extends ChangeNotifier with WidgetsBindingObserver {
       // Emulator tests (lib/sim.dart): the simulated AR session follows the route that the directions use.
       Sim.plan = () => nav.plan;
       Sim.route = () => nav.session?.engine.route;
+      Sim.say = (c) =>
+          nav.speaker.say(Cue(nav.speaker.now, c.kind, c.text, priority: c.priority, key: c.key, haptic: c.haptic));
     }
     // A room renamed in the list of places (task #344): the top-down view shows the new name.
     nav.onRoomRenamed = (mapId, roomId, name) {
