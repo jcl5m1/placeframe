@@ -61,6 +61,24 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   wrong-way corrections and "position uncertain" through Android TTS with vibration patterns (`lib/voice.dart`,
   `Voice.kt`). Offline replay of recorded walks: `dart run tool/guidance_replay.dart` (placeframe-insta360
   research/spoken_directions). The route API needs a sign-in: the tool sends the token in `PF_ROUTER_TOKEN`.
+- **Speech order: hazards first** (#537): all the app's speech goes through one queue (`SpeechQueue` in
+  `lib/guidance.dart`, spoken by `Speaker` in `lib/voice.dart`), one text at a time. A hazard cue (kind `warning`:
+  "Stairs down now", the early stairs warning, obstacles, a step in the floor, stairs beside the route, a narrow
+  passage) is above every other text:
+  - A hazard cuts any other text that is being said: an answer ("Where am I?", a destination, a voice command
+    reply), a direction, a status line, an import text. It is also said before every other text that waits.
+  - Among hazards the order is: "Stairs now" (priority 4), then the other hazards (priority 2), then the narrow
+    passage (priority 1). A more urgent hazard cuts a less urgent one, as before. No other text cuts a hazard: a
+    turn, an answer or "off the route" waits until the hazard is said.
+  - The text that a hazard cut is said again, from its start, after the hazards, if it is still valid. Still valid:
+    an answer, a status line, a text with `Cue.keep`. A cut answer or status line is not dropped for the time it
+    waits. A direction (start of a route, turn, arrival, off route, door, end of stairs) is not said again when a
+    newer direction came after it, when the user passed its point, or when it waited longer than the queue's limit
+    (4 s at priority 0 and 1, 8 s above), counted from the cut. Not said again: room names and "On route" (priority
+    0), and import texts without `Cue.keep` (#529).
+  - The other rules stay: the work item guide speaks only when the app is silent and is said again after any app
+    text that cut it; barge-in (the user's voice over a question or an answer) stops the text being said, and the
+    speech dialog that follows stops all speech and empties the queue, cut texts too.
 - **The server loads the map** (task #464): while the localizer loads a map, a frame gets `503` with `extra.code`
   `map_loading` and a `Retry-After` header. This is not an error: the status line shows "Loading the map…", and the
   next frame waits `Retry-After` seconds (kept between 1 and 30 s; 5 s with no header or a bad one). The app says
@@ -254,9 +272,8 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
     Three rules (`importCue`): (1) a text with the key `import` is never dropped because it waited in the speech
     queue (`Cue.keep`; the queue drops other texts of priority 1 after 4 s): it tells the user what to do. (2)
     Import texts have the lowest place in the speech queue (#529): directions and hazards always come first. The
-    queue's order is: stairs now (priority 4); turns, the start of a route, "off the route" (3); hazards such as
-    stairs and obstacles, arrival, position lost (2); other cues of priority 1 (doors, a narrow passage, "Position
-    found"); then import texts (priority 1, `import` and `import:*` keys). A cue of priority 2 or more, and every
+    queue's order is: hazards (all of them, "Speech order" above, #537); turns, the start of a route, "off the
+    route" (3); arrival, position lost (2); other cues of priority 1 (doors, "Position found"); then import texts (priority 1, `import` and `import:*` keys). A cue of priority 2 or more, and every
     hazard cue (kind `warning`, also the narrow passage of priority 1), cuts an import text that is being said and
     is queued before the waiting import texts; any other cue is queued before the waiting import texts too. A cut
     import text with `Cue.keep` waits and is said again from its start after the cue that cut it. Import texts
@@ -471,6 +488,10 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
   `{"extra": {"code": "map_loading"}}` with `Retry-After: 2`, as the API does while the localizer loads a map. The
   test checks that the status line says "Loading the map…" and never "Error", that the next frame waits Retry-After,
   and that the app localizes after the load.
+- **A hazard cuts an answer** (`where_am_i`, #537): while the app says the answer to "Where am I?", the test command
+  `{"op": "cue", "kind": "warning", "priority": 2, "key": "ev:hazard:sim", "text": "..."}` gives the app's speech
+  queue a hazard cue (only in `PF_SIM` builds). The test checks, in the TTS log, that the answer is cut, the hazard
+  is said in full, and then the answer is said again in full; whisper hears them in this order.
 - **Pair a device** (`pair_device`, task #362): Settings > Devices > Pair a device through the accessibility tree; the
   test server has the device pairing API in memory (`DeviceStubs` in `sim_server.py`), and `POST /sim/pair` is the
   device camera that reads the code. The test checks the spoken guidance and a hint, "Found. Paired: Hall camera. It
