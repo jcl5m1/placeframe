@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from os import environ
 from time import perf_counter
@@ -23,7 +22,7 @@ from core.model_wrappers import RetrievalDim
 from core.tensor_types import TT
 from core.transform import Float3, Float4, Transform
 from PIL import Image as PILImage
-from numpy import array, asarray, float32, ndarray, sort, vstack
+from numpy import asarray, float32, vstack
 from pycolmap import AbsolutePoseEstimationOptions, RANSACOptions
 from pycolmap import Camera as ColmapCamera
 from pycolmap._core import Rigid3d, estimate_and_refine_absolute_pose, set_random_seed  # type: ignore  # noqa: PLC2701 — no public API
@@ -35,15 +34,10 @@ from .landmarks import FrameLandmarks, gate_result, unique_inlier_ids
 from core.calibration import CalibrationArtifact
 from .map import Map
 from .pose_gate import PoseGate
-from .pose_signals import MapGeometry, map_geometry, pose_signals, second_pose_signals, spread_signals
 from .torch_ops import amax, from_numpy, matmul, permute, stack, to, transpose
 
 DEVICE = "cuda" if cuda.is_available() else "cpu"
 POSE_GATE = PoseGate.from_environment()
-# "1": one log line "pose_signals {json}" for each frame that gets a pose from PnP, accepted or not, with every signal
-# of pose_signals.py and the pose. For offline studies of the gate; the second pose costs one more PnP.
-LOG_POSE_SIGNALS = environ.get("LOCALIZER_POSE_SIGNALS_LOG", "0") == "1"
-_map_geometry: dict[int, MapGeometry] = {}
 
 
 # Seeded each call so localization_evaluations cache rows keyed on pipeline_version are
@@ -174,8 +168,7 @@ def localize_image_against_reconstruction(
     # Collect 2D-3D correspondences
     query_keypoint_indices: list[int] = []
     point3d_indices: list[int] = []
-    source_images: list[int] = []
-    for source_image, image_id in enumerate(matched_image_ids):
+    for image_id in matched_image_ids:
         for database_image_keypoint_index, query_image_keypoint_index in zip(*match_indices[(str(image_id), "query")]):
             point2D = map.images[image_id].points2D[int(database_image_keypoint_index)]  # noqa: N806 — pycolmap CV notation
 
@@ -184,7 +177,6 @@ def localize_image_against_reconstruction(
 
             query_keypoint_indices.append(int(query_image_keypoint_index))
             point3d_indices.append(int(point2D.point3D_id))
-            source_images.append(source_image)
 
     # The frame's landmark record (task #352, landmarks.py); completed below, ids only for an accepted pose.
     landmarks = FrameLandmarks(
@@ -257,48 +249,7 @@ def localize_image_against_reconstruction(
 
     landmarks.n_inliers = metrics.num_inliers
     landmarks.confidence = float(metrics.confidence_loose)
-    rotation_cam_from_world = asarray(cam_from_world.rotation.matrix())
-    translation_cam_from_world = asarray(cam_from_world.translation)
-    retrieved_centres = vstack([map.images[image_id].projection_center() for image_id in matched_image_ids])
-    inlier_mask = asarray(pnp_result["inlier_mask"], dtype=bool).reshape(-1)
-
-    def second_pose(remaining_points2d: ndarray, remaining_points3d: ndarray):
-        return _second_pose(remaining_points2d, remaining_points3d, pycolmap_camera, estimation_options)
-
-    if LOG_POSE_SIGNALS:
-        signals = pose_signals(
-            points2d=points2D,
-            points3d=points3D,
-            point_ids=asarray(point3d_indices),
-            source_images=asarray(source_images),
-            inlier_mask=inlier_mask,
-            rotation=rotation_cam_from_world,
-            translation=translation_cam_from_world,
-            width=width,
-            height=height,
-            retrieved_centres=retrieved_centres,
-            similarity=sort(per_image_similarity.cpu().numpy())[::-1],
-            geometry=_geometry_of(map),
-            second_pose=second_pose,
-        )
-        print(
-            "pose_signals "
-            + json.dumps({
-                "n_matches": num_matches,
-                "n_correspondences": metrics.num_correspondences,
-                "n_inliers": metrics.num_inliers,
-                "inlier_ratio": metrics.inlier_ratio,
-                "reprojection_px": metrics.reprojection_error_median,
-                "coverage": metrics.inlier_coverage,
-                "confidence": float(metrics.confidence_loose),
-                **signals.values,
-                "centre": (-rotation_cam_from_world.T @ translation_cam_from_world).tolist(),
-                "quat_xyzw": Rotation.from_matrix(rotation_cam_from_world).as_quat().tolist(),
-            })
-        )
-    # "not >=": a confidence that is not a number does not pass (a NaN reprojection error gave a NaN confidence,
-    # and "NaN < min" is false: a pose of 13 inliers was accepted; task #468).
-    if not (metrics.confidence_loose >= calibration.loose_min and metrics.confidence_tight >= calibration.tight_min):
+    if metrics.confidence_loose < calibration.loose_min or metrics.confidence_tight < calibration.tight_min:
         raise LocalizationError(
             f"Confidence below gate: "
             f"loose={metrics.confidence_loose:.3f} (min {calibration.loose_min}), "
@@ -308,25 +259,16 @@ def localize_image_against_reconstruction(
 
     # Plausibility gate (LOCALIZER_POSE_GATE, pose_gate.py; off when unset): refuses a confident pose whose inliers
     # cover a small part of the image, or that lies far from every retrieved image with a low inlier ratio, the
-    # marks of a place mistaken for another (task #160); and a pose whose image fits a second place (task #468).
-    # The second pose costs one more PnP, so it is estimated only for a pose that passes the other rules.
+    # marks of a place mistaken for another (task #160).
     refusals: list[str] = []
     if POSE_GATE.active:
-        t = perf_counter()
         refusals = POSE_GATE.refusals(
             num_inliers=metrics.num_inliers,
             num_correspondences=metrics.num_correspondences,
             coverage=metrics.inlier_coverage,
-            camera_centre=-rotation_cam_from_world.T @ translation_cam_from_world,
-            retrieved_centres=retrieved_centres,
-            grid_cells=spread_signals(points2D[inlier_mask], width, height)["grid_cells"],
+            camera_centre=-cam_from_world.rotation.matrix().T @ asarray(cam_from_world.translation),
+            retrieved_centres=vstack([map.images[image_id].projection_center() for image_id in matched_image_ids]),
         )
-        if not refusals and POSE_GATE.needs_second_pose:
-            second = second_pose_signals(
-                points2D, points3D, inlier_mask, rotation_cam_from_world, translation_cam_from_world, second_pose
-            )
-            refusals = POSE_GATE.second_pose_refusals(second["second_ratio"], second["second_distance_m"])
-        timings["gate"] = perf_counter() - t
     landmarks.pose_gate = gate_result(POSE_GATE, refusals)
     if refusals:
         raise LocalizationError(
@@ -361,28 +303,3 @@ def match_with_oom_retry(pairs, keypoints, descriptors, sizes, batch_size: int, 
             torch.cuda.empty_cache()
             batch_size = max(1, batch_size // 4)
             print(f"localize: CUDA out of memory while matching {len(pairs)} pairs; again in batches of {batch_size}")
-
-
-def _geometry_of(map: Map) -> MapGeometry:
-    key = id(map)
-    if key not in _map_geometry:
-        images = [map.images[i] for i in map.ordered_image_ids]
-        poses = [im.cam_from_world() if callable(im.cam_from_world) else im.cam_from_world for im in images]
-        _map_geometry[key] = map_geometry(
-            array([asarray(p.rotation.matrix()) for p in poses]), array([im.projection_center() for im in images])
-        )
-    return _map_geometry[key]
-
-
-def forget_map_geometry(key: int) -> None:
-    _map_geometry.pop(key, None)
-
-
-def _second_pose(
-    points2d: ndarray, points3d: ndarray, camera: ColmapCamera, options: AbsolutePoseEstimationOptions
-) -> tuple[ndarray, ndarray, ndarray] | None:
-    result = cast(dict[str, Any] | None, estimate_and_refine_absolute_pose(points2d, points3d, camera, options))
-    if result is None:
-        return None
-    pose = cast(Rigid3d, result["cam_from_world"])
-    return asarray(pose.rotation.matrix()), asarray(pose.translation), asarray(result["inlier_mask"], dtype=bool)

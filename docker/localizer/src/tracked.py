@@ -192,9 +192,7 @@ def candidate_landmarks(
     group: list[int],
 ) -> FrameLandmarks:
     """The candidate's landmark record (task #352, landmarks.py), with what the #160 gate would decide for it (the
-    tracker does not refuse a candidate with the gate). Only the #160 rules and the weak-evidence limits on ratio
-    and coverage: the grid-cell and two-places rules of #468 are not computed for a candidate. main.py sets the
-    reconstruction and pose_accepted."""
+    tracker does not refuse a candidate with the gate). main.py sets the reconstruction and pose_accepted."""
     gate = localize.POSE_GATE
     refusals = (
         gate.refusals(
@@ -300,6 +298,5 @@ def forget_map(key: int) -> None:
     is freed, so a later map with the same id() does not get its features)."""
     _gpu_descriptors.pop(key, None)
     _geometry.pop(key, None)
-    localize.forget_map_geometry(key)
     with _feature_lock:
         _feature_cache.pop(key, None)
