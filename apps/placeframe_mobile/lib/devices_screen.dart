@@ -15,6 +15,10 @@ import 'sim.dart';
 // label and hint and is at least 88 dp high; the app's voice says each state change (also with TalkBack off).
 
 // What the screens need from the app; tests give fakes.
+// The explanation at the top of Linked Devices (user 12-07).
+const linkedDevicesIntro = 'Link a standalone device, such as a camera board, so it can localize with Placeframe '
+    'using your login account. This is not for Insta360 cameras: import their recordings from Settings.';
+
 class DevicesEnv {
   DevicesEnv({
     required this.api,
@@ -238,9 +242,11 @@ class _DevicesScreenState extends State<DevicesScreen> {
     final now = (widget.now ?? DateTime.now)();
     final text = Theme.of(context).textTheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Devices')),
+      appBar: AppBar(title: const Text('Linked Devices')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        _button(context, 'Pair a device',
+        Text(linkedDevicesIntro, key: const Key('linked-intro'), style: text.bodyLarge),
+        const SizedBox(height: 16),
+        _button(context, 'Link a Device',
             key: const Key('pair'),
             primary: true,
             icon: Icons.qr_code_2,
@@ -254,7 +260,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
         ] else if (devices == null)
           const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
         else if (devices.isEmpty)
-          Padding(padding: const EdgeInsets.all(16), child: Text('No paired devices', style: text.titleLarge))
+          Padding(padding: const EdgeInsets.all(16), child: Text('No linked devices', style: text.titleLarge))
         else
           for (final d in devices) _deviceCard(context, d, now),
       ]),
@@ -376,7 +382,7 @@ class _PairDeviceScreenState extends State<PairDeviceScreen> {
     final text = Theme.of(context).textTheme;
     final p = c.pairing;
     return Scaffold(
-      appBar: AppBar(title: const Text('Pair a device')),
+      appBar: AppBar(title: const Text('Link a Device')),
       body: SafeArea(
         child: ListView(padding: const EdgeInsets.all(16), children: [
           if (c.state == PairState.waiting && p != null) ...[

@@ -23,7 +23,7 @@ class VoiceCommand {
   static const helpText = 'You can say: Where am I. Take me to the kitchen, or to one of your points. '
       'Stop directions. Repeat. Add a point, and then its name. List points. Delete a point. '
       'Rename a room or a point, for example: rename bedroom 2 to office. '
-      'Pair a device. Import from camera. Import status. Or say feedback, and then what to report. The buttons below the microphone do the same.';
+      'Link a device. Import from camera. Import status. Or say feedback, and then what to report. The buttons below the microphone do the same.';
   static const notUnderstoodHint = 'Say help to hear what you can say.';
   static String notUnderstood(String phrase) =>
       phrase.isEmpty ? 'I did not understand. $notUnderstoodHint' : 'I did not understand: $phrase. $notUnderstoodHint';
@@ -201,7 +201,7 @@ class VoiceCommands {
         await rename(context, c.text, c.newName);
       case VoiceCommandKind.pairDevice:
         final open = pairDevice;
-        if (open == null) return _say('Pairing is not available here. Open Settings, then Devices.');
+        if (open == null) return _say('Pairing is not available here. Open Settings, then Linked Devices.');
         open(context);
       case VoiceCommandKind.importFromCamera:
         final open = importFromCamera;

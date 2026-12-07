@@ -157,7 +157,7 @@ String spokenCode(String code) {
 // "connect a new device", "devices".
 final _pairCommand = RegExp(r"^(?:(?:please|ok|okay|hey)\s+)?(?:"
     r"(?:pair|add|connect|link|set\s+up)\s+(?:a\s+|an\s+|my\s+|the\s+|new\s+|a\s+new\s+)?(?:device|camera|board|sensor)s?|"
-    r"(?:pair|pairing)|(?:open\s+|show\s+(?:me\s+)?)?(?:my\s+)?(?:paired\s+)?devices"
+    r"(?:pair|pairing)|(?:open\s+|show\s+(?:me\s+)?)?(?:my\s+)?(?:paired\s+|linked\s+)?devices"
     r")(?:\s+please)?\s*$");
 bool isPairCommand(String phrase) =>
     _pairCommand.hasMatch(phrase.trim().toLowerCase().replaceAll(RegExp(r'[.!?,]+'), '').replaceAll(RegExp(r'\s+'), ' '));

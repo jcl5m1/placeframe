@@ -199,7 +199,7 @@ void main() {
   });
 
   test('the voice command "pair a device"', () {
-    for (final s in ['pair a device', 'Pair a device.', 'please pair my camera', 'add a new device', 'connect a device',
+    for (final s in ['pair a device', 'link a device', 'linked devices', 'Pair a device.', 'please pair my camera', 'add a new device', 'connect a device',
       'devices', 'open devices', 'show me my paired devices', 'pairing', 'set up a board']) {
       expect(isPairCommand(s), isTrue, reason: s);
     }
@@ -210,6 +210,6 @@ void main() {
     expect(VoiceCommand.parse('add a device').kind, VoiceCommandKind.pairDevice);
     expect(VoiceCommand.parse('add a point').kind, VoiceCommandKind.addPoint);
     expect(VoiceCommand.parse('add a point called front door').kind, VoiceCommandKind.addPoint);
-    expect(VoiceCommand.helpText, contains('Pair a device'));
+    expect(VoiceCommand.helpText, contains('Link a device'));
   });
 }

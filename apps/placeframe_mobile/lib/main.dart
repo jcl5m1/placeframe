@@ -847,7 +847,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         FilledButton.icon(
             style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(88)),
             icon: const Icon(Icons.devices_other),
-            label: const Text('Devices'),
+            label: const Text('Linked Devices'),
             onPressed: () => Navigator.of(context)
                 .push(MaterialPageRoute<void>(builder: (_) => DevicesScreen(env: DevicesEnv.of(widget.session!))))),
         const SizedBox(height: 12),
