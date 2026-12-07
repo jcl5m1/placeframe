@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     r2_read_access_key: str | None = None
     r2_read_secret_key: str | None = None
     r2_read_buckets: str = "dev-reconstructions=pf-maps,dev-captures=pf-captures"
+    # Writes and deletes to R2 first, MinIO as a mirror (stores.py R2FirstStore).
+    r2_write: bool = False
 
     localizer_container_url: AnyHttpUrl = Field()
     loki_url: AnyHttpUrl = Field()
