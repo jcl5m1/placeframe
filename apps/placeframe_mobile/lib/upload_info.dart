@@ -241,8 +241,12 @@ class _NoGpsSheetState extends State<NoGpsSheet> {
             if (!_stopped) ExcludeSemantics(child: Text('Closes in $_left s', style: theme.textTheme.titleMedium)),
           ],
           const SizedBox(height: 12),
+          // The key keeps the field (its focus and the keyboard's connection) when the first character stops the timer
+          // and the countdown line above goes away: without it the list makes a new field and the rest of the typed
+          // text is lost.
           for (final (i, r) in widget.rows.indexed)
             Padding(
+                key: ValueKey('note-row-${r.id}'),
                 padding: const EdgeInsets.only(bottom: 12),
                 child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: 88),
