@@ -1,3 +1,6 @@
+// Licence: the Insta360 Camera SDK is proprietary software of Arashi Vision Inc. (Insta360) under the "End User
+// License Agreement for Insta360 SDK". It is not part of this repository, and the Apache-2.0 licence of this
+// repository does not cover it. Do not copy SDK files, SDK documents or demo code into this repository.
 // The Insta360 Camera SDK as one Gradle module: the SDK dependency from Insta360's Maven repository, the
 // activation keys as BuildConfig fields, the R8 rules and the manifest entries of the Wi-Fi import. The module has
 // no SDK files and no keys in git: settings.gradle.kts includes it only when the SDK folder is on this computer.

@@ -30,6 +30,8 @@ import org.outernet.placeframe.placeframe_mobile.transfer.SdkCameraInfo
 import org.outernet.placeframe.placeframe_mobile.transfer.SdkFailure
 import org.outernet.placeframe.placeframe_mobile.transfer.SdkKind
 
+// The Insta360 SDK itself is proprietary (Arashi Vision Inc.) and is not covered by this repository's licence
+// (see insta360sdk/build.gradle.kts). This file is our own code that calls the SDK's API.
 // The Insta360 Camera SDK V2 behind the app's Insta360Sdk interface: each SDK call with a callback becomes a
 // blocking call with a time limit. Compiled only in a build with the SDK (Gradle module :insta360sdk). Insta360Sdks
 // makes it by its class name, so the app's other code never names an SDK class.
