@@ -18,6 +18,7 @@ class MainActivity : FlutterActivity() {
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         // The recording upload queue, the upload job and the token store (transfer/).
         transfer = TransferPlugin(this, messenger)
+        Links.register(this, messenger) // the Terms and Privacy links (lib/consent.dart)
         EventChannel(messenger, "placeframe/ar/frames").setStreamHandler(ar)
         val v = Voice(this)
         voice = v

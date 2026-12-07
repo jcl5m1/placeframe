@@ -460,11 +460,23 @@ class NavigationController extends ChangeNotifier {
     return out;
   }
 
+  // Before directions start (the app sets it): false = do not start.
+  Future<bool> Function()? beforeDirections;
+
   // Starts directions to [target] from the current position.
   // [resumed]: the destination was asked for before the position was known, and is started now (user request 11-29).
   Future<void> go(Destination target, {bool resumed = false}) async {
     final h = here, id = mapId, p = plan;
     if (id == null || p == null) return;
+    // The navigation safety confirmation (lib/consent.dart): one time each day, before the first directions. A
+    // destination that waited for the position was confirmed when it was asked for.
+    final confirm = beforeDirections;
+    if (!resumed && confirm != null && !await confirm()) {
+      suggestions = const [];
+      Sim.event({'ev': 'directions_refused', 'label': target.label});
+      notifyListeners();
+      return;
+    }
     suggestions = const [];
     if (h == null || !(engine?.certain ?? false)) {
       // Remembered: the directions start by themselves when the position is found; a newer request cancels it.
