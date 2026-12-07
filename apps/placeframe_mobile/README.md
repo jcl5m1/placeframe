@@ -214,13 +214,48 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
     count after the last of them. "Map ready: <name>." is said one time for each map, not for each recording of
     the map: further recordings of the same map that become ready are not said, until no recording is copied,
     uploaded or built any more.
-  - **Settings > Uploads**: the list with the state of each recording, the progress, and **Pause**, **Resume**,
-    **Try now**, **Retry**, **Cancel** and **Remove**. Each row is one sentence for TalkBack, each button names its
-    recording and is at least 88 dp high. The app's voice says results and problems (cue key `import`); a wait
-    for Wi-Fi or for the server is a normal state and is not said; progress at 25, 50 and 75 percent and button
-    confirmations only with Verbose speech.
+  - **Settings > Uploads** (also called **Import status**): the list with the state of each recording, the
+    progress, and **Pause**, **Resume**, **Try now**, **Retry**, **Cancel** and **Remove**. Each row is one
+    sentence for TalkBack, each button names its recording and is at least 88 dp high. The app's voice says
+    results and problems (cue key `import`); a wait for Wi-Fi or for the server is a normal state and is not said;
+    progress at 25, 50 and 75 percent and button confirmations only with Verbose speech.
+  - **The map of each row** (#545): a line "Map: ..." under the state. It is the server's sentence (`match.text`
+    of `GET /uploads`) when the job has one; else the map name of the server; else what the app sent ("the
+    server picks it by GPS after the upload", the chosen map, or "a new map"). The row's TalkBack sentence has
+    the line too. **Change…** (label "Change the map of VID_1.insv") is there until the server's job starts. It
+    opens a screen with **Pick the map by GPS**, **Choose a map** (the map list, with **Name for the updated
+    map** and **Make the updated map the active one**) and **Create a new map** (a name and a folder), and
+    **Save**. The app keeps the choice in the row; when the upload has an id on the server, it also sends the
+    choice with `POST /uploads/{id}/info` (`UploadClient.info`). When the server answers that it is too late
+    (`not_applied`: the job started), the row keeps the old target, and the app shows and says the server's
+    reason. The upload never waits for this.
+  - **Recordings without GPS** (#545): `match.gps` is `none` (the server knows it when the job starts). Import
+    status and the Import screen open one full-screen window for all such rows that were not asked yet: the title
+    "Where was this recording made?" (or "Where were these 3 recordings made?"), the text of the web page ("This
+    recording has no GPS. If you know the place, describe it: an address, a building, a floor, a room. A
+    description of the place raises the chance that you get credit for this upload. You can leave it empty: the
+    upload goes on in each case."), one text field for each recording (labelled with its time and file name, at
+    most 500 characters), **Save**, **Skip**, **Keep this open**, and with two or more rows **Use the first text
+    for all**. The window closes by itself after 30 seconds when the user enters nothing; the timer stops for good
+    at the first sign of input (a character, a tap in a field, **Keep this open**). When it opens, the app's
+    voice says "This recording has no GPS. Type where you made it, or choose Skip. This window closes after 30
+    seconds if you enter nothing.", and TalkBack announces the limit. At 10 seconds left TalkBack announces "This
+    window closes in 10 seconds. Type, or choose Keep this open, to stop the timer." **Save** sends each text as
+    `location_note` (`POST /uploads/{id}/info`; a row with no upload id yet keeps it and sends it with `POST
+    /uploads`). After the window, each such row has **Add a location note…** (or **Change the location note…**),
+    which opens the same window with no timer. A note is a hint only; the server never refuses an upload because of it.
+  - **A map of another user near the recording** (#545, the server's `shared_candidate`): the server never adds
+    a recording to another user's map by itself, because a recording can be of a private home. After the upload
+    the row shows, as information: "A map of another user is near: “Library” by bob, 120 m away." and the button
+    **Add to that map too…**. It asks first: "Add the recording to “Library” too? The recording is uploaded again
+    and goes into the map of bob. bob gets its pictures. Do this only if the place is not private." Only after
+    **Add** does the app make a new row for the same recording with `"map_id": "<candidate>"` and
+    `"allow_shared": true` (a second upload and a second job, as the server's API says). The new row uses the copy
+    on the phone when it is still there (it takes the file over), else it copies the recording from the camera
+    again at the next connection. Without a copy and without a camera address the app says that the recording must
+    be imported again.
   - **Debug builds**: **Add a local file to the queue** on the Uploads screen opens Android's file picker, copies
-    the picked `.insv` into the app's storage and adds it to the queue, to a new map or to the map in use.
+    the picked `.insv` into the app's storage and adds it to the queue with `"map_id": "gps"`, with no question.
   - **For the camera import** (later work items): a source copies a recording into
     `noBackupFilesDir/imports/` and calls the channel method `enqueue` (or adds a row in the state `copied` with
     `TransferDb.insert`). The queue owns the file from then on.
@@ -245,11 +280,17 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
     server the rows say "server state not known". New recordings of 30 seconds or longer are selected; a shorter
     one is not, and the user can select it. When the camera gives no duration, the app shows an estimate from
     the size ("about 12 minutes").
-  - **Where the recordings go** (the choices of the web upload page): **Choose a map myself** (the default is the
-    map in use) with **Name for the updated map** and **Make the updated map the active one** (on); or **Create a
-    new map** with a name and a folder. **Pick the map by GPS** is shown but not active: the server cannot do it
-    for an app upload yet (#517). When it can, `ImportEnv.gpsTarget` makes it the default. **Upload on**: Wi-Fi
-    only (default), or Wi-Fi and mobile data. **Keep the copies on this phone after the upload** (off).
+  - **No map question** (#545, as the web upload page of #541): the import asks nothing about the map. Each
+    recording is sent with `"map_id": "gps"`: when its job starts, the server picks the user's own active map
+    nearest to the recording's GPS (within 500 m), else a new map; a recording without GPS goes by the server's
+    time rule. The list step has one line instead of a choice: "Map: the server picks it from the GPS of each
+    recording. You can change it in Import status." The name, the folder and **Make the updated map the active
+    one** are in **Change…** of Import status (below). **Upload on**: Wi-Fi only (default), or Wi-Fi and mobile
+    data. **Keep the copies on this phone after the upload** (off).
+  - **The folder permission** (#545, point 5): the cable source asks Android's folder picker for read access
+    only, because the app never deletes on the camera (see `CameraSource` below). When a delete on the camera is
+    built, the same picker must ask for read and write at once (`FLAG_GRANT_WRITE_URI_PERMISSION` with the read
+    flag, both persisted), so that the user sees one permission step, as on the web page.
   - **Start import** (phase A): the chosen recordings become queue rows in the state `selected`, oldest first, and
     `CopyService` (a foreground service of type `connectedDevice`, with a progress notification) copies them one
     file at a time to `noBackupFilesDir/imports/<id>_<name>.part`. A complete copy is checked (the size of the
@@ -381,7 +422,8 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
 | `lib/import_speech.dart` | All spoken texts of Import from camera (`ImportText`), the app's voice for the queue, and the sign-in line |
 | `lib/camera_import.dart` | Import from camera: the list's rules, the camera channel calls, the screen |
 | `lib/uploads_screen.dart` | Settings > Uploads |
-| `android/.../transfer/` | The upload queue (`TransferDb`), the upload (`Uploader`, `UploadClient`, `UploadJobService`), the token store (`TokenStore`), the job state poll (`JobPoller`), the channel (`TransferPlugin`) |
+| `lib/upload_info.dart` | Import status: the map line, Change…, the window for recordings without GPS, the map of another user |
+| `android/.../transfer/` | The upload queue (`TransferDb`), the upload (`Uploader`, `UploadClient`, `UploadJobService`), the token store (`TokenStore`), the job state poll (`JobPoller`), late information and the map of another user (`UploadInfo`), the channel (`TransferPlugin`) |
 | `lib/issue_report.dart` | Report an issue (top bar button, Settings): text, screenshot of the app, screen, map, version, device, last log lines and errors → `<map-updater>/issues` (`source` app or voice) |
 | `android/.../ArFrameStreamer.kt` | ARCore session without a view (offscreen EGL), CPU image → JPEG |
 | `ios/Runner/AppDelegate.swift` | `ArFramesPlugin`: ARKit session without a view, captured image → JPEG |
@@ -579,6 +621,11 @@ cd android && JAVA_HOME=~/sdk/jdk ANDROID_HOME=~/sdk/android ./gradlew :app:test
 The Kotlin tests (`android/app/src/test`) use Robolectric for SQLite and OkHttp's MockWebServer with a fake map
 updater that follows the real protocol (`FakeMapper.kt`), and a fake camera with faults (`MockCamera.kt`: a drop in
 the middle of a file, a slow link, a stall, no `Range`, camera gone) for the copy from the camera (`CopierTest.kt`).
+
+**Copy log** (#533): `Copier` writes one `PFTransfer` warning for each file at its end, with its speed ("copy
+VID_1.insv (saf): 5.8 GB in 412 s, 14.1 MB/s, 1 I/O error, 0 restarts, copied"), and one for each I/O error of
+the camera's stream ("copy VID_1.insv (saf): I/O error at 2.1 GB, try 1: EIO"). A cable that drops shows in
+`adb logcat -s PFTransfer` without a debugger.
 
 ## Status
 
