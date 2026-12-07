@@ -563,6 +563,16 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
   step). **Storage:** the app keeps 2 GB free, and the Play Store of the emulator fills the 6 GB data partition
   with updates of Google apps (0.8 GB free on 12-05: the app refused each copy). `run_all.py` removes the
   updates of the Google apps that no test uses when less than 2.4 GB are free (`make_space`).
+- **Import without questions** (#545, in the three tests above): the recordings go with `"map_id": "gps"` and
+  there is no map question. `upload_queue` sends a location note with the channel method `info` and checks that
+  the job poll keeps the server's `match` and `shared_candidate` in the row (`server_json`). `import_fake_camera`
+  gives one upload a `match` with `"gps": "none"` and another a `shared_candidate` (test control `job`), opens
+  Settings > Uploads, checks the spoken line, types into the window (`adb shell input text`), waits past 30 s
+  (the timer stopped), saves (the server has the note), sends **Change…** > **Create a new map** (the server's
+  `infos`), and checks that the other user's map is shown with its button and that no upload has
+  `allow_shared`. `import_folder` checks that the window closes by itself after 30 s when nothing is typed, and
+  that the row then offers **Add a location note…**. The test server's `POST /uploads/{id}/info` follows the
+  rules of the real one (the note always, the map fields until the job runs).
 - **System log**: each run also writes `logcat_system.txt` (the upload code's tag `PFTransfer`, Android's job
   scheduler, process starts and ends, networks, and warnings of all tags), next to `logcat.txt` (the app's lines).
 - **Release smoke test** (`release_smoke`, work item #512; the last test of a full run, or `--only release_smoke`):
