@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from io import BytesIO
 from struct import pack
-from typing import TYPE_CHECKING, Annotated, Optional, cast
+from typing import TYPE_CHECKING, Annotated, Any, Optional, cast
 from uuid import UUID
 
 if TYPE_CHECKING:
@@ -24,7 +24,7 @@ from datamodels.public_dtos import (
     reconstruction_to_dto,
 )
 from datamodels.public_tables import CaptureSession, LocalizationMap, Reconstruction, ReconstructionStatus
-from litestar import Router, delete, get, post, put
+from litestar import Request, Router, delete, get, post, put
 from litestar.di import Provide
 from litestar.exceptions import ClientException, HTTPException, NotFoundException
 from litestar.params import KwargDefinition, Parameter
@@ -36,6 +36,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_session
+from ..object_reads import bytes_response, object_stream, read_object
 from ..settings import get_settings
 
 settings = get_settings()
@@ -216,6 +217,7 @@ async def retry_reconstruction(session: AsyncSession, id: UUID) -> Reconstructio
 
 @get("/{id:uuid}/points", media_type="application/octet-stream")
 async def get_reconstruction_points(
+    request: Request[Any, Any, Any],
     session: AsyncSession,
     id: UUID,
     axis_convention: Annotated[AxisConvention, Parameter(description="List of Ids to delete")],
@@ -224,10 +226,7 @@ async def get_reconstruction_points(
     if not row:
         raise NotFoundException(f"Reconstruction with id {id} not found")
 
-    # Load point cloud from S3
-    npz_bytes = s3_client.get_object(Bucket=settings.reconstructions_bucket, Key=f"{row.id}/sfm_model/points3D.npz")[
-        "Body"
-    ].read()
+    npz_bytes = read_object(s3_client, settings.reconstructions_bucket, f"{row.id}/sfm_model/points3D.npz", "points")
 
     # Extract positions and colors
     with load(BytesIO(npz_bytes)) as npz:
@@ -238,24 +237,21 @@ async def get_reconstruction_points(
     if axis_convention == AxisConvention.UNITY:
         point_cloud_positions = change_basis_unity_from_opencv_points(point_cloud_positions)
 
-    # Serialize and return point cloud as binary stream
     return cast(
         bytes,
-        Stream(
-            BytesIO(
-                (
-                    pack("<I", int(point_cloud_positions.shape[0]))
-                    + ascontiguousarray(point_cloud_positions, dtype=float32).astype("<f4", copy=False).tobytes()
-                    + ascontiguousarray(point_cloud_colors, dtype=uint8).tobytes()
-                )
-            ),
-            media_type="application/octet-stream",
+        bytes_response(
+            request,
+            pack("<I", int(point_cloud_positions.shape[0]))
+            + ascontiguousarray(point_cloud_positions, dtype=float32).astype("<f4", copy=False).tobytes()
+            + ascontiguousarray(point_cloud_colors, dtype=uint8).tobytes(),
+            "application/octet-stream",
         ),
     )
 
 
 @get("/{id:uuid}/frame_poses", media_type="application/octet-stream")
 async def get_reconstruction_frame_poses(
+    request: Request[Any, Any, Any],
     session: AsyncSession,
     id: UUID,
     axis_convention: Annotated[AxisConvention, Parameter(description="Axis convention for returned poses")],
@@ -264,10 +260,9 @@ async def get_reconstruction_frame_poses(
     if not row:
         raise NotFoundException(f"Reconstruction with id {id} not found")
 
-    # Load frame poses from S3
-    npz_bytes = s3_client.get_object(Bucket=settings.reconstructions_bucket, Key=f"{row.id}/sfm_model/frame_poses.npz")[
-        "Body"
-    ].read()
+    npz_bytes = read_object(
+        s3_client, settings.reconstructions_bucket, f"{row.id}/sfm_model/frame_poses.npz", "frame poses"
+    )
 
     # Extract positions and orientations
     with load(BytesIO(npz_bytes)) as npz:
@@ -278,16 +273,14 @@ async def get_reconstruction_frame_poses(
     if axis_convention == AxisConvention.UNITY:
         frame_positions, frame_orientations = change_basis_unity_from_opencv_poses(frame_positions, frame_orientations)
 
-    # Serialize and return frame poses as binary stream
     return cast(
         bytes,
-        Stream(
-            BytesIO(
-                pack("<I", int(frame_positions.shape[0]))
-                + ascontiguousarray(frame_positions, dtype=float32).astype("<f4", copy=False).tobytes()
-                + ascontiguousarray(frame_orientations, dtype=float32).astype("<f4", copy=False).tobytes()
-            ),
-            media_type="application/octet-stream",
+        bytes_response(
+            request,
+            pack("<I", int(frame_positions.shape[0]))
+            + ascontiguousarray(frame_positions, dtype=float32).astype("<f4", copy=False).tobytes()
+            + ascontiguousarray(frame_orientations, dtype=float32).astype("<f4", copy=False).tobytes(),
+            "application/octet-stream",
         ),
     )
 
@@ -306,22 +299,18 @@ MAP_BUNDLE_FORMAT = "placeframe.map_bundle/1"
     content_encoding="binary",
     content_media_type="application/zstd",
 )
-async def get_reconstruction_map_bundle(session: AsyncSession, id: UUID) -> Stream:
+async def get_reconstruction_map_bundle(request: Request[Any, Any, Any], session: AsyncSession, id: UUID) -> Stream:
     row = await session.get(Reconstruction, id)
     if not row:
         raise NotFoundException(f"Reconstruction with id {id} not found")
-    try:
-        obj = s3_client.get_object(Bucket=settings.reconstructions_bucket, Key=f"{row.id}/{MAP_BUNDLE_KEY}")
-    except s3_client.exceptions.NoSuchKey as e:
-        raise NotFoundException(f"Reconstruction {id} has no download bundle yet") from e
-    return Stream(
-        obj["Body"].iter_chunks(chunk_size=1024 * 1024),
-        media_type="application/zstd",
-        headers={
-            "Content-Length": str(obj["ContentLength"]),
-            "Content-Disposition": f'attachment; filename="{id}.map.tar.zst"',
-            "X-Map-Format": MAP_BUNDLE_FORMAT,
-        },
+    return object_stream(
+        request,
+        s3_client,
+        settings.reconstructions_bucket,
+        f"{row.id}/{MAP_BUNDLE_KEY}",
+        NotFoundException(f"Reconstruction {id} has no download bundle yet"),
+        "application/zstd",
+        {"Content-Disposition": f'attachment; filename="{id}.map.tar.zst"', "X-Map-Format": MAP_BUNDLE_FORMAT},
     )
 
 
