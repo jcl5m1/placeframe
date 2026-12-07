@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     minio_endpoint_url: AnyHttpUrl | None = None
     minio_access_key: str | None = None
     minio_secret_key: str | None = None
+    # Object reads from Cloudflare R2 first (stores.py); empty: only MinIO.
+    r2_read_endpoint_url: AnyHttpUrl | None = None
+    r2_read_access_key: str | None = None
+    r2_read_secret_key: str | None = None
+    r2_read_buckets: str = "dev-reconstructions=pf-maps,dev-captures=pf-captures"
 
     localizer_container_url: AnyHttpUrl = Field()
     loki_url: AnyHttpUrl = Field()

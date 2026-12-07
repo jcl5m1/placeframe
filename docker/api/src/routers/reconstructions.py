@@ -8,7 +8,6 @@ from uuid import UUID
 if TYPE_CHECKING:
     from mypy_boto3_s3.type_defs import ObjectIdentifierTypeDef
 
-from common.boto_clients import create_s3_client
 from core.axis_convention import (
     AxisConvention,
     change_basis_unity_from_opencv_points,
@@ -38,16 +37,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..database import get_session
 from ..object_reads import bytes_response, object_stream, read_object
 from ..settings import get_settings
+from ..stores import create_store_client
 
 settings = get_settings()
 BUCKET = "dev-reconstructions"
 
 
-s3_client = create_s3_client(
-    minio_endpoint_url=settings.minio_endpoint_url,
-    minio_access_key=settings.minio_access_key,
-    minio_secret_key=settings.minio_secret_key,
-)
+s3_client = create_store_client()
 
 
 class ReconstructionCreateWithOptions(BaseModel):
