@@ -2,7 +2,18 @@ import datetime
 import enum
 import uuid
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKeyConstraint, Index, PrimaryKeyConstraint, Uuid, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Enum,
+    ForeignKeyConstraint,
+    Index,
+    PrimaryKeyConstraint,
+    Text,
+    Uuid,
+    text,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -63,3 +74,25 @@ class Membership(Base):
 
     tenant: Mapped["Tenant"] = relationship("Tenant", back_populates="memberships")
     user: Mapped["User"] = relationship("User", back_populates="memberships")
+
+
+class UserAgeSignal(User):
+    __tablename__ = "user_age_signals"
+    __table_args__ = (
+        CheckConstraint(
+            "category = ANY (ARRAY['adult'::text, 'minor'::text, 'unknown'::text])",
+            name="user_age_signals_category_check",
+        ),
+        CheckConstraint(
+            "source = ANY (ARRAY['google_play_age_signals'::text, 'apple_declared_age_range'::text, 'admin'::text])",
+            name="user_age_signals_source_check",
+        ),
+        ForeignKeyConstraint(["user_id"], ["auth.users.id"], ondelete="CASCADE", name="user_age_signals_user_id_fkey"),
+        PrimaryKeyConstraint("user_id", name="user_age_signals_pkey"),
+        {"schema": "auth"},
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    recorded_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text("now()"))
+    category: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(Text, nullable=False)
