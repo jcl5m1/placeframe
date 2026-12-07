@@ -128,7 +128,7 @@ class UploadInfoTest {
     }
 
     @Test
-    fun `too late for the map: the server's reason comes back, and the row keeps its old target but the note`() {
+    fun `too late for the map, the server's reason comes back, and the row keeps its old target but the note`() {
         val id = add()
         upload()
         mapper.uploads["u1"]!!.jobState = "running"
@@ -173,7 +173,7 @@ class UploadInfoTest {
     }
 
     @Test
-    fun `another user's map: a new row with allow_shared takes the kept copy`() {
+    fun `another user's map, a new row with allow_shared takes the kept copy`() {
         val id = add(keep = true)
         upload()
         val path = row(id).localPath!!
@@ -194,7 +194,7 @@ class UploadInfoTest {
     }
 
     @Test
-    fun `another user's map without a copy: from the camera again, else refused`() {
+    fun `another user's map without a copy, from the camera again, else refused`() {
         val cam = add(camera = "content://drive/VID_1.insv")
         upload()
         val (newId, camera) = info().addToShared(cam, "m9")
