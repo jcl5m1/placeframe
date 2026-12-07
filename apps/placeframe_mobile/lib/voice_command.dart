@@ -350,7 +350,7 @@ class VoiceCommands {
         'calls': [for (final x in reply?.calls ?? const <ToolCall>[]) x.toJson()],
         'validation': v.problem ?? 'ok', 'error': error,
         'rules': [for (final a in actions) '${a.runtimeType}:${a.call.name}'],
-        'ms': sw.elapsedMilliseconds, 'fallback': fallbackUsed});
+        'ms': sw.elapsedMilliseconds, 'fallback': fallbackUsed, if (reply != null && reply.info.isNotEmpty) 'info': reply.info});
     if (!context.mounted) return;
     if (fallbackUsed) return _runRules(context, c, said);
     for (final a in actions) {
@@ -507,8 +507,9 @@ class VoiceCommands {
   void _say(String text) => nav.speaker.say(Cue(nav.speaker.now, CueKind.info, text, priority: 3));
 }
 
-// The one-time notice before the first spoken request that goes to the cloud (recommended to the user, not
-// decided: [enabled] switches it off). Said once on this phone; Config keeps that it was said.
+// The one-time notice before the first spoken request that goes to the cloud (the user's decision N of 2026-12-07:
+// 'notice'). Said once for each install: Config.voiceNoticeGiven keeps that it was said. A request to the model on
+// the phone or to the string matcher leaves the phone with nothing, so it never says the notice.
 class VoiceNotice {
   VoiceNotice({required this.given, required this.setGiven, this.enabled = true});
   final bool Function() given;

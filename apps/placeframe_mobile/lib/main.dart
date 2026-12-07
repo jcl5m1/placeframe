@@ -43,6 +43,7 @@ import 'uploads_screen.dart';
 import 'voice_cloud.dart';
 import 'voice_command.dart';
 import 'voice_llm.dart';
+import 'voice_model_settings.dart';
 import 'walk_replay.dart';
 
 VoiceAssets? voiceAssets;
@@ -91,6 +92,13 @@ Future<void> main() async {
     debugPrint('PF: voice assets not loaded: $e'); // then the string matcher only
   }
   final api = PlaceframeApi(config, auth);
+  // The optional voice model on the phone (#573): its state, a download that waits for Wi-Fi, the adb test runner.
+  // Nothing loads here; the Localize tab loads the model when the user has it.
+  unawaited(VoiceLocal.start(config: config, assets: voiceAssets, headers: api.authHeaders)
+      .catchError((Object e) {
+    debugPrint('PF: voice model not available: $e');
+    return null;
+  }));
   // The consent confirmations (lib/consent.dart): kept on the phone, and sent to the server for the audit. Emulator
   // test builds (PF_SIM) leave them out, so the scripted tests are not stopped by a dialog; PF_SIM_CONSENT=true keeps
   // them in.
@@ -279,7 +287,7 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
       importStatus: ImportQueue.instance == null ? null : (context) => openImportStatus(context, widget.session),
       currentMap: () => widget.session.maps.where((m) => m.id == widget.session.nav.mapId).firstOrNull,
       // Voice understanding (#562, #566): the cloud model through the map-updater by default; Settings can turn it
-      // off. The on-device model (#573) is the fallback when it is built.
+      // off. The on-device model (#573, optional) answers offline and when the cloud does not answer.
       assets: voiceAssets,
       policy: () => VoicePolicy.parse(widget.session.config.voiceUnderstanding),
       backend: CloudBackend(
@@ -288,10 +296,17 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
             return base.isEmpty ? null : Uri.parse('$base/voice/route');
           },
           headers: widget.session.api.authHeaders),
+      fallback: VoiceLocal.instance?.backend,
       notice: VoiceNotice(
           given: () => widget.session.config.voiceNoticeGiven,
           setGiven: () => widget.session.config.voiceNoticeGiven = true,
           enabled: voiceNoticeOn && !Sim.enabled));
+
+  @override
+  void initState() {
+    super.initState();
+    VoiceLocal.instance?.tabOpened(); // load the voice model on the phone in the background, when the user has it
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -999,25 +1014,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'and errors. On: it also says each tracking change and how sure it is, "On route" while you walk, each work '
             'item step, and confirmations of buttons.'),
       ),
-      // Voice understanding (#562, #566): how the microphone button understands free speech.
+      // Voice understanding (#562, #566, #573): how the microphone button understands free speech, and the optional
+      // voice model on the phone.
       const SizedBox(height: 8),
-      Semantics(header: true, child: Text('Voice understanding', style: Theme.of(context).textTheme.titleMedium)),
-      SegmentedButton<String>(
-        segments: const [
-          ButtonSegment(value: 'cloud', label: Text('Cloud'), tooltip: 'A cloud language model, through the Placeframe server'),
-          ButtonSegment(value: 'off', label: Text('Fixed commands'), tooltip: 'Only the fixed commands, on the phone'),
-        ],
-        selected: {c.voiceUnderstanding == 'off' ? 'off' : 'cloud'},
-        onSelectionChanged: (v) => setState(() => c.voiceUnderstanding = v.first),
-      ),
-      Text(
-          c.voiceUnderstanding == 'off'
-              ? 'The microphone button understands the fixed commands (say help). Nothing is sent.'
-              : 'The microphone button understands free speech. Your spoken request goes as text, with the place names '
-                  'of this map, to the Placeframe server and a cloud language model. Audio, images and your position '
-                  'are not sent. Without a connection: the fixed commands. A language model on the phone is not '
-                  'available yet.',
-          style: Theme.of(context).textTheme.bodySmall),
+      VoiceUnderstandingSettings(config: c, local: VoiceLocal.instance),
       const SizedBox(height: 12),
       Text('Server: ${c.serverUrl}\nUser: ${c.username}'),
       TextFormField(initialValue: c.realm, decoration: const InputDecoration(labelText: 'Keycloak realm'), onChanged: (v) => c.realm = v),

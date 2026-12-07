@@ -30,3 +30,9 @@
 
 # Flutter makes the plugin list by name (GeneratedPluginRegistrant.registerWith).
 -keep class io.flutter.plugins.GeneratedPluginRegistrant { *; }
+
+# LiteRT-LM (the on-device voice model, llm/LocalLlm.kt): the native library calls back into these classes by name
+# (JNI), and it reads the tool and message classes with Gson. The library has no R8 rules of its own.
+-keep class com.google.ai.edge.litertlm.** { *; }
+-keep class com.google.ai.edge.litert.** { *; }
+-dontwarn com.google.ai.edge.litertlm.**

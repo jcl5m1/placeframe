@@ -4,7 +4,8 @@
 // tool results and never writes the spoken text; the app speaks with its own sentences.
 //
 // Back ends: 'rules' (the string matcher of lib/voice_command.dart, always present, works offline), 'cloud:proxy'
-// (lib/voice_cloud.dart: the Placeframe server, which calls the cloud model), and later an on-device model (#573).
+// (lib/voice_cloud.dart: the Placeframe server, which calls the cloud model), and 'litert:<model id>' (lib/voice_local.dart:
+// a model file on the phone, optional, #573).
 import 'dart:async';
 import 'dart:convert';
 
@@ -23,12 +24,14 @@ class LlmRequest {
 }
 
 class LlmReply {
-  const LlmReply(this.calls, {required this.backendId, this.millis = 0, this.raw = '', this.error});
+  const LlmReply(this.calls, {required this.backendId, this.millis = 0, this.raw = '', this.error, this.info = const {}});
   final List<ToolCall> calls; // 0, 1 or 2 calls
   final String backendId;
   final int millis;
   final String raw; // for the log (never spoken)
   final String? error; // null: an answer came; else why not (timeout, offline, http_503, ...)
+  // For the log: the on-device model's device (gpu, cpu), model id, load, prepare and request milliseconds.
+  final Map<String, Object?> info;
 }
 
 abstract class LlmBackend {
@@ -42,7 +45,7 @@ abstract class LlmBackend {
 // the Placeframe server is the default; the on-device model is optional; offline without it: the string matcher.
 enum VoicePolicy {
   cloud, // the cloud model; offline or at the time limit: the on-device model when present, else the string matcher
-  device, // the on-device model only (not available until it is built, #573)
+  device, // the on-device model only (lib/voice_local.dart, when the user downloaded it); else the string matcher
   off; // the string matcher only
 
   static VoicePolicy parse(String? s) => values.where((v) => v.name == s).firstOrNull ?? cloud;

@@ -5,12 +5,14 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import org.outernet.placeframe.placeframe_mobile.llm.LocalLlm
 import org.outernet.placeframe.placeframe_mobile.transfer.TransferPlugin
 
 class MainActivity : FlutterActivity() {
     private lateinit var ar: ArFrameStreamer
     private var voice: Voice? = null
     private var transfer: TransferPlugin? = null
+    private var llm: LocalLlm? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -24,6 +26,20 @@ class MainActivity : FlutterActivity() {
         voice = v
         EventChannel(messenger, "placeframe/voice/events").setStreamHandler(v)
         EventChannel(messenger, "placeframe/motion").setStreamHandler(Motion(this))
+        // The on-device language model of voice understanding and its download (llm/). Nothing loads until the
+        // screen asks: the model file is optional and the native runtime loads only with the first model.
+        val l = LocalLlm(applicationContext)
+        llm = l
+        EventChannel(messenger, "placeframe/llm/events").setStreamHandler(l)
+        MethodChannel(messenger, "placeframe/llm").setMethodCallHandler { call, result ->
+            try {
+                l.handle(call, result)
+            } catch (e: Exception) {
+                result.error("llm", e.message, null)
+            }
+        }
+        l.startWatch()
+        benchIntent(intent)
         // Google Play Age Signals: the age category for the server's adults-only rule (AgeSignals.kt, #610).
         val age = AgeSignals(this)
         MethodChannel(messenger, "placeframe/age").setMethodCallHandler { call, result ->
@@ -73,6 +89,34 @@ class MainActivity : FlutterActivity() {
         if (::ar.isInitialized) ar.resume()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        benchIntent(intent)
+    }
+
+    // A test run of the voice query set on the phone's model: adb shell am start -n <app>/.MainActivity
+    // --es voice_bench <job file in the app's external files folder> --es label <name>.
+    private fun benchIntent(intent: Intent?) {
+        val job = intent?.getStringExtra("voice_bench") ?: return
+        intent.removeExtra("voice_bench")
+        llm?.bench(job, intent.getStringExtra("label") ?: "bench")
+    }
+
+    override fun onStart() {
+        super.onStart()
+        llm?.onStart()
+    }
+
+    override fun onStop() {
+        llm?.onStop()
+        super.onStop()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        llm?.onTrimMemory(level)
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (transfer?.onActivityResult(requestCode, resultCode, data) == true) return
@@ -81,6 +125,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         voice?.shutdown()
+        llm?.shutdown()
         super.onDestroy()
     }
 }

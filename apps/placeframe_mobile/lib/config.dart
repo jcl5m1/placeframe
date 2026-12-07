@@ -90,14 +90,26 @@ class Config {
   set verboseSpeech(bool v) => _prefs.setBool('verboseSpeech', v);
 
   // Voice understanding (#562, #566; the user's decision of 2026-12-07): 'cloud' (default: the cloud model through
-  // the Placeframe server; offline or at the time limit the string matcher), 'device' (the model on the phone, not
-  // built yet), 'off' (the string matcher only). See VoicePolicy in lib/voice_llm.dart.
+  // the Placeframe server; offline or at the time limit the model on the phone when it is there, else the string
+  // matcher), 'device' (the model on the phone only), 'off' (the string matcher only). See VoicePolicy in lib/voice_llm.dart.
   String get voiceUnderstanding => _prefs.getString('voiceUnderstanding') ?? 'cloud';
   set voiceUnderstanding(String v) => _prefs.setString('voiceUnderstanding', v);
 
   // The one-time notice that spoken requests go as text to the server and the cloud model was said (VoiceNotice).
   bool get voiceNoticeGiven => _prefs.getBool('voiceNoticeGiven') ?? false;
   set voiceNoticeGiven(bool v) => _prefs.setBool('voiceNoticeGiven', v);
+
+  // The voice model on the phone (#573, lib/voice_local.dart): off by default; on after the user approved the
+  // download in Settings. voiceModel: the server's manifest entry of the model (JSON). voiceModelDevice: gpu (default)
+  // or cpu; voiceModelMode: json (default) or tools (a test setting).
+  bool get voiceModelEnabled => _prefs.getBool('voiceModelEnabled') ?? false;
+  set voiceModelEnabled(bool v) => _prefs.setBool('voiceModelEnabled', v);
+  String get voiceModel => _prefs.getString('voiceModel') ?? '';
+  set voiceModel(String v) => _prefs.setString('voiceModel', v);
+  String get voiceModelDevice => _prefs.getString('voiceModelDevice') ?? 'gpu';
+  set voiceModelDevice(String v) => _prefs.setString('voiceModelDevice', v);
+  String get voiceModelMode => _prefs.getString('voiceModelMode') ?? 'json';
+  set voiceModelMode(String v) => _prefs.setString('voiceModelMode', v);
 
   String get tokenUrl => '$serverUrl/auth/realms/$realm/protocol/openid-connect/token';
   String get authorizeUrl => '$serverUrl/auth/realms/$realm/protocol/openid-connect/auth';

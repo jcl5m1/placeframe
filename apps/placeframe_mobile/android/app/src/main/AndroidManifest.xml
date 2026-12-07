@@ -58,6 +58,10 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
         <receiver android:name=".transfer.TransferActionReceiver" android:exported="false" />
+        <!-- The on-device voice model on the GPU (llm/LocalLlm.kt): the OpenCL libraries of the phone. Optional:
+             without them the model runs on the CPU. -->
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL-pixel.so" android:required="false" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

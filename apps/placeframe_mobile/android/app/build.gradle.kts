@@ -70,6 +70,8 @@ dependencies {
     implementation("androidx.work:work-runtime:2.10.0")
     // Google Play Age Signals (AgeSignals.kt): the age category for the adults-only rule (#610).
     implementation("com.google.android.play:age-signals:0.0.6")
+    // The on-device language model of voice understanding (llm/LocalLlm.kt): LiteRT-LM, about 20 MB of arm64 libraries.
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.1")
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.robolectric:robolectric:4.14.1")

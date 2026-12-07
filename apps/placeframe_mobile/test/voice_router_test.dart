@@ -2,6 +2,7 @@
 // path, the time limit and the fallback, the validator and the code rules in the app, the pending question.
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:placeframe_mobile/config.dart';
 import 'package:placeframe_mobile/guidance.dart';
 import 'package:placeframe_mobile/place_services.dart';
 import 'package:placeframe_mobile/poi.dart';
@@ -231,6 +232,29 @@ void main() {
       final r2 = await makeRig(tester);
       await tester.runAsync(() => r2.commands(backend: cloud, notice: off).run(r2.context, ['what now then']));
       expect(r2.voice.spoken, isNot(contains(VoiceNotice.text)));
+    });
+
+    testWidgets('decision N: the notice flag is kept in the settings (once for each install); the model on the phone '
+        'and the string matcher never say it', (tester) async {
+      final r = await makeRig(tester);
+      final config = await tester.runAsync(Config.load);
+      expect(config!.voiceNoticeGiven, isFalse);
+      VoiceNotice notice() => VoiceNotice(given: () => config.voiceNoticeGiven, setGiven: () => config.voiceNoticeGiven = true);
+      final device = FakeLlmBackend((_) => const [ToolCall('help')], id: 'device');
+      await tester.runAsync(() => r.commands(fallback: device, policy: VoicePolicy.device, notice: notice())
+          .run(r.context, ['what now then']));
+      await tester.runAsync(() => r.commands(policy: VoicePolicy.off, notice: notice()).run(r.context, ['what now then']));
+      expect(r.voice.spoken, isNot(contains(VoiceNotice.text)));
+      expect(config.voiceNoticeGiven, isFalse);
+      final cloud = FakeLlmBackend((_) => const [ToolCall('help')], offline: false);
+      await tester.runAsync(() => r.commands(backend: cloud, notice: notice()).run(r.context, ['what now then']));
+      expect(r.voice.spoken.where((s) => s == VoiceNotice.text).length, 1);
+      // A new start of the app (new objects, the same settings): no second notice.
+      final again = await tester.runAsync(Config.load);
+      expect(again!.voiceNoticeGiven, isTrue);
+      await tester.runAsync(() => r.commands(backend: cloud, notice: VoiceNotice(given: () => again.voiceNoticeGiven,
+          setGiven: () => again.voiceNoticeGiven = true)).run(r.context, ['what now then']));
+      expect(r.voice.spoken.where((s) => s == VoiceNotice.text).length, 1);
     });
 
     test('the context of a request: names, state, pending question; at most 80 names', () {
