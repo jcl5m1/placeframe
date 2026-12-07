@@ -91,12 +91,14 @@ class _LoginScreenState extends State<LoginScreen> {
             onPressed: busy ? null : () => _login('google'),
             label: const Text('Sign in with Google')),
         const SizedBox(height: 8),
+        // The server has no Apple provider: the button stays visible but cannot be used (as on the web home page).
         OutlinedButton.icon(
+            key: const Key('appleSignIn'),
             icon: const Icon(Icons.apple),
-            onPressed: busy ? null : () => _login('apple'),
+            onPressed: null,
             label: const Text('Sign in with Apple')),
         const SizedBox(height: 8),
-        Text('Apple works once it is set up on the server.', style: theme.textTheme.bodySmall),
+        Text('Sign in with Apple is not available yet.', style: theme.textTheme.bodySmall),
         if (_error != null) ...[
           Padding(
               padding: const EdgeInsets.only(top: 12),

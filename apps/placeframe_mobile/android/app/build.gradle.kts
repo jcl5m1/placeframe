@@ -80,6 +80,8 @@ dependencies {
     implementation("androidx.security:security-crypto:1.1.0")
     implementation("androidx.work:work-runtime:2.10.0")
     if (withInsta360) implementation(project(":insta360sdk"))
+    // Google Play Age Signals (AgeSignals.kt): the age category for the adults-only rule (#610).
+    implementation("com.google.android.play:age-signals:0.0.6")
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.robolectric:robolectric:4.14.1")

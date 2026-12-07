@@ -28,16 +28,25 @@ __all__ = [
     "ApiKeyError",
     "ApiAttributeError",
     "ApiException",
+    "AgeSignalRead",
+    "AgeSignalReport",
     "AxisConvention",
+    "CameraProfileCreate",
+    "CameraProfileRead",
     "CaptureSessionBatchUpdate",
     "CaptureSessionCreate",
     "CaptureSessionManifest",
     "CaptureSessionRead",
     "CaptureSessionUpdate",
     "CaptureSessionsExpanded",
+    "ConsentCreate",
+    "ConsentRead",
     "CreateGraphRequest",
     "CreateGraphResponse",
+    "DeviceRead",
+    "DeviceSelf",
     "DeviceType",
+    "DeviceUpdate",
     "ExpandedCaptureSession",
     "ExpandedReconstruction",
     "Float3",
@@ -67,6 +76,11 @@ __all__ = [
     "NodeBatchUpdate",
     "NodeCreate",
     "NodeRead",
+    "PairRequest",
+    "Paired",
+    "PairingCreate",
+    "PairingCreated",
+    "PairingState",
     "PinholeCameraConfig",
     "PositionHint",
     "ProgressUpdate",
@@ -97,16 +111,25 @@ from placeframe_api_client.exceptions import ApiAttributeError as ApiAttributeEr
 from placeframe_api_client.exceptions import ApiException as ApiException
 
 # import models into sdk package
+from placeframe_api_client.models.age_signal_read import AgeSignalRead as AgeSignalRead
+from placeframe_api_client.models.age_signal_report import AgeSignalReport as AgeSignalReport
 from placeframe_api_client.models.axis_convention import AxisConvention as AxisConvention
+from placeframe_api_client.models.camera_profile_create import CameraProfileCreate as CameraProfileCreate
+from placeframe_api_client.models.camera_profile_read import CameraProfileRead as CameraProfileRead
 from placeframe_api_client.models.capture_session_batch_update import CaptureSessionBatchUpdate as CaptureSessionBatchUpdate
 from placeframe_api_client.models.capture_session_create import CaptureSessionCreate as CaptureSessionCreate
 from placeframe_api_client.models.capture_session_manifest import CaptureSessionManifest as CaptureSessionManifest
 from placeframe_api_client.models.capture_session_read import CaptureSessionRead as CaptureSessionRead
 from placeframe_api_client.models.capture_session_update import CaptureSessionUpdate as CaptureSessionUpdate
 from placeframe_api_client.models.capture_sessions_expanded import CaptureSessionsExpanded as CaptureSessionsExpanded
+from placeframe_api_client.models.consent_create import ConsentCreate as ConsentCreate
+from placeframe_api_client.models.consent_read import ConsentRead as ConsentRead
 from placeframe_api_client.models.create_graph_request import CreateGraphRequest as CreateGraphRequest
 from placeframe_api_client.models.create_graph_response import CreateGraphResponse as CreateGraphResponse
+from placeframe_api_client.models.device_read import DeviceRead as DeviceRead
+from placeframe_api_client.models.device_self import DeviceSelf as DeviceSelf
 from placeframe_api_client.models.device_type import DeviceType as DeviceType
+from placeframe_api_client.models.device_update import DeviceUpdate as DeviceUpdate
 from placeframe_api_client.models.expanded_capture_session import ExpandedCaptureSession as ExpandedCaptureSession
 from placeframe_api_client.models.expanded_reconstruction import ExpandedReconstruction as ExpandedReconstruction
 from placeframe_api_client.models.float3 import Float3 as Float3
@@ -136,6 +159,11 @@ from placeframe_api_client.models.node_batch_create import NodeBatchCreate as No
 from placeframe_api_client.models.node_batch_update import NodeBatchUpdate as NodeBatchUpdate
 from placeframe_api_client.models.node_create import NodeCreate as NodeCreate
 from placeframe_api_client.models.node_read import NodeRead as NodeRead
+from placeframe_api_client.models.pair_request import PairRequest as PairRequest
+from placeframe_api_client.models.paired import Paired as Paired
+from placeframe_api_client.models.pairing_create import PairingCreate as PairingCreate
+from placeframe_api_client.models.pairing_created import PairingCreated as PairingCreated
+from placeframe_api_client.models.pairing_state import PairingState as PairingState
 from placeframe_api_client.models.pinhole_camera_config import PinholeCameraConfig as PinholeCameraConfig
 from placeframe_api_client.models.position_hint import PositionHint as PositionHint
 from placeframe_api_client.models.progress_update import ProgressUpdate as ProgressUpdate

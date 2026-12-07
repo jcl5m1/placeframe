@@ -13,16 +13,25 @@
 """  # noqa: E501
 
 # import models into model package
+from placeframe_api_client.models.age_signal_read import AgeSignalRead
+from placeframe_api_client.models.age_signal_report import AgeSignalReport
 from placeframe_api_client.models.axis_convention import AxisConvention
+from placeframe_api_client.models.camera_profile_create import CameraProfileCreate
+from placeframe_api_client.models.camera_profile_read import CameraProfileRead
 from placeframe_api_client.models.capture_session_batch_update import CaptureSessionBatchUpdate
 from placeframe_api_client.models.capture_session_create import CaptureSessionCreate
 from placeframe_api_client.models.capture_session_manifest import CaptureSessionManifest
 from placeframe_api_client.models.capture_session_read import CaptureSessionRead
 from placeframe_api_client.models.capture_session_update import CaptureSessionUpdate
 from placeframe_api_client.models.capture_sessions_expanded import CaptureSessionsExpanded
+from placeframe_api_client.models.consent_create import ConsentCreate
+from placeframe_api_client.models.consent_read import ConsentRead
 from placeframe_api_client.models.create_graph_request import CreateGraphRequest
 from placeframe_api_client.models.create_graph_response import CreateGraphResponse
+from placeframe_api_client.models.device_read import DeviceRead
+from placeframe_api_client.models.device_self import DeviceSelf
 from placeframe_api_client.models.device_type import DeviceType
+from placeframe_api_client.models.device_update import DeviceUpdate
 from placeframe_api_client.models.expanded_capture_session import ExpandedCaptureSession
 from placeframe_api_client.models.expanded_reconstruction import ExpandedReconstruction
 from placeframe_api_client.models.float3 import Float3
@@ -52,6 +61,11 @@ from placeframe_api_client.models.node_batch_create import NodeBatchCreate
 from placeframe_api_client.models.node_batch_update import NodeBatchUpdate
 from placeframe_api_client.models.node_create import NodeCreate
 from placeframe_api_client.models.node_read import NodeRead
+from placeframe_api_client.models.pair_request import PairRequest
+from placeframe_api_client.models.paired import Paired
+from placeframe_api_client.models.pairing_create import PairingCreate
+from placeframe_api_client.models.pairing_created import PairingCreated
+from placeframe_api_client.models.pairing_state import PairingState
 from placeframe_api_client.models.pinhole_camera_config import PinholeCameraConfig
 from placeframe_api_client.models.position_hint import PositionHint
 from placeframe_api_client.models.progress_update import ProgressUpdate

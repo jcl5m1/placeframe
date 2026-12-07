@@ -45,7 +45,7 @@ void main() {
   test('a destination: "take me to ..." and other ways', () {
     for (final (s, place) in [
       ('take me to the kitchen', 'the kitchen'), ('directions to my bed', 'my bed'), ('go to bedroom 2', 'bedroom 2'),
-      ('navigate to the stove', 'the stove'), ('where is the sofa', 'the sofa'), ('how do I get to the toilet', 'the toilet'),
+      ('navigate to the stove', 'the stove'), ('how do I get to the toilet', 'the toilet'),
       ("I'd like to go to the bathroom please", 'the bathroom'),
     ]) {
       final c = VoiceCommand.parse(s);

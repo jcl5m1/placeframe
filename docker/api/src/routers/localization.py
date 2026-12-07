@@ -46,8 +46,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import map_group_plan as mg
+from ..age_gate import refuse_minor
 from ..database import get_session
 from ..errors import api_error, is_device
+from ..geofence import caller_roles, refuse_maps, refuse_point
+from ..geofence_core import STATUS as GEOFENCE_STATUS
 from ..position_hint import PositionHint, PositionHintField, position_in_map_frame
 from ..settings import get_settings
 from .camera_profiles import camera_of, fetch_camera_profile
@@ -89,7 +92,7 @@ class MapLocalization(BaseModel):
     metrics: LocalizationMetrics
 
 
-@post("/", operation_class=MultipartRequestOperation)
+@post("/", operation_class=MultipartRequestOperation, guards=[refuse_minor])
 async def localize_image(
     request: Request[Any, Any, Any],
     session: AsyncSession,
@@ -103,7 +106,7 @@ async def localize_image(
     try:
         _check_image_size(request, image)
         camera = await request_camera(session, data.camera_config, data.camera_profile_id)
-        result = await _localize(session, data, camera, image, landmarks)
+        result = await _localize(session, data, camera, image, landmarks, caller_roles(request.auth))
     except HTTPException as e:
         _record(request, data, image, received_at, started, None, e.status_code, landmarks)
         raise
@@ -138,12 +141,14 @@ async def _localize(
     camera: CameraConfig,
     image: bytes,
     landmarks: list[dict[str, Any]],
+    roles: list[str],
 ) -> list[MapLocalization]:
     reconstruction_id_to_map_id = {
         map.reconstruction_id: map for map in await fetch_localization_maps(session, data.map_ids or [])
     }
     if not reconstruction_id_to_map_id:
         raise _no_maps(data.map_ids or [])
+    refuse_maps(reconstruction_id_to_map_id.values(), roles)
     manifest_rows = (
         await session.execute(
             select(Reconstruction.id, Reconstruction.manifest).where(
@@ -152,7 +157,7 @@ async def _localize(
         )
     ).all()
 
-    async with ApiClient(Configuration(host=str(settings.localizer_container_url))) as api_client:
+    async with _localizer_api() as api_client:
         try:
             localizations = await DefaultApi(api_client).localize_image(
                 reconstruction_ids=list(reconstruction_id_to_map_id.keys()),
@@ -242,7 +247,7 @@ class TrackedMapLocalization(BaseModel):
 # Localization of a moving client (OpenCV axes): each frame carries its pose in the client's odometry frame
 # (ARCore/ARKit world) and a per-session id. The localizer tracks every place the frames could be from and returns
 # the most probable one, with its probability; weak matches that fit the trajectory count, stray ones are ignored.
-@post("/track", operation_class=MultipartRequestOperation)
+@post("/track", operation_class=MultipartRequestOperation, guards=[refuse_minor])
 async def localize_tracked(
     request: Request[Any, Any, Any],
     session: AsyncSession,
@@ -261,6 +266,9 @@ async def localize_tracked(
     maps = {m.reconstruction_id: m for m in await fetch_localization_maps(session, data.map_ids)}
     if not maps:  # unknown map ids: nothing to localize against
         raise _no_maps(data.map_ids)
+    if data.position_hint is not None:
+        refuse_point(data.position_hint.latitude, data.position_hint.longitude)
+    refuse_maps(maps.values(), caller_roles(request.auth))
     manifest_rows = (
         await session.execute(
             select(Reconstruction.id, Reconstruction.manifest).where(Reconstruction.id.in_(maps.keys()))
@@ -276,7 +284,11 @@ async def localize_tracked(
     if (hint := await _group_frame_hint(session, data.map_ids, data.position_hint)) is not None:
         form["position_hint"] = json.dumps(hint)
     try:
-        async with httpx.AsyncClient(base_url=_tracking_localizer(data.session_id), timeout=60) as client:
+        async with httpx.AsyncClient(
+            base_url=_tracking_localizer(data.session_id),
+            timeout=60,
+            headers=LOCALIZER_HEADERS,
+        ) as client:
             response = await client.post(
                 "/localization/track",
                 data=form,
@@ -412,7 +424,17 @@ async def _group_frame_hint(
 
 # Localizer processes for tracked sessions. A session's tracker state lives in one process, so each session always goes
 # to the same one (by a hash of its id); several processes use a GPU more fully than one.
+# The localizer behind LOCALIZER_CONTAINER_URL may be the edge GPU pool (the Worker's /edge/localizer path), which
+# needs the shared secret LOCALIZER_SECRET in the header X-PF-Localizer.
+LOCALIZER_HEADERS = {"X-PF-Localizer": settings.localizer_secret} if settings.localizer_secret else {}
 TRACK_URLS = [u.strip() for u in os.environ.get("LOCALIZER_TRACK_URLS", "").split(",") if u.strip()]
+
+
+def _localizer_api() -> ApiClient:
+    client = ApiClient(Configuration(host=str(settings.localizer_container_url)))
+    for name, value in LOCALIZER_HEADERS.items():
+        client.set_default_header(name, value)
+    return client
 
 
 def _tracking_localizer(session_id: str) -> str:
@@ -471,7 +493,8 @@ def _record(
     status: int,
     landmarks: list[dict[str, Any]],
 ) -> None:
-    if not RECORD_DIR or request.headers.get("x-placeframe-replay"):
+    # A frame refused by the geo-fence (451) is not kept: no data from a place where Placeframe is not offered.
+    if not RECORD_DIR or request.headers.get("x-placeframe-replay") or status == GEOFENCE_STATUS:
         return
     day = Path(RECORD_DIR) / received_at.strftime("%Y-%m-%d")
     stem = received_at.strftime("%H%M%S_%f")
@@ -524,7 +547,7 @@ def _give_to_owner_of(root: Path, paths: list[Path]) -> None:
 
 @get("/version")
 async def get_localizer_version() -> str:
-    async with ApiClient(Configuration(host=str(settings.localizer_container_url))) as api_client:
+    async with _localizer_api() as api_client:
         return await DefaultApi(api_client).get_localizer_version()
 
 

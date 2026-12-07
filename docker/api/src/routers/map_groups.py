@@ -6,7 +6,6 @@ from typing import Any
 from uuid import UUID
 
 import numpy as np
-from common.boto_clients import create_s3_client
 from datamodels.public_tables import LocalizationMap
 from litestar import Router, get
 from litestar.di import Provide
@@ -15,7 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import map_group_plan as mg
 from ..database import get_session
+from ..object_reads import read_object
 from ..settings import get_settings
+from ..stores import create_store_client
 from .localization_maps import fetch_localization_maps
 
 # Map groups (task #296): a place made of tiles (fleet/tiler.py plan, see map_group_plan). Read only: the map updater
@@ -31,22 +32,16 @@ _CACHE_SIZE = 16
 def _s3_client() -> Any:
     global _s3
     if _s3 is None:
-        settings = get_settings()
-        _s3 = create_s3_client(
-            minio_endpoint_url=settings.minio_endpoint_url,
-            minio_access_key=settings.minio_access_key,
-            minio_secret_key=settings.minio_secret_key,
-        )
+        _s3 = create_store_client()
     return _s3
 
 
 def _frame_positions(reconstruction_id: str) -> np.ndarray:
-    body = (
-        _s3_client()
-        .get_object(Bucket=get_settings().reconstructions_bucket, Key=f"{reconstruction_id}/sfm_model/frame_poses.npz")[
-            "Body"
-        ]
-        .read()
+    body = read_object(
+        _s3_client(),
+        get_settings().reconstructions_bucket,
+        f"{reconstruction_id}/sfm_model/frame_poses.npz",
+        "frame poses",
     )
     with np.load(BytesIO(body)) as npz:
         return npz["positions"].astype("float64")

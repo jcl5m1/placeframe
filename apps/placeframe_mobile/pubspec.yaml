@@ -49,6 +49,8 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  integration_test:
+    sdk: flutter
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is
@@ -67,6 +69,12 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+
+  # Voice understanding (#561): the tool list and the prompt, byte-equal to research/voice_llm/ of
+  # placeframe-insta360 (test/voice_assets_test.dart checks it).
+  assets:
+    - assets/voice/tools.json
+    - assets/voice/prompt.json
 
   # To add assets to your application, add an assets section, like this:
   # assets:

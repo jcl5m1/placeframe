@@ -19,7 +19,9 @@ class Config {
   // merges a phone capture into an existing map (POST <url>/phone-merges). Empty: no folders, new maps only.
   static const testMapperUrl = String.fromEnvironment('PF_MAPPER_URL');
 
-  String get serverUrl => _prefs.getString('serverUrl') ?? testServer;
+  // The public Placeframe host: a new install signs in there without typing a server address.
+  static const productionServer = 'https://placeframe.lgitech.net';
+  String get serverUrl => _prefs.getString('serverUrl') ?? (testServer.isEmpty ? productionServer : testServer);
   set serverUrl(String v) => _prefs.setString('serverUrl', v.trim().replaceAll(RegExp(r'/+$'), ''));
 
   String get realm => _prefs.getString('realm') ?? 'placeframe-dev';
@@ -86,6 +88,16 @@ class Config {
   // item steps it goes to by itself, and confirmations. Off by default: only the speech a blind user needs.
   bool get verboseSpeech => _prefs.getBool('verboseSpeech') ?? false;
   set verboseSpeech(bool v) => _prefs.setBool('verboseSpeech', v);
+
+  // Voice understanding (#562, #566; the user's decision of 2026-12-07): 'cloud' (default: the cloud model through
+  // the Placeframe server; offline or at the time limit the string matcher), 'device' (the model on the phone, not
+  // built yet), 'off' (the string matcher only). See VoicePolicy in lib/voice_llm.dart.
+  String get voiceUnderstanding => _prefs.getString('voiceUnderstanding') ?? 'cloud';
+  set voiceUnderstanding(String v) => _prefs.setString('voiceUnderstanding', v);
+
+  // The one-time notice that spoken requests go as text to the server and the cloud model was said (VoiceNotice).
+  bool get voiceNoticeGiven => _prefs.getBool('voiceNoticeGiven') ?? false;
+  set voiceNoticeGiven(bool v) => _prefs.setBool('voiceNoticeGiven', v);
 
   String get tokenUrl => '$serverUrl/auth/realms/$realm/protocol/openid-connect/token';
   String get authorizeUrl => '$serverUrl/auth/realms/$realm/protocol/openid-connect/auth';

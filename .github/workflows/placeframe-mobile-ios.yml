@@ -1,0 +1,85 @@
+# Flutter app (apps/placeframe_mobile): Dart tests on Linux, iOS simulator build + smoke test on a macOS runner.
+# No signing, no Apple account, no secrets (task #594). A signed device build needs a Mac with the team's
+# certificates; this job only proves that the iOS side compiles and that the app starts in the simulator.
+# macOS minutes cost 10x Linux minutes on a private repo: path filters and cancel-in-progress keep runs few.
+name: Placeframe Mobile iOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [local/main]
+    paths:
+      - apps/placeframe_mobile/**
+      - .github/workflows/placeframe-mobile-ios.yml
+  pull_request:
+    paths:
+      - apps/placeframe_mobile/**
+      - .github/workflows/placeframe-mobile-ios.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: "3.50.0"  # as on the build machine (README: Building)
+
+defaults:
+  run:
+    working-directory: apps/placeframe_mobile
+
+jobs:
+  dart-tests:
+    # Unit and widget tests run on the host, not on a device: Linux is enough and costs 1/10 of macOS.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - run: flutter pub get
+
+      - run: flutter analyze --no-fatal-infos
+
+      - run: flutter test
+
+  ios-simulator:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      # Flutter 3.50 adds the plugins' iOS sides with Swift Package Manager (no CocoaPods); cache its downloads.
+      - name: Cache Swift packages
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: swiftpm-${{ runner.os }}-${{ hashFiles('apps/placeframe_mobile/pubspec.lock') }}
+          restore-keys: swiftpm-${{ runner.os }}-
+
+      - run: flutter pub get
+
+      - name: Build for the simulator (no code signing)
+        run: flutter build ios --simulator --debug --no-codesign
+
+      - name: Boot an iPhone simulator
+        id: sim
+        run: python3 tool/ios_ci/boot_simulator.py
+
+      # Only tests without real hardware: the camera, ARKit, Bluetooth and the Insta360 camera are not in the
+      # simulator, so integration_test/ has only the app start smoke test (see the README: iOS CI).
+      - name: Integration tests on the simulator
+        run: flutter test integration_test -d ${{ steps.sim.outputs.udid }}

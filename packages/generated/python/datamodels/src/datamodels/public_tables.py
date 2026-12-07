@@ -9,6 +9,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    Date,
     DateTime,
     Double,
     Enum,
@@ -79,6 +80,7 @@ class Tenant(Base):
     camera_profiles: Mapped[list["CameraProfile"]] = relationship("CameraProfile", back_populates="tenant")
     devices: Mapped[list["Device"]] = relationship("Device", back_populates="tenant")
     capture_sessions: Mapped[list["CaptureSession"]] = relationship("CaptureSession", back_populates="tenant")
+    consent_records: Mapped[list["ConsentRecord"]] = relationship("ConsentRecord", back_populates="tenant")
     device_pairings: Mapped[list["DevicePairing"]] = relationship("DevicePairing", back_populates="tenant")
     groups: Mapped[list["Group"]] = relationship("Group", back_populates="tenant")
     layers: Mapped[list["Layer"]] = relationship("Layer", back_populates="tenant")
@@ -104,6 +106,9 @@ class User(Base):
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text("now()"))
 
     devices: Mapped[list["Device"]] = relationship("Device", back_populates="user", passive_deletes=True)
+    consent_records: Mapped[list["ConsentRecord"]] = relationship(
+        "ConsentRecord", back_populates="user", passive_deletes=True
+    )
     device_pairings: Mapped[list["DevicePairing"]] = relationship(
         "DevicePairing", back_populates="user", passive_deletes=True
     )
@@ -282,6 +287,48 @@ class CaptureSession(Base):
 
     tenant: Mapped["Tenant"] = relationship("Tenant", back_populates="capture_sessions")
     reconstructions: Mapped[list["Reconstruction"]] = relationship("Reconstruction", back_populates="capture_session")
+
+
+class ConsentRecord(Base):
+    __tablename__ = "consent_records"
+    __table_args__ = (
+        CheckConstraint("kind <> 'terms'::text OR age_confirmed IS TRUE", name="consent_records_terms_age"),
+        CheckConstraint(
+            "kind = ANY (ARRAY['terms'::text, 'navigation_safety'::text, 'navigation_safety_always'::text, 'navigation_safety_always_off'::text, 'upload'::text, 'upload_always'::text, 'upload_always_off'::text, 'cloud_voice_notice'::text])",
+            name="consent_records_kind",
+        ),
+        CheckConstraint("length(app_version) <= 80", name="consent_records_app_version_length"),
+        CheckConstraint("length(terms_version) <= 40", name="consent_records_terms_version_length"),
+        CheckConstraint("length(text_version) <= 40", name="consent_records_text_version_length"),
+        CheckConstraint("source = ANY (ARRAY['app'::text, 'web'::text])", name="consent_records_source"),
+        ForeignKeyConstraint(
+            ["tenant_id"], ["auth.tenants.id"], ondelete="RESTRICT", name="consent_records_tenant_id_fkey"
+        ),
+        ForeignKeyConstraint(["user_id"], ["auth.users.id"], ondelete="CASCADE", name="consent_records_user_id_fkey"),
+        PrimaryKeyConstraint("id", name="consent_records_pkey"),
+        UniqueConstraint("user_id", "client_record_id", name="consent_records_client_key"),
+        Index("consent_records_user_kind", "user_id", "kind", "accepted_at"),
+        {"schema": "public"},
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    client_record_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, server_default=text("gen_random_uuid()"))
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, server_default=text("current_tenant()"))
+    recorded_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False, server_default=text("now()"))
+    accepted_at: Mapped[datetime.datetime] = mapped_column(DateTime(True), nullable=False)
+    local_day: Mapped[datetime.date] = mapped_column(Date, nullable=False)
+    text_version: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("'app'::text"))
+    app_version: Mapped[str] = mapped_column(Text, nullable=False)
+    terms_version: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    age_confirmed: Mapped[Optional[bool]] = mapped_column(Boolean)
+    wifi_only: Mapped[Optional[bool]] = mapped_column(Boolean)
+    contribute: Mapped[Optional[bool]] = mapped_column(Boolean)
+
+    tenant: Mapped["Tenant"] = relationship("Tenant", back_populates="consent_records")
+    user: Mapped["User"] = relationship("User", back_populates="consent_records")
 
 
 class DevicePairing(Base):

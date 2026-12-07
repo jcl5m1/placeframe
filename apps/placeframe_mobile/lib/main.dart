@@ -6,18 +6,22 @@ import 'dart:io';
 import 'package:geolocator/geolocator.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'age_signal.dart';
 import 'api.dart';
 import 'ar_frames.dart';
 import 'auth.dart';
 import 'capture.dart';
 import 'config.dart';
+import 'consent.dart';
 import 'device_tests.dart';
 import 'devices_screen.dart';
 import 'floorplan.dart';
+import 'guidance.dart';
 import 'geo.dart';
 import 'import_queue.dart';
 import 'import_speech.dart';
@@ -30,13 +34,24 @@ import 'map_picker.dart';
 import 'navigate.dart';
 import 'poi.dart';
 import 'poi_view.dart';
+import 'region_block.dart';
 import 'sim.dart';
 import 'test_guide.dart';
 import 'tests_card.dart';
 import 'top_down.dart';
 import 'uploads_screen.dart';
+import 'voice_cloud.dart';
 import 'voice_command.dart';
+import 'voice_llm.dart';
 import 'walk_replay.dart';
+
+VoiceAssets? voiceAssets;
+
+// The one-time notice before the first cloud request (VoiceNotice): on, unless the build says
+// --dart-define=PF_VOICE_NOTICE=false.
+const voiceNoticeOn = bool.fromEnvironment('PF_VOICE_NOTICE', defaultValue: true);
+
+const _consentInSim = bool.fromEnvironment('PF_SIM_CONSENT');
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -68,7 +83,27 @@ Future<void> main() async {
     }
   }
   if (Sim.enabled) Sim.listen(config.serverUrl); // emulator tests (lib/sim.dart): commands from the test server
-  runApp(PlaceframeApp(config: config, auth: auth, api: PlaceframeApi(config, auth)));
+  // Voice understanding (#561): the tool list and the prompt version, sent with each request to a model back end.
+  try {
+    voiceAssets = VoiceAssets.fromText(toolsJson: await rootBundle.loadString('assets/voice/tools.json'),
+        promptJson: await rootBundle.loadString('assets/voice/prompt.json'));
+  } catch (e) {
+    debugPrint('PF: voice assets not loaded: $e'); // then the string matcher only
+  }
+  final api = PlaceframeApi(config, auth);
+  // The consent confirmations (lib/consent.dart): kept on the phone, and sent to the server for the audit. Emulator
+  // test builds (PF_SIM) leave them out, so the scripted tests are not stopped by a dialog; PF_SIM_CONSENT=true keeps
+  // them in.
+  if (!Sim.enabled || _consentInSim) {
+    final consents = ConsentStore(await SharedPreferences.getInstance(),
+        user: () => config.username,
+        send: (r) => auth.loggedIn ? api.postConsent(r) : Future.error('not signed in'),
+        appVersion: IssueReporter.version);
+    ConsentStore.instance = consents;
+    ConsentGate.instance = ConsentGate(store: consents, contributeDefault: api.contributeDefault);
+    if (auth.loggedIn) unawaited(consents.flush());
+  }
+  runApp(PlaceframeApp(config: config, auth: auth, api: api));
 }
 
 class PlaceframeApp extends StatefulWidget {
@@ -102,7 +137,11 @@ class _PlaceframeAppState extends State<PlaceframeApp> {
       _navigator.currentState?.push(MaterialPageRoute<void>(
           builder: (_) => DeviceTestScreen(test: test, client: client, started: started, afterGuide: true)));
     };
-    if (widget.auth.loggedIn) _session.begin();
+    if (widget.auth.loggedIn) {
+      _session.begin();
+      AgeSignal.report(widget.api); // the adults-only rule (#610): at most once in 30 days
+    }
+    _wireConsent();
     // The app's voice for the upload queue: uploaded, map ready, problems, and the sign-in line.
     final queue = ImportQueue.instance;
     if (queue != null) {
@@ -112,6 +151,32 @@ class _PlaceframeAppState extends State<PlaceframeApp> {
   }
 
   ImportSpeech? _importSpeech;
+
+  // The consent confirmations speak with the app's voice and listen with its microphone (lib/consent.dart). The
+  // navigation safety confirmation comes before the first directions of each day, also for a spoken destination.
+  void _wireConsent() {
+    final gate = ConsentGate.instance;
+    if (gate == null) return;
+    final sp = _session.nav.speaker;
+    gate
+      ..say = ((text) => sp.say(Cue(sp.now, CueKind.info, text, priority: 3, key: 'ask')))
+      ..ask = ((question) async {
+        try {
+          return await sp.ask(Cue(sp.now, CueKind.info, question, priority: 3, key: 'ask'),
+              prompt: ConsentText.voicePrompt, feedback: false);
+        } catch (_) {
+          return null; // no speech recognition: the buttons
+        }
+      });
+    _session.nav.beforeDirections = () async {
+      final context = _navigator.currentState?.overlay?.context;
+      if (context == null) return false;
+      return gate.navigationSafety(context);
+    };
+  }
+
+  // Terms and Privacy, and age 18 or older (lib/consent.dart): after the sign-in, and again for a new Terms version.
+  bool get _termsNeeded => !(ConsentStore.instance?.termsAccepted ?? true);
 
   @override
   void dispose() {
@@ -127,7 +192,12 @@ class _PlaceframeAppState extends State<PlaceframeApp> {
       navigatorKey: _navigator,
       // The app's screen as a picture for issue reports (IssueReporter.screenshot).
       // The test guide's bar (#236) is part of the app's frame, so it stays on top of every page.
-      builder: (context, child) => RepaintBoundary(key: IssueReporter.boundaryKey, child: TestGuideFrame(child: child)),
+      // A 451 answer from the server (#625, region_block.dart): the region message in place of every screen.
+      builder: (context, child) => ValueListenableBuilder<bool>(
+          valueListenable: regionBlocked,
+          builder: (context, blocked, _) => blocked
+              ? const RegionBlockedScreen()
+              : RepaintBoundary(key: IssueReporter.boundaryKey, child: TestGuideFrame(child: child))),
       theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF4CC2FF), brightness: Brightness.dark)),
       home: !widget.auth.loggedIn
           ? LoginScreen(
@@ -136,8 +206,19 @@ class _PlaceframeAppState extends State<PlaceframeApp> {
               onLoggedIn: () {
                 setState(() {});
                 _session.begin();
+                AgeSignal.report(widget.api, force: true); // the adults-only rule (#610): at each sign-in
               })
-          : Scaffold(
+          : _termsNeeded
+              ? TermsScreen(
+                  store: ConsentStore.instance!,
+                  openLink: openLink,
+                  onAccepted: () => setState(() {}),
+                  onSignOut: () async {
+                    _session.stop(byUser: false);
+                    await widget.auth.logout();
+                    setState(() {});
+                  })
+              : Scaffold(
               // Nothing in the top bar but Report an issue (task #304): Stop localizing is at the bottom of the tab.
               appBar: AppBar(title: Text(['Localize', 'Capture', 'Settings'][_tab]), actions: const [ReportIssueButton()]),
               body: IndexedStack(index: _tab, children: [
@@ -195,7 +276,22 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
       pairDevice: (context) => Navigator.of(context)
           .push(MaterialPageRoute<void>(builder: (_) => PairDeviceScreen(env: DevicesEnv.of(widget.session)))),
       importFromCamera: ImportQueue.instance == null ? null : (context) => openImportFromCamera(context, widget.session),
-      importStatus: ImportQueue.instance == null ? null : (context) => openImportStatus(context, widget.session));
+      importStatus: ImportQueue.instance == null ? null : (context) => openImportStatus(context, widget.session),
+      currentMap: () => widget.session.maps.where((m) => m.id == widget.session.nav.mapId).firstOrNull,
+      // Voice understanding (#562, #566): the cloud model through the map-updater by default; Settings can turn it
+      // off. The on-device model (#573) is the fallback when it is built.
+      assets: voiceAssets,
+      policy: () => VoicePolicy.parse(widget.session.config.voiceUnderstanding),
+      backend: CloudBackend(
+          endpoint: () {
+            final base = widget.session.config.mapperUrl;
+            return base.isEmpty ? null : Uri.parse('$base/voice/route');
+          },
+          headers: widget.session.api.authHeaders),
+      notice: VoiceNotice(
+          given: () => widget.session.config.voiceNoticeGiven,
+          setGiven: () => widget.session.config.voiceNoticeGiven = true,
+          enabled: voiceNoticeOn && !Sim.enabled));
 
   @override
   Widget build(BuildContext context) {
@@ -598,6 +694,10 @@ class _CaptureScreenState extends State<CaptureScreen> {
   }
 
   Future<void> _upload(LocalCapture c) async {
+    // The daily upload consent (lib/consent.dart). This upload goes on any network.
+    final gate = ConsentGate.instance;
+    if (gate != null && !await gate.upload(context, wifiOnly: false)) return;
+    if (!mounted) return;
     setState(() => _busy.add(c.id));
     try {
       c.json['status'] = 'uploading';
@@ -847,7 +947,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         FilledButton.icon(
             style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(88)),
             icon: const Icon(Icons.devices_other),
-            label: const Text('Devices'),
+            label: const Text('Linked Devices'),
             onPressed: () => Navigator.of(context)
                 .push(MaterialPageRoute<void>(builder: (_) => DevicesScreen(env: DevicesEnv.of(widget.session!))))),
         const SizedBox(height: 12),
@@ -875,6 +975,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 12),
       ],
+      // The consent confirmations (lib/consent.dart): Always accept can be turned off here.
+      if (ConsentStore.instance != null) ...[
+        ConsentSettings(store: ConsentStore.instance!, openLink: openLink),
+        const SizedBox(height: 12),
+      ],
       // Microphone first in Report an issue (#317): the microphone opens with the form, sent when the speech ends.
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
@@ -894,6 +999,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'and errors. On: it also says each tracking change and how sure it is, "On route" while you walk, each work '
             'item step, and confirmations of buttons.'),
       ),
+      // Voice understanding (#562, #566): how the microphone button understands free speech.
+      const SizedBox(height: 8),
+      Semantics(header: true, child: Text('Voice understanding', style: Theme.of(context).textTheme.titleMedium)),
+      SegmentedButton<String>(
+        segments: const [
+          ButtonSegment(value: 'cloud', label: Text('Cloud'), tooltip: 'A cloud language model, through the Placeframe server'),
+          ButtonSegment(value: 'off', label: Text('Fixed commands'), tooltip: 'Only the fixed commands, on the phone'),
+        ],
+        selected: {c.voiceUnderstanding == 'off' ? 'off' : 'cloud'},
+        onSelectionChanged: (v) => setState(() => c.voiceUnderstanding = v.first),
+      ),
+      Text(
+          c.voiceUnderstanding == 'off'
+              ? 'The microphone button understands the fixed commands (say help). Nothing is sent.'
+              : 'The microphone button understands free speech. Your spoken request goes as text, with the place names '
+                  'of this map, to the Placeframe server and a cloud language model. Audio, images and your position '
+                  'are not sent. Without a connection: the fixed commands. A language model on the phone is not '
+                  'available yet.',
+          style: Theme.of(context).textTheme.bodySmall),
+      const SizedBox(height: 12),
       Text('Server: ${c.serverUrl}\nUser: ${c.username}'),
       TextFormField(initialValue: c.realm, decoration: const InputDecoration(labelText: 'Keycloak realm'), onChanged: (v) => c.realm = v),
       TextFormField(initialValue: c.clientId, decoration: const InputDecoration(labelText: 'Client id'), onChanged: (v) => c.clientId = v),
@@ -1017,6 +1142,10 @@ void openImportFromCamera(BuildContext context, LocalizationSession session) {
             notificationsNeeded: _notificationDialogComes,
             askNotifications: _askNotifications,
             openStatus: (context) => openImportStatus(context, session),
+            confirmUpload: ConsentGate.instance == null
+                ? null
+                : (context, {required wifiOnly}) => ConsentGate.instance!.upload(context, wifiOnly: wifiOnly),
+            contributeDefault: session.api.contributeDefault,
             testCamera: Sim.enabled || _fakeCameraUrl.isNotEmpty,
             sourceOptions: {
               if (_fakeCameraUrl.isNotEmpty) 'fake': {'url': _fakeCameraUrl},

@@ -9,6 +9,7 @@ import 'config.dart';
 import 'floorplan.dart';
 import 'geo.dart';
 import 'phone_device.dart';
+import 'region_block.dart';
 
 class MapInfo {
   MapInfo(this.json);
@@ -105,7 +106,7 @@ class Localization {
 
 // The Placeframe API calls this app uses (same endpoints as the Unity client and the Python tools).
 class PlaceframeApi {
-  PlaceframeApi(this.config, this.auth, {http.Client? client}) : _client = client ?? http.Client();
+  PlaceframeApi(this.config, this.auth, {http.Client? client}) : _client = client ?? newHttpClient();
 
   final Config config;
   final Auth auth;
@@ -114,6 +115,9 @@ class PlaceframeApi {
   // The User-Agent names the phone's make, model and OS version; the localization recorder keeps it in the query logs.
   Future<Map<String, String>> _headers() async =>
       {'Authorization': 'Bearer ${await auth.token()}', 'User-Agent': (await PhoneDevice.current()).userAgent()};
+
+  // The sign-in headers, for a client of the map-updater that is not in this class (lib/voice_cloud.dart).
+  Future<Map<String, String>> authHeaders() => _headers();
 
   Uri _uri(String path, [Map<String, String>? query]) => Uri.parse('${config.serverUrl}$path').replace(queryParameters: query);
 
@@ -131,6 +135,15 @@ class PlaceframeApi {
   dynamic _check(http.Response r) {
     if (r.statusCode >= 400) throw ApiException(r.statusCode, r.body);
     return r.body.isEmpty ? null : jsonDecode(r.body);
+  }
+
+  // The account's age category from the phone platform (age_signal.dart): 'adult', 'minor' or 'unknown'. Returns
+  // the category that the server keeps (a report of 'unknown' does not change a known one).
+  Future<String> putAgeSignal(String category, String source) async {
+    final r = await _client.put(_uri('/account/age-signal'),
+        headers: {...await _headers(), 'Content-Type': 'application/json'},
+        body: jsonEncode({'category': category, 'source': source}));
+    return (_check(r) as Map<String, dynamic>)['category'] as String;
   }
 
   // All maps, or (with a location) the maps with a camera within [radiusMeters] of it.
@@ -341,6 +354,21 @@ class PlaceframeApi {
         'color': 0,
         'active': true,
       }) as Map<String, dynamic>);
+
+  // One consent record for the audit (lib/consent.dart, POST /consents). The server keeps the first copy of a record
+  // id, so a record sent again is not counted twice.
+  Future<void> postConsent(Map<String, dynamic> record) async {
+    await _postJson('/consents', record);
+  }
+
+  // The contribute switch of the uploads (the account's default on the map-updater, GET {map-updater}/quota): true or
+  // false (a user who never chose uploads private recordings); null when there is no map-updater.
+  Future<bool?> contributeDefault() async {
+    if (config.mapperUrl.isEmpty) return null;
+    final r = await _client.get(Uri.parse('${config.mapperUrl}/quota'), headers: await _headers());
+    final j = _check(r) as Map<String, dynamic>;
+    return j['contribute_default'] == true;
+  }
 }
 
 class ApiException implements Exception {

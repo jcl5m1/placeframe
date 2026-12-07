@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'region_block.dart';
 
 // Settings > Devices and Pair a device (task #362): the API client and the pairing state machine (pure Dart, no
 // widgets). The screens are in lib/devices_screen.dart. Design: placeframe-insta360 docs/client_api.md 2.3 and 3.5.
@@ -79,7 +80,7 @@ class DevicesException implements Exception {
 
 class DevicesApi {
   DevicesApi({required this.baseUrl, required this.token, http.Client? client, this.headers})
-      : _client = client ?? http.Client();
+      : _client = client ?? newHttpClient();
   final String Function() baseUrl;
   final Future<String> Function() token;
   final Future<Map<String, String>> Function()? headers; // extra headers (User-Agent)
@@ -157,7 +158,7 @@ String spokenCode(String code) {
 // "connect a new device", "devices".
 final _pairCommand = RegExp(r"^(?:(?:please|ok|okay|hey)\s+)?(?:"
     r"(?:pair|add|connect|link|set\s+up)\s+(?:a\s+|an\s+|my\s+|the\s+|new\s+|a\s+new\s+)?(?:device|camera|board|sensor)s?|"
-    r"(?:pair|pairing)|(?:open\s+|show\s+(?:me\s+)?)?(?:my\s+)?(?:paired\s+)?devices"
+    r"(?:pair|pairing)|(?:open\s+|show\s+(?:me\s+)?)?(?:my\s+)?(?:paired\s+|linked\s+)?devices"
     r")(?:\s+please)?\s*$");
 bool isPairCommand(String phrase) =>
     _pairCommand.hasMatch(phrase.trim().toLowerCase().replaceAll(RegExp(r'[.!?,]+'), '').replaceAll(RegExp(r'\s+'), ' '));

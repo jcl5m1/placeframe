@@ -1,9 +1,8 @@
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, BinaryIO
 
-from common.boto_clients import create_s3_client
 
-from .settings import get_settings
+from .stores import create_store_client
 
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
@@ -27,15 +26,7 @@ class Storage:
 
 @lru_cache(maxsize=1)
 def _build_storage() -> Storage:
-    settings = get_settings()
-
-    return Storage(
-        s3=create_s3_client(
-            minio_endpoint_url=settings.minio_endpoint_url,
-            minio_access_key=settings.minio_access_key,
-            minio_secret_key=settings.minio_secret_key,
-        )
-    )
+    return Storage(s3=create_store_client())
 
 
 def get_storage() -> Storage:
