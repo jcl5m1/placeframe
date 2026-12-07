@@ -1,0 +1,2 @@
+/* Placeframe (#626): people sign in only with Google; there are no Placeframe passwords. Hide the password form. */
+#kc-form-login { display: none; }

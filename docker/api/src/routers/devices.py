@@ -143,7 +143,7 @@ async def create_pairing(request: Request[Any, Any, Any], session: AsyncSession,
                     user_id=user_id,
                     expires_at=expires_at,
                     code_selector=da.code_selector(code),
-                    code_hash=da.sha256_hex(code),
+                    code_hash=da.secret_hash(code),
                     map_ids=list(dict.fromkeys(data.map_ids)),
                 )
                 session.add(row)
@@ -198,7 +198,7 @@ async def redeem_pairing(request: Request[Any, Any, Any], data: PairRequest) -> 
         ).first()
         if found is None:
             raise _pairing_invalid()
-        if not da.same_hash(found[1], da.sha256_hex(code)):
+        if not da.hash_matches(found[1], code):
             await session.execute(text("SELECT auth.device_pairing_failed(:id)"), {"id": found[0]})
             # The failed try is kept (the transaction commits): 5 of them end the pairing.
             return_error = _pairing_invalid()
@@ -211,12 +211,12 @@ async def redeem_pairing(request: Request[Any, Any, Any], data: PairRequest) -> 
                     ),
                     {
                         "id": found[0],
-                        "hash": da.sha256_hex(code),
+                        "hash": found[1],  # the stored form (SHA-384, or SHA-256 before #587): checked above
                         "name": data.name,
                         "model": data.model,
                         "hw": data.hardware_id,
                         "fw": data.firmware,
-                        "secret": da.sha256_hex(secret),
+                        "secret": da.secret_hash(secret),
                         "ip": _ip(request),
                         "max": da.MAX_DEVICES_PER_USER,
                     },
@@ -263,7 +263,7 @@ async def device_token(
     if (
         state is None
         or state.revoked_at is not None
-        or not da.same_hash(state.secret_hash, da.sha256_hex(data.client_secret or ""))
+        or not da.hash_matches(state.secret_hash, data.client_secret or "")
     ):
         return _oauth_error(HTTP_401_UNAUTHORIZED, "invalid_client")
     if state.last_used < datetime.now(UTC) - timedelta(days=da.UNUSED_DAYS):

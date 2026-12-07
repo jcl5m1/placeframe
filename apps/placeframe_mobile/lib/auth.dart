@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'config.dart';
 import 'sim.dart';
+import 'region_block.dart';
 
 // Sign-in with Google or Apple through Keycloak: the authorization code flow with PKCE in the system browser
 // (flutter_appauth), public client placeframe-mobile, back to the app at org.outernet.placeframe:/oauth2redirect.
@@ -24,7 +25,7 @@ import 'sim.dart';
 class Auth {
   Auth(this.config, {FlutterAppAuth? appAuth, http.Client? client, TokenVault? vault})
       : _appAuth = appAuth ?? const FlutterAppAuth(),
-        _http = client ?? http.Client(),
+        _http = client ?? newHttpClient(),
         _vault = vault ?? (Platform.isAndroid ? ChannelTokenVault() : null);
 
   static const redirectUrl = 'org.outernet.placeframe:/oauth2redirect';

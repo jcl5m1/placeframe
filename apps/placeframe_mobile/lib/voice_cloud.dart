@@ -17,10 +17,11 @@ import 'package:http/http.dart' as http;
 
 import 'voice_llm.dart';
 import 'voice_tools.dart';
+import 'region_block.dart';
 
 class CloudBackend implements LlmBackend {
   CloudBackend({required this.endpoint, required this.headers, http.Client? client, DateTime Function()? clock})
-      : _client = client ?? http.Client(),
+      : _client = client ?? newHttpClient(),
         _clock = clock ?? DateTime.now;
 
   // {map-updater}/voice/route; null: no server set.

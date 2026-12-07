@@ -89,6 +89,10 @@ services:
       KEYCLOAK_ADMIN_PASSWORD: "${KEYCLOAK_ADMIN_PASSWORD:?err}"
       KC_HOSTNAME_DEBUG: "false"
       JAVA_OPTS_KC_HEAP: "-XX:MaxRAMPercentage=25"
+    # The login theme "placeframe" (#626): Placeframe texts, the limited-preview page when Google refuses an account
+    # that is not a test user, no password form. The realm uses it (ops/keycloak_google_only.py apply).
+    volumes:
+      - ./docker/keycloak/themes/placeframe:/opt/keycloak/themes/placeframe:ro
 
   api:
     restart: unless-stopped
@@ -112,7 +116,8 @@ services:
       MINIO_ACCESS_KEY: "${MINIO_API_ACCESS_KEY:?err}"
       MINIO_SECRET_KEY: "${MINIO_API_SECRET_KEY:?err}"
       RECONSTRUCTIONS_BUCKET: dev-reconstructions
-      R2_READ_ENDPOINT_URL: "https://${R2_ACCOUNT_ID:?err}.r2.cloudflarestorage.com"
+      # R2_JURISDICTION_PREFIX "us." for the jurisdiction "us" buckets (#612; their own endpoint); empty: default.
+      R2_READ_ENDPOINT_URL: "https://${R2_ACCOUNT_ID:?err}.${R2_JURISDICTION_PREFIX:-}r2.cloudflarestorage.com"
       R2_READ_ACCESS_KEY: "${R2_API_ACCESS_KEY_ID:?err}"
       R2_READ_SECRET_KEY: "${R2_API_SECRET_ACCESS_KEY:?err}"
       # true: writes and deletes go to R2 first, MinIO is a mirror (docker/api/src/stores.py R2FirstStore).

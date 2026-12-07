@@ -1,6 +1,6 @@
 import json
 from io import BytesIO
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from datamodels.public_dtos import (
@@ -14,7 +14,7 @@ from datamodels.public_dtos import (
     localization_map_to_dto,
 )
 from datamodels.public_tables import LocalizationMap, LocalizationMapCameraPosition, ReconstructionStatus
-from litestar import Router, delete, get, patch, post
+from litestar import Request, Router, delete, get, patch, post
 from litestar.di import Provide
 from litestar.exceptions import ClientException, HTTPException, NotFoundException
 from litestar.params import Parameter
@@ -26,6 +26,7 @@ from sqlalchemy import exists, func, insert, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_session
+from ..geofence import caller_roles, refuse_ecef, refuse_maps
 from ..geo_placement import placement_from_location
 from ..settings import get_settings
 from ..stores import create_store_client
@@ -79,7 +80,9 @@ async def _sync_camera_positions(session: AsyncSession, row: LocalizationMap) ->
 
 
 @post("")
-async def create_localization_map(session: AsyncSession, data: LocalizationMapCreate) -> LocalizationMapRead:
+async def create_localization_map(
+    request: Request[Any, Any, Any], session: AsyncSession, data: LocalizationMapCreate
+) -> LocalizationMapRead:
     reconstruction_status = await fetch_reconstruction_status(session, data.reconstruction_id)
 
     if reconstruction_status != ReconstructionStatus.SUCCEEDED:
@@ -90,6 +93,7 @@ async def create_localization_map(session: AsyncSession, data: LocalizationMapCr
     row = localization_map_from_dto(data)
     if all(getattr(row, field) == value for field, value in _UNPLACED.items()):
         _place_from_capture_location(row)
+    refuse_maps([row], caller_roles(request.auth))
 
     session.add(row)
 
@@ -146,6 +150,9 @@ async def fetch_localization_maps(
 
     if has_spatial and (ids or reconstruction_ids):
         raise ClientException("Cannot combine spatial filter with ids or reconstruction_ids")
+
+    if has_spatial:
+        refuse_ecef(position_x, position_y, position_z)
 
     if ids and reconstruction_ids:
         raise ClientException("Cannot filter by both ids and reconstruction_ids")
@@ -209,7 +216,9 @@ async def get_localization_map(session: AsyncSession, id: UUID) -> LocalizationM
 
 
 @patch("/{id:uuid}")
-async def update_localization_map(session: AsyncSession, id: UUID, data: LocalizationMapUpdate) -> LocalizationMapRead:
+async def update_localization_map(
+    request: Request[Any, Any, Any], session: AsyncSession, id: UUID, data: LocalizationMapUpdate
+) -> LocalizationMapRead:
     row = await session.get(LocalizationMap, id)
 
     if not row:
@@ -217,6 +226,8 @@ async def update_localization_map(session: AsyncSession, id: UUID, data: Localiz
 
     updated_fields = data.model_dump(exclude_unset=True).keys()
     localization_map_apply_dto(row, data)
+    if any(f in _TRANSFORM_FIELDS for f in updated_fields):
+        refuse_maps([row], caller_roles(request.auth))
 
     await session.flush()
     await session.refresh(row)
@@ -229,7 +240,10 @@ async def update_localization_map(session: AsyncSession, id: UUID, data: Localiz
 
 @patch("")
 async def update_localization_maps(
-    session: AsyncSession, data: list[LocalizationMapBatchUpdate], allow_missing: bool = False
+    request: Request[Any, Any, Any],
+    session: AsyncSession,
+    data: list[LocalizationMapBatchUpdate],
+    allow_missing: bool = False,
 ) -> list[LocalizationMapRead]:
     rows: list[tuple[LocalizationMap, LocalizationMapBatchUpdate]] = []
     for localization_map in data:
@@ -240,6 +254,8 @@ async def update_localization_maps(
             continue
 
         localization_map_apply_batch_update_dto(row, localization_map)
+        if any(f in _TRANSFORM_FIELDS for f in localization_map.model_dump(exclude_unset=True).keys()):
+            refuse_maps([row], caller_roles(request.auth))
         rows.append((row, localization_map))
 
     await session.flush()

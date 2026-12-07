@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'region_block.dart';
 
 // Settings > Devices and Pair a device (task #362): the API client and the pairing state machine (pure Dart, no
 // widgets). The screens are in lib/devices_screen.dart. Design: placeframe-insta360 docs/client_api.md 2.3 and 3.5.
@@ -79,7 +80,7 @@ class DevicesException implements Exception {
 
 class DevicesApi {
   DevicesApi({required this.baseUrl, required this.token, http.Client? client, this.headers})
-      : _client = client ?? http.Client();
+      : _client = client ?? newHttpClient();
   final String Function() baseUrl;
   final Future<String> Function() token;
   final Future<Map<String, String>> Function()? headers; // extra headers (User-Agent)

@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'region_block.dart';
 
 // Points of interest (task #78): named map points that the user drops by voice ("kitchen sink"), kept per map on the
 // phone and on the map-updater (GET/POST <mapper>/maps/<map id>/pois, PATCH/DELETE .../pois/<poi id>, schema
@@ -69,7 +70,7 @@ class PoiServerException implements Exception {
 }
 
 class MapperPoiClient implements PoiClient {
-  MapperPoiClient({required this.baseUrl, required this.token, http.Client? client}) : _client = client ?? http.Client();
+  MapperPoiClient({required this.baseUrl, required this.token, http.Client? client}) : _client = client ?? newHttpClient();
 
   final String Function() baseUrl; // Config.mapperUrl, e.g. https://host/mapper/api
   final Future<String> Function() token;

@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'issue_report.dart';
 import 'test_guide.dart';
+import 'region_block.dart';
 
 // What to test (task #64): the checks the agents need on the real phone, from the map-updater
 // (GET <mapperUrl>/device-tests?place=..., mapper/device_tests.py). Settings > What to test shows the list for the
@@ -47,7 +48,7 @@ class DeviceTest {
 
 class DeviceTestsClient {
   DeviceTestsClient({required this.baseUrl, required this.token, http.Client? client})
-      : _client = client ?? http.Client();
+      : _client = client ?? newHttpClient();
   final String Function() baseUrl;
   final Future<String> Function() token;
   final http.Client _client;

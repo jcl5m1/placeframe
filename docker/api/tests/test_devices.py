@@ -57,8 +57,8 @@ def test_pairing_happy_path(client: TestClient[Any], user: dict[str, str], caplo
         stored = db.execute("SELECT secret_hash FROM devices WHERE id = %s", (body["device_id"],)).fetchone()
         codes = db.execute("SELECT code_hash, code_selector FROM device_pairings WHERE id = %s", (pairing["id"],))
         code_row = codes.fetchone()
-    assert stored is not None and stored[0] == da.sha256_hex(body["device_secret"])
-    assert code_row is not None and code_row[0] == da.sha256_hex(code) and code_row[1] == code[:2]
+    assert stored is not None and stored[0] == da.secret_hash(body["device_secret"])
+    assert code_row is not None and code_row[0] == da.secret_hash(code) and code_row[1] == code[:2]
     # The server's log records (not the test client's own request lines; the GET /pair/<code> URL holds the code).
     logged = "\n".join(r.getMessage() for r in caplog.records if not r.name.startswith(("httpx", "httpcore")))
     assert body["device_secret"] not in logged and code not in logged and body["access_token"] not in logged

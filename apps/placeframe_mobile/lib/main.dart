@@ -34,6 +34,7 @@ import 'map_picker.dart';
 import 'navigate.dart';
 import 'poi.dart';
 import 'poi_view.dart';
+import 'region_block.dart';
 import 'sim.dart';
 import 'test_guide.dart';
 import 'tests_card.dart';
@@ -191,7 +192,12 @@ class _PlaceframeAppState extends State<PlaceframeApp> {
       navigatorKey: _navigator,
       // The app's screen as a picture for issue reports (IssueReporter.screenshot).
       // The test guide's bar (#236) is part of the app's frame, so it stays on top of every page.
-      builder: (context, child) => RepaintBoundary(key: IssueReporter.boundaryKey, child: TestGuideFrame(child: child)),
+      // A 451 answer from the server (#625, region_block.dart): the region message in place of every screen.
+      builder: (context, child) => ValueListenableBuilder<bool>(
+          valueListenable: regionBlocked,
+          builder: (context, blocked, _) => blocked
+              ? const RegionBlockedScreen()
+              : RepaintBoundary(key: IssueReporter.boundaryKey, child: TestGuideFrame(child: child))),
       theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF4CC2FF), brightness: Brightness.dark)),
       home: !widget.auth.loggedIn
           ? LoginScreen(

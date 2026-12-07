@@ -31,8 +31,8 @@ from .database import auth_session
 from .errors import DEVICE_AZP, api_error
 from .settings import get_settings
 
-# Device credentials and tokens. A paired device has a device id and a secret (only its sha256 is stored); with them
-# it gets access tokens (POST /devices/token) that this API signs (HS256, DEVICE_TOKEN_SECRET) and that act as the
+# Device credentials and tokens. A paired device has a device id and a secret (only its SHA-384 is stored); with them
+# it gets access tokens (POST /devices/token) that this API signs (HS512, DEVICE_TOKEN_SECRET) and that act as the
 # device's owner: sub is the owner's Keycloak id and placeframe_tenant the owner's tenant, so row-level security works
 # as for the owner. Each request with a device token checks the device row (a removed device is refused at once), the
 # route allow-list and the per-device limits. The limits are kept in memory: the API runs as one process.
@@ -174,8 +174,34 @@ def code_selector(code: str) -> str:
     return code[:SELECTOR_LENGTH]
 
 
-def sha256_hex(value: str) -> str:
-    return hashlib.sha256(value.encode()).hexdigest()
+# Hashes and token signatures use SHA-384/512, the hashes of NSA CNSA 2.0 (#587). Rows and tokens made before #587
+# use SHA-256: they are still accepted (a stored hash of 64 hex characters; a token with alg HS256, 15 min at most)
+# until LEGACY_SHA256_UNTIL, then refused. On 12-07 the production API had no active device and device tokens off.
+SIGNING_ALG = "HS512"
+LEGACY_SHA256_UNTIL = datetime(2027, 1, 7, tzinfo=UTC)
+
+
+def legacy_sha256_ok(now: datetime | None = None) -> bool:
+    """HS256 tokens and SHA-256 rows from before #587 are accepted until LEGACY_SHA256_UNTIL (the transition)."""
+    return (now or datetime.now(UTC)) < LEGACY_SHA256_UNTIL
+
+
+def accepted_algs() -> list[str]:
+    return ["HS512", "HS256"] if legacy_sha256_ok() else ["HS512"]
+
+
+def secret_hash(value: str) -> str:
+    """SHA-384 hex (96 characters) of a device secret or a pairing code: the form that is stored."""
+    return hashlib.sha384(value.encode()).hexdigest()
+
+
+def hash_matches(stored: str, value: str) -> bool:
+    """value hashes to stored: SHA-384, or SHA-256 for a hash of 64 hex characters (stored before #587; only until
+    LEGACY_SHA256_UNTIL)."""
+    if len(stored) == 64 and not legacy_sha256_ok():
+        return False
+    digest = hashlib.sha256 if len(stored) == 64 else hashlib.sha384
+    return same_hash(stored, digest(value.encode()).hexdigest())
 
 
 def same_hash(a: str, b: str) -> bool:
@@ -228,7 +254,7 @@ class TokenKeys:
     def sign(self, claims: dict[str, Any]) -> str:
         if self.signing_kid is None:
             raise api_error(HTTP_503_SERVICE_UNAVAILABLE, "devices_off", "Device tokens are not set up on this server")
-        return jwt.encode(claims, self.keys[self.signing_kid], algorithm="HS256", headers={"kid": self.signing_kid})
+        return jwt.encode(claims, self.keys[self.signing_kid], algorithm=SIGNING_ALG, headers={"kid": self.signing_kid})
 
     def verify(self, token: str) -> dict[str, Any]:
         def refuse(why: str) -> HTTPException:
@@ -245,7 +271,7 @@ class TokenKeys:
             claims: dict[str, Any] = jwt.decode(
                 token,
                 key,
-                algorithms=["HS256"],
+                algorithms=accepted_algs(),
                 audience=settings.auth_audience,
                 issuer=device_issuer(),
                 options={"require": ["exp", "iat", "sub", "device_id"]},
