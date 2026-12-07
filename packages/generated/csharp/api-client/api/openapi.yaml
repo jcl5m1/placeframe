@@ -1892,6 +1892,86 @@ paths:
       summary: UpdateDevice
       tags:
       - Default
+  /consents:
+    get:
+      deprecated: false
+      operationId: get_consents
+      parameters:
+      - allowEmptyValue: false
+        allowReserved: false
+        deprecated: false
+        explode: true
+        in: query
+        name: kind
+        required: false
+        schema:
+          enum:
+          - terms
+          - navigation_safety
+          - navigation_safety_always
+          - navigation_safety_always_off
+          - upload
+          - upload_always
+          - upload_always_off
+          - cloud_voice_notice
+          - null
+          nullable: true
+          type: string
+        style: form
+      - allowEmptyValue: false
+        allowReserved: false
+        deprecated: false
+        explode: true
+        in: query
+        name: limit
+        required: false
+        schema:
+          default: 100
+          type: integer
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: "#/components/schemas/ConsentRead"
+                type: array
+          description: "Request fulfilled, document follows"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/get_capture_sessions_400_response"
+          description: Bad request syntax or unsupported method
+      summary: GetConsents
+      tags:
+      - Default
+    post:
+      deprecated: false
+      operationId: create_consent
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConsentCreate"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConsentRead"
+          description: "Document created, URL follows"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/get_capture_sessions_400_response"
+          description: Bad request syntax or unsupported method
+      summary: CreateConsent
+      tags:
+      - Default
   /groups:
     delete:
       deprecated: false
@@ -3028,6 +3108,137 @@ components:
       required:
       - capture_sessions
       title: CaptureSessionsExpanded
+      type: object
+    ConsentCreate:
+      example:
+        age_confirmed: true
+        terms_version: terms_version
+        app_version: ""
+        wifi_only: true
+        kind: terms
+        local_day: 2000-01-23
+        contribute: true
+        id: 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        text_version: text_version
+        source: app
+        accepted_at: 2000-01-23T04:56:07.000+00:00
+      properties:
+        id:
+          format: uuid
+          type: string
+        kind:
+          enum:
+          - terms
+          - navigation_safety
+          - navigation_safety_always
+          - navigation_safety_always_off
+          - upload
+          - upload_always
+          - upload_always_off
+          - cloud_voice_notice
+          type: string
+        terms_version:
+          maxLength: 40
+          minLength: 1
+          type: string
+        text_version:
+          maxLength: 40
+          minLength: 1
+          type: string
+        accepted_at:
+          description: datetime with the constraint that the value must have timezone
+            info
+          format: date-time
+          title: Created At
+          type: string
+        local_day:
+          format: date
+          type: string
+        app_version:
+          default: ""
+          maxLength: 80
+          type: string
+        source:
+          default: app
+          enum:
+          - app
+          - web
+          type: string
+        age_confirmed:
+          nullable: true
+          type: boolean
+        contribute:
+          nullable: true
+          type: boolean
+        wifi_only:
+          nullable: true
+          type: boolean
+      required:
+      - accepted_at
+      - id
+      - kind
+      - local_day
+      - terms_version
+      - text_version
+      title: ConsentCreate
+      type: object
+    ConsentRead:
+      example:
+        recorded_at: 2000-01-23T04:56:07.000+00:00
+        age_confirmed: true
+        terms_version: terms_version
+        app_version: app_version
+        wifi_only: true
+        kind: kind
+        local_day: 2000-01-23
+        contribute: true
+        id: 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        text_version: text_version
+        source: source
+        accepted_at: 2000-01-23T04:56:07.000+00:00
+      properties:
+        id:
+          format: uuid
+          type: string
+        kind:
+          type: string
+        terms_version:
+          type: string
+        text_version:
+          type: string
+        accepted_at:
+          format: date-time
+          type: string
+        local_day:
+          format: date
+          type: string
+        app_version:
+          type: string
+        source:
+          type: string
+        age_confirmed:
+          nullable: true
+          type: boolean
+        contribute:
+          nullable: true
+          type: boolean
+        wifi_only:
+          nullable: true
+          type: boolean
+        recorded_at:
+          format: date-time
+          type: string
+      required:
+      - accepted_at
+      - app_version
+      - id
+      - kind
+      - local_day
+      - recorded_at
+      - source
+      - terms_version
+      - text_version
+      title: ConsentRead
       type: object
     CreateGraphRequest:
       example:

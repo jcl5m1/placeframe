@@ -4315,6 +4315,182 @@
         "deprecated": false
       }
     },
+    "/consents": {
+      "get": {
+        "tags": [
+          "Consents"
+        ],
+        "summary": "GetConsents",
+        "operationId": "get_consents",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "terms",
+                "navigation_safety",
+                "navigation_safety_always",
+                "navigation_safety_always_off",
+                "upload",
+                "upload_always",
+                "upload_always_off",
+                "cloud_voice_notice",
+                null
+              ],
+              "nullable": true
+            },
+            "required": false,
+            "deprecated": false,
+            "allowEmptyValue": false,
+            "allowReserved": false
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 100
+            },
+            "required": false,
+            "deprecated": false,
+            "allowEmptyValue": false,
+            "allowReserved": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ConsentRead"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status_code": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "extra": {
+                      "additionalProperties": {},
+                      "anyOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "array",
+                          "items": {}
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "detail",
+                    "status_code"
+                  ],
+                  "description": "Validation Exception",
+                  "example": {
+                    "status_code": 400,
+                    "detail": "Bad Request",
+                    "extra": {}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      },
+      "post": {
+        "tags": [
+          "Consents"
+        ],
+        "summary": "CreateConsent",
+        "operationId": "create_consent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Document created, URL follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentRead"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status_code": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "extra": {
+                      "additionalProperties": {},
+                      "anyOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "array",
+                          "items": {}
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "detail",
+                    "status_code"
+                  ],
+                  "description": "Validation Exception",
+                  "example": {
+                    "status_code": 400,
+                    "detail": "Bad Request",
+                    "extra": {}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      }
+    },
     "/groups": {
       "get": {
         "tags": [
@@ -6151,6 +6327,142 @@
           "capture_sessions"
         ],
         "title": "CaptureSessionsExpanded"
+      },
+      "ConsentCreate": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "terms",
+              "navigation_safety",
+              "navigation_safety_always",
+              "navigation_safety_always_off",
+              "upload",
+              "upload_always",
+              "upload_always_off",
+              "cloud_voice_notice"
+            ]
+          },
+          "terms_version": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1
+          },
+          "text_version": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1
+          },
+          "accepted_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "datetime with the constraint that the value must have timezone info"
+          },
+          "local_day": {
+            "type": "string",
+            "format": "date"
+          },
+          "app_version": {
+            "type": "string",
+            "maxLength": 80,
+            "default": ""
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "app",
+              "web"
+            ],
+            "default": "app"
+          },
+          "age_confirmed": {
+            "nullable": true,
+            "type": "boolean"
+          },
+          "contribute": {
+            "nullable": true,
+            "type": "boolean"
+          },
+          "wifi_only": {
+            "nullable": true,
+            "type": "boolean"
+          }
+        },
+        "type": "object",
+        "required": [
+          "accepted_at",
+          "id",
+          "kind",
+          "local_day",
+          "terms_version",
+          "text_version"
+        ],
+        "title": "ConsentCreate"
+      },
+      "ConsentRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "terms_version": {
+            "type": "string"
+          },
+          "text_version": {
+            "type": "string"
+          },
+          "accepted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "local_day": {
+            "type": "string",
+            "format": "date"
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "age_confirmed": {
+            "nullable": true,
+            "type": "boolean"
+          },
+          "contribute": {
+            "nullable": true,
+            "type": "boolean"
+          },
+          "wifi_only": {
+            "nullable": true,
+            "type": "boolean"
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "accepted_at",
+          "app_version",
+          "id",
+          "kind",
+          "local_day",
+          "recorded_at",
+          "source",
+          "terms_version",
+          "text_version"
+        ],
+        "title": "ConsentRead"
       },
       "CreateGraphRequest": {
         "properties": {

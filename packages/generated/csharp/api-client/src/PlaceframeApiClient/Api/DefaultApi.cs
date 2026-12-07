@@ -111,6 +111,24 @@ namespace PlaceframeApiClient.Api
         /// <returns>ApiResponse of List&lt;CaptureSessionRead&gt;</returns>
         ApiResponse<List<CaptureSessionRead>> CreateCaptureSessionsWithHttpInfo(List<CaptureSessionCreate> captureSessionCreate, bool? overwrite = default);
         /// <summary>
+        /// CreateConsent
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="consentCreate"></param>
+        /// <returns>ConsentRead</returns>
+        ConsentRead CreateConsent(ConsentCreate consentCreate);
+
+        /// <summary>
+        /// CreateConsent
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="consentCreate"></param>
+        /// <returns>ApiResponse of ConsentRead</returns>
+        ApiResponse<ConsentRead> CreateConsentWithHttpInfo(ConsentCreate consentCreate);
+        /// <summary>
         /// CreateGraph
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
@@ -706,6 +724,26 @@ namespace PlaceframeApiClient.Api
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
         /// <returns>ApiResponse of CaptureSessionsExpanded</returns>
         ApiResponse<CaptureSessionsExpanded> GetCaptureSessionsExpandedWithHttpInfo();
+        /// <summary>
+        /// GetConsents
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="kind"> (optional)</param>
+        /// <param name="limit"> (optional, default to 100)</param>
+        /// <returns>List&lt;ConsentRead&gt;</returns>
+        List<ConsentRead> GetConsents(string? kind = default, int? limit = default);
+
+        /// <summary>
+        /// GetConsents
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="kind"> (optional)</param>
+        /// <param name="limit"> (optional, default to 100)</param>
+        /// <returns>ApiResponse of List&lt;ConsentRead&gt;</returns>
+        ApiResponse<List<ConsentRead>> GetConsentsWithHttpInfo(string? kind = default, int? limit = default);
         /// <summary>
         /// GetDeviceSelf
         /// </summary>
@@ -1592,6 +1630,29 @@ namespace PlaceframeApiClient.Api
         /// <returns>Task of ApiResponse (List&lt;CaptureSessionRead&gt;)</returns>
         Cysharp.Threading.Tasks.UniTask<ApiResponse<List<CaptureSessionRead>>> CreateCaptureSessionsWithHttpInfoAsync(List<CaptureSessionCreate> captureSessionCreate, bool? overwrite = default, System.Threading.CancellationToken cancellationToken = default);
         /// <summary>
+        /// CreateConsent
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="consentCreate"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ConsentRead</returns>
+        Cysharp.Threading.Tasks.UniTask<ConsentRead> CreateConsentAsync(ConsentCreate consentCreate, System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// CreateConsent
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="consentCreate"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (ConsentRead)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<ConsentRead>> CreateConsentWithHttpInfoAsync(ConsentCreate consentCreate, System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
         /// CreateGraph
         /// </summary>
         /// <remarks>
@@ -2352,6 +2413,31 @@ namespace PlaceframeApiClient.Api
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
         /// <returns>Task of ApiResponse (CaptureSessionsExpanded)</returns>
         Cysharp.Threading.Tasks.UniTask<ApiResponse<CaptureSessionsExpanded>> GetCaptureSessionsExpandedWithHttpInfoAsync(System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// GetConsents
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="kind"> (optional)</param>
+        /// <param name="limit"> (optional, default to 100)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of List&lt;ConsentRead&gt;</returns>
+        Cysharp.Threading.Tasks.UniTask<List<ConsentRead>> GetConsentsAsync(string? kind = default, int? limit = default, System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// GetConsents
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="kind"> (optional)</param>
+        /// <param name="limit"> (optional, default to 100)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (List&lt;ConsentRead&gt;)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<List<ConsentRead>>> GetConsentsWithHttpInfoAsync(string? kind = default, int? limit = default, System.Threading.CancellationToken cancellationToken = default);
         /// <summary>
         /// GetDeviceSelf
         /// </summary>
@@ -4041,6 +4127,123 @@ namespace PlaceframeApiClient.Api
             if (this.ExceptionFactory != null)
             {
                 Exception _exception = this.ExceptionFactory("CreateCaptureSessions", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// CreateConsent 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="consentCreate"></param>
+        /// <returns>ConsentRead</returns>
+        public ConsentRead CreateConsent(ConsentCreate consentCreate)
+        {
+            PlaceframeApiClient.Client.ApiResponse<ConsentRead> localVarResponse = CreateConsentWithHttpInfo(consentCreate);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// CreateConsent 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="consentCreate"></param>
+        /// <returns>ApiResponse of ConsentRead</returns>
+        public PlaceframeApiClient.Client.ApiResponse<ConsentRead> CreateConsentWithHttpInfo(ConsentCreate consentCreate)
+        {
+            // verify the required parameter 'consentCreate' is set
+            if (consentCreate == null)
+                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'consentCreate' when calling DefaultApi->CreateConsent");
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+                "application/json"
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.Data = consentCreate;
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Post<ConsentRead>("/consents", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("CreateConsent", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// CreateConsent 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="consentCreate"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ConsentRead</returns>
+        public async Cysharp.Threading.Tasks.UniTask<ConsentRead> CreateConsentAsync(ConsentCreate consentCreate, System.Threading.CancellationToken cancellationToken = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<ConsentRead> localVarResponse = await CreateConsentWithHttpInfoAsync(consentCreate, cancellationToken);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// CreateConsent 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="consentCreate"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (ConsentRead)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<ConsentRead>> CreateConsentWithHttpInfoAsync(ConsentCreate consentCreate, System.Threading.CancellationToken cancellationToken = default)
+        {
+            // verify the required parameter 'consentCreate' is set
+            if (consentCreate == null)
+                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'consentCreate' when calling DefaultApi->CreateConsent");
+
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+                "application/json"
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.Data = consentCreate;
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.PostAsync<ConsentRead>("/consents", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("CreateConsent", localVarResponse);
                 if (_exception != null) throw _exception;
             }
 
@@ -7730,6 +7933,131 @@ namespace PlaceframeApiClient.Api
             if (this.ExceptionFactory != null)
             {
                 Exception _exception = this.ExceptionFactory("GetCaptureSessionsExpanded", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetConsents 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="kind"> (optional)</param>
+        /// <param name="limit"> (optional, default to 100)</param>
+        /// <returns>List&lt;ConsentRead&gt;</returns>
+        public List<ConsentRead> GetConsents(string? kind = default, int? limit = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<List<ConsentRead>> localVarResponse = GetConsentsWithHttpInfo(kind, limit);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetConsents 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="kind"> (optional)</param>
+        /// <param name="limit"> (optional, default to 100)</param>
+        /// <returns>ApiResponse of List&lt;ConsentRead&gt;</returns>
+        public PlaceframeApiClient.Client.ApiResponse<List<ConsentRead>> GetConsentsWithHttpInfo(string? kind = default, int? limit = default)
+        {
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            if (kind != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "kind", kind));
+            }
+            if (limit != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "limit", limit));
+            }
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Get<List<ConsentRead>>("/consents", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetConsents", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetConsents 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="kind"> (optional)</param>
+        /// <param name="limit"> (optional, default to 100)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of List&lt;ConsentRead&gt;</returns>
+        public async Cysharp.Threading.Tasks.UniTask<List<ConsentRead>> GetConsentsAsync(string? kind = default, int? limit = default, System.Threading.CancellationToken cancellationToken = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<List<ConsentRead>> localVarResponse = await GetConsentsWithHttpInfoAsync(kind, limit, cancellationToken);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetConsents 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="kind"> (optional)</param>
+        /// <param name="limit"> (optional, default to 100)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (List&lt;ConsentRead&gt;)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<List<ConsentRead>>> GetConsentsWithHttpInfoAsync(string? kind = default, int? limit = default, System.Threading.CancellationToken cancellationToken = default)
+        {
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            if (kind != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "kind", kind));
+            }
+            if (limit != null)
+            {
+                localVarRequestOptions.QueryParameters.Add(PlaceframeApiClient.Client.ClientUtils.ParameterToMultiMap("", "limit", limit));
+            }
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.GetAsync<List<ConsentRead>>("/consents", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetConsents", localVarResponse);
                 if (_exception != null) throw _exception;
             }
 

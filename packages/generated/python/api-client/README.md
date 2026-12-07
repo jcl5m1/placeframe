@@ -87,6 +87,7 @@ Class | Method | HTTP request | Description
 *DefaultApi* | [**create_camera_profile**](docs/DefaultApi.md#create_camera_profile) | **POST** /camera-profiles | CreateCameraProfile
 *DefaultApi* | [**create_capture_session**](docs/DefaultApi.md#create_capture_session) | **POST** /capture_sessions | CreateCaptureSession
 *DefaultApi* | [**create_capture_sessions**](docs/DefaultApi.md#create_capture_sessions) | **POST** /capture_sessions/bulk | CreateCaptureSessions
+*DefaultApi* | [**create_consent**](docs/DefaultApi.md#create_consent) | **POST** /consents | CreateConsent
 *DefaultApi* | [**create_graph**](docs/DefaultApi.md#create_graph) | **POST** /graph | CreateGraph
 *DefaultApi* | [**create_group**](docs/DefaultApi.md#create_group) | **POST** /groups | CreateGroup
 *DefaultApi* | [**create_groups_batch**](docs/DefaultApi.md#create_groups_batch) | **POST** /groups/batch | CreateGroupsBatch
@@ -120,6 +121,7 @@ Class | Method | HTTP request | Description
 *DefaultApi* | [**get_capture_session_rig_config**](docs/DefaultApi.md#get_capture_session_rig_config) | **GET** /capture_sessions/{id}/rig_config | GetCaptureSessionRigConfig
 *DefaultApi* | [**get_capture_sessions**](docs/DefaultApi.md#get_capture_sessions) | **GET** /capture_sessions | GetCaptureSessions
 *DefaultApi* | [**get_capture_sessions_expanded**](docs/DefaultApi.md#get_capture_sessions_expanded) | **GET** /capture_sessions/expanded | GetCaptureSessionsExpanded
+*DefaultApi* | [**get_consents**](docs/DefaultApi.md#get_consents) | **GET** /consents | GetConsents
 *DefaultApi* | [**get_device_self**](docs/DefaultApi.md#get_device_self) | **GET** /devices/self | GetDeviceSelf
 *DefaultApi* | [**get_devices**](docs/DefaultApi.md#get_devices) | **GET** /devices | GetDevices
 *DefaultApi* | [**get_groups**](docs/DefaultApi.md#get_groups) | **GET** /groups | GetGroups
@@ -173,6 +175,8 @@ Class | Method | HTTP request | Description
  - [CaptureSessionRead](docs/CaptureSessionRead.md)
  - [CaptureSessionUpdate](docs/CaptureSessionUpdate.md)
  - [CaptureSessionsExpanded](docs/CaptureSessionsExpanded.md)
+ - [ConsentCreate](docs/ConsentCreate.md)
+ - [ConsentRead](docs/ConsentRead.md)
  - [CreateGraphRequest](docs/CreateGraphRequest.md)
  - [CreateGraphResponse](docs/CreateGraphResponse.md)
  - [DeviceRead](docs/DeviceRead.md)
