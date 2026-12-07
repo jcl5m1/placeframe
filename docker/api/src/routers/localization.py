@@ -46,6 +46,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import map_group_plan as mg
+from ..age_gate import refuse_minor
 from ..database import get_session
 from ..errors import api_error, is_device
 from ..position_hint import PositionHint, PositionHintField, position_in_map_frame
@@ -89,7 +90,7 @@ class MapLocalization(BaseModel):
     metrics: LocalizationMetrics
 
 
-@post("/", operation_class=MultipartRequestOperation)
+@post("/", operation_class=MultipartRequestOperation, guards=[refuse_minor])
 async def localize_image(
     request: Request[Any, Any, Any],
     session: AsyncSession,
@@ -242,7 +243,7 @@ class TrackedMapLocalization(BaseModel):
 # Localization of a moving client (OpenCV axes): each frame carries its pose in the client's odometry frame
 # (ARCore/ARKit world) and a per-session id. The localizer tracks every place the frames could be from and returns
 # the most probable one, with its probability; weak matches that fit the trajectory count, stray ones are ignored.
-@post("/track", operation_class=MultipartRequestOperation)
+@post("/track", operation_class=MultipartRequestOperation, guards=[refuse_minor])
 async def localize_tracked(
     request: Request[Any, Any, Any],
     session: AsyncSession,

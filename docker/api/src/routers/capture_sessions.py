@@ -34,6 +34,7 @@ from pydantic import AwareDatetime, BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..age_gate import refuse_minor
 from ..database import get_session
 from ..storage import get_storage
 
@@ -83,7 +84,7 @@ class CaptureSessionUploadRequest(MultipartRequestModel):
     recorded_at: AwareDatetime | None = None
 
 
-@post("", operation_class=MultipartRequestOperation)
+@post("", operation_class=MultipartRequestOperation, guards=[refuse_minor])
 async def create_capture_session(
     session: AsyncSession,
     data: Annotated[CaptureSessionUploadRequest, Body(media_type=RequestEncodingType.MULTI_PART)],
@@ -112,7 +113,7 @@ async def create_capture_session(
     return capture_session_to_dto(row)
 
 
-@post("/bulk")
+@post("/bulk", guards=[refuse_minor])
 async def create_capture_sessions(
     session: AsyncSession, data: list[CaptureSessionCreate], overwrite: bool = False
 ) -> list[CaptureSessionRead]:
