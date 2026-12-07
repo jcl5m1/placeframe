@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     r2_write: bool = False
 
     localizer_container_url: AnyHttpUrl = Field()
+    # Sent as X-PF-Localizer when LOCALIZER_CONTAINER_URL is the edge GPU pool (Worker path /edge/localizer).
+    localizer_secret: str | None = None
     loki_url: AnyHttpUrl = Field()
 
     reconstructions_bucket: str = Field(...)

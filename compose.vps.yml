@@ -119,6 +119,8 @@ services:
       R2_WRITE: "${R2_WRITE:-false}"
       # The localizer is on a GPU host: the edge Worker's GPU pool, or a GPU machine over Tailscale.
       LOCALIZER_CONTAINER_URL: "${VPS_LOCALIZER_URL:?err}"
+      # The secret of the Worker path /edge/localizer (the edge GPU pool); empty for a localizer on a tailnet.
+      LOCALIZER_SECRET: "${VPS_LOCALIZER_SECRET:-}"
       # Loki is not on the VPS: ZED box logs go to a hosted Loki push URL.
       LOKI_URL: "${VPS_LOKI_URL:?err}"
 

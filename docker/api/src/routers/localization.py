@@ -153,7 +153,7 @@ async def _localize(
         )
     ).all()
 
-    async with ApiClient(Configuration(host=str(settings.localizer_container_url))) as api_client:
+    async with _localizer_api() as api_client:
         try:
             localizations = await DefaultApi(api_client).localize_image(
                 reconstruction_ids=list(reconstruction_id_to_map_id.keys()),
@@ -277,7 +277,11 @@ async def localize_tracked(
     if (hint := await _group_frame_hint(session, data.map_ids, data.position_hint)) is not None:
         form["position_hint"] = json.dumps(hint)
     try:
-        async with httpx.AsyncClient(base_url=_tracking_localizer(data.session_id), timeout=60) as client:
+        async with httpx.AsyncClient(
+            base_url=_tracking_localizer(data.session_id),
+            timeout=60,
+            headers=LOCALIZER_HEADERS,
+        ) as client:
             response = await client.post(
                 "/localization/track",
                 data=form,
@@ -413,7 +417,17 @@ async def _group_frame_hint(
 
 # Localizer processes for tracked sessions. A session's tracker state lives in one process, so each session always goes
 # to the same one (by a hash of its id); several processes use a GPU more fully than one.
+# The localizer behind LOCALIZER_CONTAINER_URL may be the edge GPU pool (the Worker's /edge/localizer path), which
+# needs the shared secret LOCALIZER_SECRET in the header X-PF-Localizer.
+LOCALIZER_HEADERS = {"X-PF-Localizer": settings.localizer_secret} if settings.localizer_secret else {}
 TRACK_URLS = [u.strip() for u in os.environ.get("LOCALIZER_TRACK_URLS", "").split(",") if u.strip()]
+
+
+def _localizer_api() -> ApiClient:
+    client = ApiClient(Configuration(host=str(settings.localizer_container_url)))
+    for name, value in LOCALIZER_HEADERS.items():
+        client.set_default_header(name, value)
+    return client
 
 
 def _tracking_localizer(session_id: str) -> str:
@@ -525,7 +539,7 @@ def _give_to_owner_of(root: Path, paths: list[Path]) -> None:
 
 @get("/version")
 async def get_localizer_version() -> str:
-    async with ApiClient(Configuration(host=str(settings.localizer_container_url))) as api_client:
+    async with _localizer_api() as api_client:
         return await DefaultApi(api_client).get_localizer_version()
 
 
