@@ -2,11 +2,13 @@ from functools import partial
 from os import environ
 
 from common.litestar import create_litestar_app
+from litestar.middleware.base import DefineMiddleware
 from litestar.openapi.config import OpenAPIConfig
 from litestar.openapi.plugins import ScalarRenderPlugin
 from litestar.openapi.spec import Components, OAuthFlow, OAuthFlows, SecurityScheme, Server
 
 from .auth import AuthMiddleware
+from .geofence import GeofenceMiddleware
 from .routers.account_age import router as account_age_router
 from .routers.camera_profiles import router as camera_profiles_router
 from .routers.capture_sessions import router as capture_sessions_router
@@ -28,7 +30,7 @@ from .settings import get_settings
 
 #####
 if environ.get("CODEGEN"):
-    middleware: list[partial[AuthMiddleware]] = []
+    middleware: list[partial[AuthMiddleware] | DefineMiddleware] = []
 
     openapi_config = OpenAPIConfig("Placeframe", "0.1.0", servers=[Server(url="http://localhost:8000")])
 
@@ -38,6 +40,8 @@ else:
     # Open: the pairing help page of the QR code, the redeem of a pairing code and the device token endpoint (they
     # make the token; device_auth.py and routers/devices.py limit them).
     middleware = [
+        # The geo-fence first (outermost): a request from a blocked country or region gets 451 before the token check.
+        DefineMiddleware(GeofenceMiddleware),
         partial(
             AuthMiddleware,
             exclude=[
@@ -48,7 +52,7 @@ else:
                 r"^/devices/pair/?$",
                 r"^/devices/token/?$",
             ],
-        )
+        ),
     ]
 
     openapi_config = OpenAPIConfig(

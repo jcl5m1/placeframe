@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..age_gate import refuse_minor
 from ..database import get_session
+from ..geofence import refuse_location_json
 from ..storage import get_storage
 
 BUCKET = "dev-captures"
@@ -305,9 +306,22 @@ def _validate_capture_session_tar(fileobj: IO[bytes]) -> None:
             if manifest.capture_interval_seconds is not None:
                 _validate_temporal_coverage(tf, manifest.capture_interval_seconds)
 
+            _refuse_blocked_location(tf)
+
         fileobj.seek(0)
     except tarfile.ReadError as e:
         raise HTTPException(status_code=HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Invalid tar file: {e}") from e
+
+
+# A capture recorded in a blocked area (its location.json) is refused with 451, before it is stored.
+def _refuse_blocked_location(tf: tarfile.TarFile) -> None:
+    try:
+        member = tf.getmember("location.json")
+    except KeyError:
+        return
+    location_file = tf.extractfile(member) if member.isfile() else None
+    if location_file is not None:
+        refuse_location_json(location_file.read(64 * 1024))
 
 
 @get(

@@ -26,6 +26,7 @@ from sqlalchemy import exists, func, insert, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_session
+from ..geofence import refuse_ecef, refuse_maps
 from ..geo_placement import placement_from_location
 from ..settings import get_settings
 from ..stores import create_store_client
@@ -90,6 +91,7 @@ async def create_localization_map(session: AsyncSession, data: LocalizationMapCr
     row = localization_map_from_dto(data)
     if all(getattr(row, field) == value for field, value in _UNPLACED.items()):
         _place_from_capture_location(row)
+    refuse_maps([row])
 
     session.add(row)
 
@@ -146,6 +148,9 @@ async def fetch_localization_maps(
 
     if has_spatial and (ids or reconstruction_ids):
         raise ClientException("Cannot combine spatial filter with ids or reconstruction_ids")
+
+    if has_spatial:
+        refuse_ecef(position_x, position_y, position_z)
 
     if ids and reconstruction_ids:
         raise ClientException("Cannot filter by both ids and reconstruction_ids")
@@ -217,6 +222,8 @@ async def update_localization_map(session: AsyncSession, id: UUID, data: Localiz
 
     updated_fields = data.model_dump(exclude_unset=True).keys()
     localization_map_apply_dto(row, data)
+    if any(f in _TRANSFORM_FIELDS for f in updated_fields):
+        refuse_maps([row])
 
     await session.flush()
     await session.refresh(row)
@@ -240,6 +247,8 @@ async def update_localization_maps(
             continue
 
         localization_map_apply_batch_update_dto(row, localization_map)
+        if any(f in _TRANSFORM_FIELDS for f in localization_map.model_dump(exclude_unset=True).keys()):
+            refuse_maps([row])
         rows.append((row, localization_map))
 
     await session.flush()
