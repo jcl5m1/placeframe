@@ -115,6 +115,9 @@ class PlaceframeApi {
   Future<Map<String, String>> _headers() async =>
       {'Authorization': 'Bearer ${await auth.token()}', 'User-Agent': (await PhoneDevice.current()).userAgent()};
 
+  // The sign-in headers, for a client of the map-updater that is not in this class (lib/voice_cloud.dart).
+  Future<Map<String, String>> authHeaders() => _headers();
+
   Uri _uri(String path, [Map<String, String>? query]) => Uri.parse('${config.serverUrl}$path').replace(queryParameters: query);
 
   Future<dynamic> _get(String path, [Map<String, String>? query]) async {
