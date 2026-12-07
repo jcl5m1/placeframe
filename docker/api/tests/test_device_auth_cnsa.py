@@ -93,3 +93,18 @@ def test_stored_hashes_are_sha384_and_old_sha256_rows_match():
     old = hashlib.sha256(secret.encode()).hexdigest()  # a row from before #587
     assert da.hash_matches(old, secret)
     assert not da.hash_matches(old, "other")
+
+
+def test_hs256_and_sha256_are_refused_after_the_transition(monkeypatch: pytest.MonkeyPatch):
+    keys = da.TokenKeys.parse(f"1:{SECRET_1}")
+    old = jwt.encode(claims(), SECRET_1.encode(), algorithm="HS256", headers={"kid": "1"})
+    secret = da.new_secret()
+    old_row = hashlib.sha256(secret.encode()).hexdigest()
+    assert da.legacy_sha256_ok(da.LEGACY_SHA256_UNTIL.replace(day=6))
+    assert not da.legacy_sha256_ok(da.LEGACY_SHA256_UNTIL)
+    monkeypatch.setattr(da, "legacy_sha256_ok", lambda now=None: False)
+    with pytest.raises(HTTPException):
+        keys.verify(old)
+    assert not da.hash_matches(old_row, secret)
+    assert da.hash_matches(da.secret_hash(secret), secret)  # SHA-384 rows and HS512 tokens still work
+    assert keys.verify(keys.sign(claims()))["scope"] == da.SCOPE
