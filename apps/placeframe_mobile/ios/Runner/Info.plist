@@ -70,6 +70,8 @@
 	<string>The camera is used to localize against Placeframe maps and to record captures.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Your location selects nearby maps and places new captures on the globe.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>The microphone lets you interrupt spoken guidance by talking.</string>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
 		<string>arkit</string>

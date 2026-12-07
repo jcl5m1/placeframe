@@ -580,6 +580,24 @@ The Kotlin tests (`android/app/src/test`) use Robolectric for SQLite and OkHttp'
 updater that follows the real protocol (`FakeMapper.kt`), and a fake camera with faults (`MockCamera.kt`: a drop in
 the middle of a file, a slow link, a stall, no `Range`, camera gone) for the copy from the camera (`CopierTest.kt`).
 
+## iOS CI
+
+`.github/workflows/placeframe-mobile-ios.yml` (task #594) runs in GitHub Actions on pushes to `local/main` and on pull
+requests that change `apps/placeframe_mobile/**`, and by hand (`gh workflow run "Placeframe Mobile iOS"`):
+
+- `dart-tests` (Linux): `flutter analyze` and `flutter test`.
+- `ios-simulator` (macOS, Apple silicon): `flutter build ios --simulator --debug --no-codesign`, then an iPhone
+  simulator (`tool/ios_ci/boot_simulator.py`: the newest iOS runtime) runs `integration_test/` (an app start smoke
+  test). No signing, no Apple account, no secrets. Flutter 3.50 adds the plugins with Swift Package Manager, not
+  CocoaPods.
+
+Not tested in the simulator: the camera, ARKit (`placeframe/ar` says "not available"), the microphone, Bluetooth and
+the Insta360 camera. These native channels have no iOS side yet, so on iOS a call gets `MissingPluginException`:
+`placeframe/transfer` (Insta360 copy, upload queue, token vault), `placeframe/voice` (speech recognition),
+`placeframe/motion` (step motion). The app start does not need them (the smoke test passes); the screens that use
+them are not tested on iOS. The macOS job takes about 7.5 min (80 billed minutes on a private repository,
+macOS counts 10x).
+
 ## Status
 
 - Android: compiles (`flutter build apk --debug`); runs in the emulator tests above (all pass); not yet run on a
@@ -588,5 +606,5 @@ the middle of a file, a slow link, a stall, no `Range`, camera gone) for the cop
   `PF_SCREENSHOT_DIR` to save the renders as PNG. Not yet tested on a device.
 - Points of interest and walk replay: unit and widget tests (`test/poi_*`, `test/walk_replay_test.dart`); not yet
   tested on a device.
-- iOS: written but not compiled (no macOS build host was available).
+- iOS: compiles for the simulator and starts there (iOS CI above); not yet run on a device, no signed build.
 - Not included: an AR view, AR content, map placement editing.
