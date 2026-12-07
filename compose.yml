@@ -240,6 +240,7 @@ services:
       PUBLIC_URL: "https://${PUBLIC_DOMAIN:?err}"
       AUTH_AUDIENCE: "${AUTH_AUDIENCE:?err}"
       AUTH_ISSUER_URL: "https://${PUBLIC_DOMAIN:?err}/auth/realms/placeframe-dev"
+      AUTH_EXTRA_ISSUER_URLS: "${AUTH_EXTRA_ISSUER_URLS:-}"
       AUTH_URL: "https://${PUBLIC_DOMAIN:?err}/auth/realms/placeframe-dev/protocol/openid-connect/auth"
       AUTH_TOKEN_URL: "https://${PUBLIC_DOMAIN:?err}/auth/realms/placeframe-dev/protocol/openid-connect/token"
       AUTH_CERTS_URL: "http://keycloak:8080/realms/placeframe-dev/protocol/openid-connect/certs"

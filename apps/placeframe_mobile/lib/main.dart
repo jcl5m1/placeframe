@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:geolocator/geolocator.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -35,8 +36,16 @@ import 'test_guide.dart';
 import 'tests_card.dart';
 import 'top_down.dart';
 import 'uploads_screen.dart';
+import 'voice_cloud.dart';
 import 'voice_command.dart';
+import 'voice_llm.dart';
 import 'walk_replay.dart';
+
+VoiceAssets? voiceAssets;
+
+// The one-time notice before the first cloud request (VoiceNotice): on, unless the build says
+// --dart-define=PF_VOICE_NOTICE=false.
+const voiceNoticeOn = bool.fromEnvironment('PF_VOICE_NOTICE', defaultValue: true);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -68,6 +77,13 @@ Future<void> main() async {
     }
   }
   if (Sim.enabled) Sim.listen(config.serverUrl); // emulator tests (lib/sim.dart): commands from the test server
+  // Voice understanding (#561): the tool list and the prompt version, sent with each request to a model back end.
+  try {
+    voiceAssets = VoiceAssets.fromText(toolsJson: await rootBundle.loadString('assets/voice/tools.json'),
+        promptJson: await rootBundle.loadString('assets/voice/prompt.json'));
+  } catch (e) {
+    debugPrint('PF: voice assets not loaded: $e'); // then the string matcher only
+  }
   runApp(PlaceframeApp(config: config, auth: auth, api: PlaceframeApi(config, auth)));
 }
 
@@ -195,7 +211,22 @@ class _LocalizeScreenState extends State<LocalizeScreen> {
       pairDevice: (context) => Navigator.of(context)
           .push(MaterialPageRoute<void>(builder: (_) => PairDeviceScreen(env: DevicesEnv.of(widget.session)))),
       importFromCamera: ImportQueue.instance == null ? null : (context) => openImportFromCamera(context, widget.session),
-      importStatus: ImportQueue.instance == null ? null : (context) => openImportStatus(context, widget.session));
+      importStatus: ImportQueue.instance == null ? null : (context) => openImportStatus(context, widget.session),
+      currentMap: () => widget.session.maps.where((m) => m.id == widget.session.nav.mapId).firstOrNull,
+      // Voice understanding (#562, #566): the cloud model through the map-updater by default; Settings can turn it
+      // off. The on-device model (#573) is the fallback when it is built.
+      assets: voiceAssets,
+      policy: () => VoicePolicy.parse(widget.session.config.voiceUnderstanding),
+      backend: CloudBackend(
+          endpoint: () {
+            final base = widget.session.config.mapperUrl;
+            return base.isEmpty ? null : Uri.parse('$base/voice/route');
+          },
+          headers: widget.session.api.authHeaders),
+      notice: VoiceNotice(
+          given: () => widget.session.config.voiceNoticeGiven,
+          setGiven: () => widget.session.config.voiceNoticeGiven = true,
+          enabled: voiceNoticeOn && !Sim.enabled));
 
   @override
   Widget build(BuildContext context) {
@@ -847,7 +878,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         FilledButton.icon(
             style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(88)),
             icon: const Icon(Icons.devices_other),
-            label: const Text('Devices'),
+            label: const Text('Linked Devices'),
             onPressed: () => Navigator.of(context)
                 .push(MaterialPageRoute<void>(builder: (_) => DevicesScreen(env: DevicesEnv.of(widget.session!))))),
         const SizedBox(height: 12),
@@ -881,6 +912,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'and errors. On: it also says each tracking change and how sure it is, "On route" while you walk, each work '
             'item step, and confirmations of buttons.'),
       ),
+      // Voice understanding (#562, #566): how the microphone button understands free speech.
+      const SizedBox(height: 8),
+      Semantics(header: true, child: Text('Voice understanding', style: Theme.of(context).textTheme.titleMedium)),
+      SegmentedButton<String>(
+        segments: const [
+          ButtonSegment(value: 'cloud', label: Text('Cloud'), tooltip: 'A cloud language model, through the Placeframe server'),
+          ButtonSegment(value: 'off', label: Text('Fixed commands'), tooltip: 'Only the fixed commands, on the phone'),
+        ],
+        selected: {c.voiceUnderstanding == 'off' ? 'off' : 'cloud'},
+        onSelectionChanged: (v) => setState(() => c.voiceUnderstanding = v.first),
+      ),
+      Text(
+          c.voiceUnderstanding == 'off'
+              ? 'The microphone button understands the fixed commands (say help). Nothing is sent.'
+              : 'The microphone button understands free speech. Your spoken request goes as text, with the place names '
+                  'of this map, to the Placeframe server and a cloud language model. Audio, images and your position '
+                  'are not sent. Without a connection: the fixed commands. A language model on the phone is not '
+                  'available yet.',
+          style: Theme.of(context).textTheme.bodySmall),
+      const SizedBox(height: 12),
       Text('Server: ${c.serverUrl}\nUser: ${c.username}'),
       TextFormField(initialValue: c.realm, decoration: const InputDecoration(labelText: 'Keycloak realm'), onChanged: (v) => c.realm = v),
       TextFormField(initialValue: c.clientId, decoration: const InputDecoration(labelText: 'Client id'), onChanged: (v) => c.clientId = v),

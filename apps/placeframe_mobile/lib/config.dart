@@ -87,6 +87,16 @@ class Config {
   bool get verboseSpeech => _prefs.getBool('verboseSpeech') ?? false;
   set verboseSpeech(bool v) => _prefs.setBool('verboseSpeech', v);
 
+  // Voice understanding (#562, #566; the user's decision of 2026-12-07): 'cloud' (default: the cloud model through
+  // the Placeframe server; offline or at the time limit the string matcher), 'device' (the model on the phone, not
+  // built yet), 'off' (the string matcher only). See VoicePolicy in lib/voice_llm.dart.
+  String get voiceUnderstanding => _prefs.getString('voiceUnderstanding') ?? 'cloud';
+  set voiceUnderstanding(String v) => _prefs.setString('voiceUnderstanding', v);
+
+  // The one-time notice that spoken requests go as text to the server and the cloud model was said (VoiceNotice).
+  bool get voiceNoticeGiven => _prefs.getBool('voiceNoticeGiven') ?? false;
+  set voiceNoticeGiven(bool v) => _prefs.setBool('voiceNoticeGiven', v);
+
   String get tokenUrl => '$serverUrl/auth/realms/$realm/protocol/openid-connect/token';
   String get authorizeUrl => '$serverUrl/auth/realms/$realm/protocol/openid-connect/auth';
   String get logoutUrl => '$serverUrl/auth/realms/$realm/protocol/openid-connect/logout';

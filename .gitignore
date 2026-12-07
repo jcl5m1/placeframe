@@ -25,3 +25,4 @@ tidy-commits.json
 artifacts/
 .pnpm-store/
 .credentials
+.env.vps

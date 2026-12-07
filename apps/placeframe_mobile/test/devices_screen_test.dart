@@ -97,7 +97,7 @@ void main() {
     // Back to the list: the removed device is not in it; the screen goes back to normal.
     await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
-    expect(find.text('No paired devices'), findsOneWidget);
+    expect(find.text('No linked devices'), findsOneWidget);
     expect(screenOn.last, false);
     expect(bright.last, false);
     semantics.dispose();
@@ -132,7 +132,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(server.pairings[id]!['state'], 'cancelled');
     expect(server.calls, contains('DELETE /devices/pairings/$id'));
-    expect(find.text('No paired devices'), findsOneWidget);
+    expect(find.text('No linked devices'), findsOneWidget);
   });
 
   testWidgets('list: name, model, last seen, maps; Rename; Remove after the confirm dialog', (tester) async {
@@ -176,7 +176,7 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, 'Remove'));
     await tester.pumpAndSettle();
     expect(d['revoked_at'], isNotNull);
-    expect(find.text('No paired devices'), findsOneWidget);
+    expect(find.text('No linked devices'), findsOneWidget);
     expect(said.last, 'Removed: Kitchen camera.');
     semantics.dispose();
   });
