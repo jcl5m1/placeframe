@@ -16,6 +16,7 @@ import 'sim.dart';
 import 'spoken_place.dart';
 import 'voice.dart';
 import 'voice_feedback.dart';
+import 'voice_tools.dart';
 
 // A place to walk to: a room of the floor plan (task #61) or a point of interest the user dropped by voice (#78).
 class Destination {
@@ -648,15 +649,25 @@ class NavigationController extends ChangeNotifier {
   // A spoken destination from another voice input (the microphone button, lib/voice_command.dart).
   Future<String?> resolveSpoken(List<String> said) => _resolve(said, retry: true);
 
+  // "Where is the fridge?" (#567, decision E): says where the place is and asks "Do you want directions?"; "yes"
+  // starts them. Several places fit: asks which one first.
+  Future<String?> findPlace(List<String> said) => _resolve(said, retry: true, find: true);
+
+  // A full command said as the answer to a question of this controller ("take me to the kitchen", "where am I"): the
+  // question ends and the command runs (set by lib/voice_command.dart). Returns false when the answer is not a
+  // command.
+  Future<bool> Function(List<String> said)? onOtherCommand;
+
   // Natural language first (lib/spoken_place.dart), then an exact name, then the clearly best fuzzy match; else 2-3
   // spoken suggestions and the answer at once, by voice; nothing here needs the screen (user, device tests
   // poi-navigate and destination-suggest 11-29). The buttons on the screen are extra, for sighted users.
-  Future<String?> _resolve(List<String> said, {bool retry = false}) async {
+  // Several places fit the words ("the bathroom" with bathroom 1 and bathroom 2): the user chooses (#567).
+  // [find]: say where the place is and ask before directions start.
+  Future<String?> _resolve(List<String> said, {bool retry = false, bool find = false}) async {
+    final which = ambiguousIn(said);
+    if (which != null) return askWhich(which, find: find);
     final hit = match(said) ?? clearBest(said);
-    if (hit != null) {
-      go(hit);
-      return null;
-    }
+    if (hit != null) return _chosen(hit, find);
     final close = suggest(said);
     if (close.isEmpty) {
       final text = notFoundText();
@@ -666,7 +677,7 @@ class NavigationController extends ChangeNotifier {
         return text;
       }
       final again = await _ask(text, 'A room name, or one of your points');
-      return again == null || again.isEmpty ? text : _resolve(again);
+      return again == null || again.isEmpty ? text : _resolve(again, find: find);
     }
     suggestions = close;
     notifyListeners();
@@ -675,17 +686,186 @@ class NavigationController extends ChangeNotifier {
     final answer = await _ask(text, close.length == 1 ? 'Yes, or a name' : 'The first one, the second one, or a name');
     if (answer == null || answer.isEmpty) return text;
     final pick = pickSuggestion(answer, close) ?? match(answer) ?? clearBest(answer);
-    if (pick != null) {
-      go(pick);
-      return null;
-    }
+    if (pick != null) return _chosen(pick, find);
     if (answer.any((a) => RegExp(r'\b(no|cancel|neither|none|stop)\b').hasMatch(a.toLowerCase()))) {
       suggestions = const [];
       notifyListeners();
       speaker.say(Cue(speaker.now, CueKind.info, 'OK.', priority: 3, key: 'confirm'));
       return '';
     }
-    return retry ? _resolve(answer) : text;
+    return retry ? _resolve(answer, find: find) : text;
+  }
+
+  Future<String?> _chosen(Destination d, bool find) async {
+    if (!find) {
+      go(d);
+      return null;
+    }
+    return sayWhereIs(d);
+  }
+
+  // ------------------------------------------------------------------------------------- ask which, where is (#567)
+
+  // The places that the first phrase fits when it fits several and names none of them in full: rooms of one type
+  // ("bathroom", "toilet" with bathroom 1 and bathroom 2), points that share a word ("sink" with kitchen sink and
+  // bathroom sink), "room 2" with bedroom 2 and bathroom 2. Nearest first, at most 3. Null: not ambiguous.
+  List<Destination>? ambiguousIn(List<String> said) {
+    final p = plan;
+    if (p == null || said.isEmpty) return null;
+    final phrase = spokenPlace(said.first);
+    if (phrase.isEmpty) return null;
+    final rooms = destinations(), points = poiDestinations();
+    final all = [...points, ...rooms];
+    final names = [for (final d in all) d.label];
+    final rules = CodeRules(names, rooms: {for (final d in rooms) d.label});
+    // A place named in full, by a point name or a room label ("bathroom 2", "kitchen sink"), is not ambiguous.
+    if (names.any((n) => CodeRules.norm(n) == CodeRules.norm(phrase))) return null;
+    var picked = <Destination>[];
+    final byWords = rules.ambiguous(phrase);
+    if (byWords != null) {
+      picked = [for (final n in byWords.$1) all.firstWhere((d) => d.label == n)];
+    } else {
+      final h = here;
+      final hits = p.findRooms(phrase, level: h?.$1, at: h?.$2, includePossible: false)
+          .where((t) => t.match == 'name' && t.areaName == null)
+          .toList();
+      final labels = <String>{for (final t in hits) t.room.label};
+      if (labels.length < 2) return null;
+      picked = [for (final l in labels) rooms.firstWhere((d) => d.label == l)];
+    }
+    if (picked.length < 2 && byWords?.$2 != 'room_number') return null;
+    picked.sort((a, b) => (a.distance ?? 1e9).compareTo(b.distance ?? 1e9));
+    return picked.take(maxChoices).toList();
+  }
+
+  static const maxChoices = 3;
+  static const cancelled = 'OK, cancelled.';
+
+  // "Bathroom 1, or bathroom 2? Or say the name.": the answers "the first", "the second one", "the nearest", a number
+  // or the name choose; "stop", "cancel" or "no" end the question; a full command ends it and runs; after
+  // [askTries] answers that choose nothing (or silence): "OK, cancelled." Directions start to the choice, or with
+  // [find] the app says where it is.
+  Future<String?> askWhich(List<Destination> options, {bool find = false}) async {
+    final question = options.length == 1
+        ? 'Do you mean ${options.first.spoken}?'
+        : '${whichQuestion([for (final d in options) d.spoken])} Or say the name.';
+    Sim.event({'ev': 'ask_which', 'labels': [for (final d in options) d.label], 'find': find});
+    suggestions = options;
+    notifyListeners();
+    try {
+      for (var tries = 0; tries < askTries; tries++) {
+        final answer = await _ask(question, 'The first one, the second one, the nearest, or a name');
+        if (answer == null) return question; // no speech recognition: the buttons show the choices
+        Sim.event({'ev': 'ask_answer', 'phrases': answer});
+        if (answer.isEmpty) continue;
+        if (_cancels(answer)) {
+          _sayAnswer(cancelled);
+          return '';
+        }
+        final pick = pickChoice(answer, options);
+        if (pick != null) return await _chosen(pick, find);
+        if (await onOtherCommand?.call(answer) ?? false) return '';
+      }
+      _sayAnswer(cancelled);
+      return '';
+    } finally {
+      suggestions = const [];
+      notifyListeners();
+    }
+  }
+
+  static const askTries = 2;
+
+  // "The fridge is in the kitchen, 4 metres, to 2 o'clock. Do you want directions?"; "yes" starts them.
+  Future<String?> sayWhereIs(Destination d) async {
+    final text = '${whereIsText(d)} Do you want directions?';
+    Sim.event({'ev': 'find_place', 'label': d.label, 'kind': d.kind, 'distance_m': d.distance?.round()});
+    final answer = await _askYesNo(text);
+    if (answer == null) return text;
+    if (answer) {
+      go(d);
+      return null;
+    }
+    return '';
+  }
+
+  // Where [d] is, made from the floor plan and the engine: its room (for a point), level, distance, clock direction.
+  String whereIsText(Destination d) {
+    final p = plan, h = here, e = engine;
+    final name = d.spoken[0].toUpperCase() + d.spoken.substring(1);
+    final room = d.kind == 'poi' && p != null ? p.roomAt(d.level, d.goal).room : null;
+    final parts = <String>[];
+    if (room != null) parts.add('in ${room.spoken}');
+    if (p != null && (p.levels.length > 1 && (h == null || h.$1 != d.level))) parts.add('on the ${p.levelName(d.level)} level');
+    final known = h != null && (e?.certain ?? false) && d.distance != null;
+    if (known) {
+      parts.add(d.distance! < 1.5 ? 'here, within 1 metre' : '${metres(d.distance!)} away');
+      final dir = h.$1 == d.level ? e!.clockTo(d.goal) : null;
+      if (dir != null && d.distance! >= 1.5) parts.add(dir);
+    }
+    return parts.isEmpty ? '$name is in this map.' : '$name is ${parts.join(', ')}.';
+  }
+
+  // A yes/no question: true for yes, false for no, silence or an unclear answer (the question is over), null without
+  // speech recognition. A full command as the answer runs (false).
+  Future<bool?> _askYesNo(String question) async {
+    final answer = await _ask(question, 'Yes or no');
+    if (answer == null) return null;
+    Sim.event({'ev': 'yes_no', 'question': question, 'phrases': answer});
+    if (answer.isEmpty) return false;
+    if (isYes(answer)) return true;
+    if (isNo(answer)) {
+      _sayAnswer('OK.');
+      return false;
+    }
+    if (await onOtherCommand?.call(answer) ?? false) return false;
+    _sayAnswer(cancelled);
+    return false;
+  }
+
+  // A yes/no question that other parts of the app ask with this controller's voice (lib/voice_command.dart).
+  Future<bool?> askYesNo(String question) => _askYesNo(question);
+
+  static bool isYes(List<String> answer) {
+    final a = answer.first.toLowerCase();
+    return RegExp(r"\b(yes|yeah|yep|yup|sure|ok|okay|please|do it|go ahead|correct|right|of course|start)\b").hasMatch(a) &&
+        !RegExp(r"\b(no|not|don't|dont|cancel|stop)\b").hasMatch(a);
+  }
+
+  static bool isNo(List<String> answer) =>
+      RegExp(r"\b(no|nope|not now|don't|dont|cancel|stop|never mind|nevermind|neither|none)\b").hasMatch(answer.first.toLowerCase());
+
+  static bool _cancels(List<String> answer) =>
+      RegExp(r"^(?:(?:no|ok|okay)\s+)?(?:stop|cancel|no|never mind|nevermind|neither|none|forget it)(?:\s+(?:it|that|please))?$")
+          .hasMatch(normalizePoiName(answer.first));
+
+  // The end of a question ("OK.", "OK, cancelled."): always said, so the user knows that the app does not listen.
+  void _sayAnswer(String text) => speaker.say(Cue(speaker.now, CueKind.info, text, priority: 3, key: 'answer'));
+
+  // The answer to "Bathroom 1, or bathroom 2?": the name (exact, then close), "the nearest", an ordinal or a number.
+  static Destination? pickChoice(List<String> answer, List<Destination> options) {
+    const ordinals = {'first': 0, '1st': 0, 'second': 1, '2nd': 1, 'third': 2, '3rd': 2};
+    for (final a in answer) {
+      final q = CodeRules.norm(spokenPlace(a));
+      for (final d in options) {
+        if (CodeRules.norm(d.label) == q || CodeRules.norm(d.label).replaceAll(' ', '') == q.replaceAll(' ', '')) return d;
+      }
+      final w = CodeRules.norm(a).split(' ');
+      if (w.any((x) => const {'nearest', 'closest', 'nearer', 'closer'}.contains(x))) return options.first;
+      for (final x in w) {
+        final i = ordinals[x];
+        if (i != null && i < options.length) return options[i];
+      }
+      if (w.contains('last') && options.length > 1) return options.last;
+      // A number ("2", "two", "number two") is the number in a name: bathroom 2.
+      const numbers = {'one': '1', 'two': '2', 'three': '3', 'four': '4', 'five': '5'};
+      final num = w.map((x) => numbers[x] ?? x).where((x) => RegExp(r'^\d+$').hasMatch(x)).firstOrNull;
+      if (num != null) {
+        final named = options.where((d) => CodeRules.norm(d.label).split(' ').contains(num)).toList();
+        if (named.length == 1) return named.first;
+      }
+    }
+    return pickSuggestion(answer, options);
   }
 
   // Says [question] and listens at once; null without speech recognition.

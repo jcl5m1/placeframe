@@ -1341,6 +1341,14 @@ class GuidanceEngine {
     return h == 12 ? 'straight ahead' : 'to $h o\'clock';
   }
 
+  // The clock direction from the user to [target] on the user's level ("to 3 o'clock", "straight ahead"); null
+  // while the position or the facing is not known, or the user is at the target.
+  String? clockTo(P2 target) {
+    final q = _pos;
+    if (q == null || q.dist(target) < 0.5) return null;
+    return _clockFor(headingOf(q, target));
+  }
+
   String? _clockFor(double heading) {
     final f = _facing;
     if (f == null) return null;
