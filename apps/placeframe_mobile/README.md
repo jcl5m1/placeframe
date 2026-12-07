@@ -163,9 +163,11 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
     `noBackupFilesDir`. Each row has the file, its size and SHA-256, the target map, the server and the user, the
     state and the retry data. A row never goes to another server or user. Dart only shows the state and sends
     commands (platform channel `placeframe/transfer`, events `placeframe/transfer/events`).
-  - **The upload** is a user-initiated data transfer job (`UploadJobService`). It runs on a network that is not
-    metered (Wi-Fi). The Settings switch **Upload recordings on mobile data** allows each network with internet
-    access. Android keeps the job over an app restart and a phone restart, and stops and starts it with the
+  - **The upload** is a user-initiated data transfer job (`UploadJobService`). It runs only on a validated network
+    that is not metered (Wi-Fi). It never uses mobile data, and a metered Wi-Fi (a phone's hotspot) counts as
+    mobile data. There is no setting for it (user decision 12-07, #601). On mobile data the upload waits and its row
+    says "Waiting for Wi-Fi". An older build stored the setting `allow_metered`: the app deletes it at its start and
+    ignores it, and when it was on, schedules the job again with the Wi-Fi rule. Android keeps the job over an app restart and a phone restart, and stops and starts it with the
     network. One recording at a time, oldest first, in pieces of 8 MB, with the map updater's protocol
     (`POST /uploads/check`, `POST /uploads`, `PATCH` and `GET /uploads/{id}`; placeframe-insta360
     `docs/client_api.md` section 10). After each interruption the server's offset decides where the upload
@@ -547,9 +549,10 @@ tool/sim_test/run_all.sh                 # all tests, about 15 minutes; --only s
   job or the watchdog continued); the same when the test also cancels Android's upload job, so only the watchdog
   can continue; in airplane mode the row waits (`upload_waiting`, code
   `no_network`, no retry count, no error speech) and continues when the network is back; on mobile data (the emulator's
-  Wi-Fi off; its mobile data is metered) a running upload and a new recording wait, and continue on Wi-Fi, or with
-  the setting "Upload recordings on mobile data"; a `401`
-  makes one token refresh; an ended session gives the sign-in state with one notification and one spoken line, and
+  Wi-Fi off; its mobile data is metered) a running upload and a new recording wait, Settings has no switch for
+  mobile data, the Uploads screen says "Waiting for Wi-Fi" for both rows, and both continue on Wi-Fi; a stored
+  `allow_metered=true` of an older build (written into `shared_prefs/pf_transfer.xml`) is deleted at the app's
+  start and the upload still waits on mobile data; a `401` makes one token refresh; an ended session gives the sign-in state with one notification and one spoken line, and
   the row continues after the sign-in. The row states come from the app's database file (`run-as ... cat
   no_backup/transfer.db`): the answer of the channel method `queue` in the log is cut after about 1000 characters
   (two rows are longer), and a test command gets no answer in airplane mode.
