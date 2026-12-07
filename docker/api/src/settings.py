@@ -45,7 +45,7 @@ class Settings(BaseSettings):
 
     reconstructions_bucket: str = Field(...)
 
-    # Device tokens (device_auth.py): HS256 keys "kid:secret[,kid:secret...]" (the first one signs; all verify), in
+    # Device tokens (device_auth.py): HS512 keys "kid:secret[,kid:secret...]" (the first one signs; all verify), in
     # DEVICE_TOKEN_SECRET or in the file DEVICE_TOKEN_SECRET_FILE. Without a key, pairing and device tokens are off.
     device_token_secret: str | None = None
     device_token_secret_file: Path | None = None
