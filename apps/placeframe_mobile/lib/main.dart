@@ -979,9 +979,16 @@ UploadsEnv uploadsEnv(LocalizationSession session) => UploadsEnv(
     say: (text, key) => _sayImport(session, text, key),
     server: () => session.config.mapperUrl,
     user: () => session.config.username,
-    mapId: () => session.selected.firstOrNull,
+    maps: () => _allMaps(session),
     debug: kDebugMode,
     askNotifications: _askNotifications);
+
+// All maps of the user, newest first: the map list of Change… in Import status.
+Future<List<MapInfo>> _allMaps(LocalizationSession session) async {
+  final maps = await session.api.maps();
+  maps.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  return maps;
+}
 
 // Import status: the recordings with the state of each one (the button, and the voice command "import status").
 void openImportStatus(BuildContext context, LocalizationSession session) {
@@ -1008,12 +1015,6 @@ void openImportFromCamera(BuildContext context, LocalizationSession session) {
                 sp.sayAndWait(importCue(sp.now, text, key, state: key == 'import'), timeout: sayTimeout(text)),
             server: () => session.config.mapperUrl,
             user: () => session.config.username,
-            maps: () async {
-              final maps = await session.api.maps();
-              maps.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-              return maps;
-            },
-            mapInUse: () => session.selected.firstOrNull,
             notificationsNeeded: _notificationDialogComes,
             askNotifications: _askNotifications,
             openStatus: (context) => openImportStatus(context, session),

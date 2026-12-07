@@ -27,11 +27,15 @@ import java.util.concurrent.TimeUnit
 // Methods:
 //   unsupported                      -> null, or the reason ("Needs Android 14")
 //   queue                            -> all rows
-//   enqueue {files: [{path, name?, modified_ms?}] | paths, target: {map_id | new_map, folder}, new_name, replace,
+//   enqueue {files: [{path, name?, modified_ms?}] | paths, target: {map_id ("gps") | new_map, folder}, new_name, replace,
 //            keep_copy, server, user} -> the row ids. The files are on the phone; the queue owns them from now on.
 //   pause, resume, retry, cancel, remove, deleteCopy {id}
 //   settings {allow_metered?}        -> {allow_metered}
 //   refresh                          asks the server for the job states now
+//   info {id, fields: {map_id | new_map, new_name, folder, replace, location_note}}
+//                                    -> {applied, not_applied, sent}: late information for a row (UploadInfo.kt)
+//   addToShared {id, map_id}         -> {id, waits_for_camera}: the recording goes to another user's map too,
+//                                       with allow_shared, after the user agreed
 //   takeSignInNotice                 -> true one time after the session ended while rows wait
 //   pickLocalFile                    -> {path, name, size, modified_ms} of a file that the user picked (a copy in
 //                                       the app's storage), or null
@@ -93,6 +97,8 @@ class TransferPlugin(private val activity: Activity, messenger: BinaryMessenger)
             } catch (e: Refused) {
                 main.post { result.error(e.code, e.message, null) }
             } catch (e: CameraException) {
+                main.post { result.error(e.code, e.message, null) }
+            } catch (e: InfoRefused) {
                 main.post { result.error(e.code, e.message, null) }
             } catch (e: SignInNeeded) {
                 main.post { result.error("sign_in", e.message, null) }
@@ -160,6 +166,14 @@ class TransferPlugin(private val activity: Activity, messenger: BinaryMessenger)
             "refresh" -> background {
                 Transfers.pollJobs()
                 null
+            }
+            "info" -> background {
+                UploadInfo(db) { Transfers.client(it) }.send(id, call.argument<Map<String, Any?>>("fields") ?: emptyMap())
+            }
+            "addToShared" -> background {
+                val (newId, camera) = UploadInfo(db) { Transfers.client(it) }.addToShared(id, call.argument<String>("map_id") ?: "")
+                if (camera) CopyService.ensure(context) else UploadScheduler.ensure(context)
+                mapOf("id" to newId, "waits_for_camera" to camera)
             }
             "takeSignInNotice" -> result.success(Transfers.takeSignInNotice())
             "takeCopyNotice" -> result.success(Transfers.takeCopyNotice())

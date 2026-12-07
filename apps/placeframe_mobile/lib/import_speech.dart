@@ -101,7 +101,6 @@ abstract final class ImportText {
 
   static String notInBuild(String label) => '$label is not in this build.';
   static const nothingSelected = 'No recording is selected. Select a recording first.';
-  static const chooseMap = 'Choose a map first, or choose Create a new map.';
   static const signIn = 'Sign in first.';
   static const serverUnknown = 'The server did not answer. Recordings that are on the server already can show as new.';
   static String problem(String text) => 'Import has a problem: $text';

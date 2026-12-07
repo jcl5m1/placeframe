@@ -4,13 +4,13 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'api.dart';
 import 'import_queue.dart';
 import 'import_speech.dart';
-import 'map_picker.dart';
 import 'sim.dart';
+import 'upload_info.dart';
 
-// Import from camera: connect to a camera, pick recordings, choose the map and the options, and start. The copy
+// Import from camera: connect to a camera, pick recordings and the options, and start. The import asks nothing about
+// the map (#545): each recording is sent with map_id "gps", and Import status shows the server's choice with Change…. The copy
 // from the camera to the phone and the upload run native and in the background (kotlin/.../transfer: CameraSource,
 // Copier, CopyService, then the upload queue of lib/import_queue.dart). This file has the list's rules, the
 // channel calls and the screen.
@@ -182,18 +182,14 @@ String selectionSummary(int count, int bytes, int freeBytes) =>
 List<CameraRecording> sortRecordings(Iterable<CameraRecording> list) =>
     list.toList()..sort((a, b) => b.modifiedMs != a.modifiedMs ? b.modifiedMs.compareTo(a.modifiedMs) : b.name.compareTo(a.name));
 
-// Where the recordings go.
-enum TargetKind { gps, existing, newMap }
-
+// The options of an import. The map is not one of them: the server picks it by GPS (#545).
 class ImportOptions {
-  TargetKind target = TargetKind.newMap;
-  String? mapId; // target existing
-  String newMapName = '', folder = ''; // target newMap
-  String updatedName = ''; // target existing: the name for the updated map (optional)
-  bool makeActive = true; // target existing: the updated map becomes the active one
   bool allowMetered = false; // upload on Wi-Fi and mobile data
   bool keepCopies = false;
 }
+
+// The line of the list step instead of a map question.
+const mapByGpsLine = 'Map: the server picks it from the GPS of each recording. You can change it in Import status.';
 
 // A source of this build (Cameras.sources in CopyService.kt).
 class CameraSourceInfo {
@@ -271,12 +267,11 @@ class CameraImport {
   }
 
   Future<EnqueueResult> enqueue(List<CameraRecording> list, ImportOptions o, {required String server, required String user}) async {
-    final existing = o.target == TargetKind.existing;
     final m = await _call(() => queue.raw('enqueueCamera', {
           'paths': [for (final r in list) r.path],
-          'target': {'map_id': existing ? o.mapId : null, 'new_map': !existing, 'folder': existing ? '' : o.folder.trim()},
-          'new_name': (existing ? o.updatedName : o.newMapName).trim(),
-          'replace': existing && o.makeActive,
+          'target': {'map_id': gpsMapId, 'new_map': false, 'folder': ''},
+          'new_name': '',
+          'replace': false,
           'keep_copy': o.keepCopies,
           'server': server,
           'user': user,
@@ -302,14 +297,12 @@ class ImportEnv {
     required this.sayAndWait,
     required this.server,
     required this.user,
-    required this.maps,
-    this.mapInUse,
     this.notificationsNeeded,
     this.askNotifications,
     this.openStatus,
     this.sourceOptions = const {},
     this.testCamera = false,
-    this.gpsTarget = false,
+    this.announce = announceToReader,
     DateTime Function()? now,
   }) : now = now ?? DateTime.now;
 
@@ -318,14 +311,12 @@ class ImportEnv {
   final Future<void> Function(String text, String key) sayAndWait; // ends when the text was said
   final String Function() server; // the map updater URL
   final String Function() user;
-  final Future<List<MapInfo>> Function() maps;
-  final String? Function()? mapInUse; // the map that localization uses now
   final Future<bool> Function()? notificationsNeeded; // true: Android will show its permission dialog
   final Future<void> Function()? askNotifications;
   final void Function(BuildContext context)? openStatus; // opens Import status
   final Map<String, Map<String, dynamic>> sourceOptions; // options for connect, by source id
   final bool testCamera; // use the fake camera of the tests (debug builds list it as the source "fake")
-  final bool gpsTarget; // the server can pick the map by the recording's GPS
+  final Announce announce; // TalkBack
   final DateTime Function() now;
 }
 
@@ -341,7 +332,6 @@ class ImportScreen extends StatefulWidget {
 
 class _ImportScreenState extends State<ImportScreen> {
   final _options = ImportOptions();
-  final _newName = TextEditingController(), _folder = TextEditingController(), _updatedName = TextEditingController();
   final _selected = <String>{}; // paths
   final _thumbs = <String, Uint8List>{};
   StreamSubscription<Map<dynamic, dynamic>>? _events;
@@ -353,7 +343,6 @@ class _ImportScreenState extends State<ImportScreen> {
   List<CameraSourceInfo> _sources = const [];
   CameraInfo? _info;
   List<CameraRecording> _recs = const [];
-  List<MapInfo> _maps = const [];
   int _free = 0;
   bool _serverKnown = true;
   bool _busy = false;
@@ -368,17 +357,11 @@ class _ImportScreenState extends State<ImportScreen> {
   void initState() {
     super.initState();
     _options.allowMetered = _q.allowMetered;
-    final inUse = _env.mapInUse?.call();
-    if (_env.gpsTarget) {
-      _options.target = TargetKind.gps;
-    } else if (inUse != null) {
-      _options
-        ..target = TargetKind.existing
-        ..mapId = inUse;
-    }
     _events = _cam.events.listen(_onEvent);
     _rows = _q.changes.listen((_) {
       if (mounted && _step == _Step.copying) setState(() {});
+      // A recording of this import without GPS: the window that asks for the place (lib/upload_info.dart).
+      if (mounted && (_step == _Step.copying || _step == _Step.ended)) _askNoGps();
     });
     // The states from the server, every 30 s while the screen is open.
     _poll = Timer.periodic(const Duration(seconds: 30), (_) {
@@ -393,9 +376,6 @@ class _ImportScreenState extends State<ImportScreen> {
     _events?.cancel();
     _rows?.cancel();
     _poll?.cancel();
-    _newName.dispose();
-    _folder.dispose();
-    _updatedName.dispose();
     // A running copy keeps the camera (the native side refuses the disconnect then).
     _cam.disconnect();
     super.dispose();
@@ -412,7 +392,6 @@ class _ImportScreenState extends State<ImportScreen> {
   Future<void> _start() async {
     try {
       _sources = [for (final s in await _cam.sources()) if (s.id != 'fake' || _env.testCamera) s];
-      unawaited(_env.maps().then((m) => _set(() => _maps = m)).catchError((Object _) {}));
       // The notification permission: the progress of the copy and of the upload are notifications.
       if (await _env.notificationsNeeded?.call() ?? false) {
         await _env.sayAndWait(ImportText.dialog('notifications'), 'import');
@@ -594,12 +573,7 @@ class _ImportScreenState extends State<ImportScreen> {
   Future<void> _startImport() async {
     final chosen = _chosen;
     if (chosen.isEmpty) return _refuse(ImportText.nothingSelected);
-    if (_options.target == TargetKind.existing && _options.mapId == null) return _refuse(ImportText.chooseMap);
     if (_env.user().isEmpty) return _refuse(ImportText.signIn);
-    _options
-      ..newMapName = _newName.text
-      ..folder = _folder.text
-      ..updatedName = _updatedName.text;
     _set(() {
       _busy = true;
       _error = null;
@@ -626,6 +600,14 @@ class _ImportScreenState extends State<ImportScreen> {
     } finally {
       _set(() => _busy = false);
     }
+  }
+
+  Future<void> _askNoGps() async {
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    final mine = _q.rows.where((r) => _batch.contains(r.id) && r.noGps);
+    if (mine.isEmpty) return;
+    final text = await askNoGps(context, _q, say: _env.say, announce: _env.announce);
+    if (text != null) _set(() => _error = text);
   }
 
   void _refuse(String text) {
@@ -728,7 +710,6 @@ class _ImportScreenState extends State<ImportScreen> {
   List<Widget> _listStep(ThemeData theme) {
     final now = _env.now();
     final count = _chosen.length, bytes = _selectedBytes;
-    final existing = _options.target == TargetKind.existing;
     return [
       Semantics(liveRegion: true, child: Text(selectionSummary(count, bytes, _free))),
       if (!_serverKnown)
@@ -737,36 +718,7 @@ class _ImportScreenState extends State<ImportScreen> {
       if (_recs.isEmpty) const Text('No recordings on the camera.'),
       for (final r in _recs) _recordingRow(r, now, theme),
       const SizedBox(height: 16),
-      Semantics(header: true, child: Text('Where the recordings go', style: theme.textTheme.titleMedium)),
-      _choice('Pick the map by GPS', _env.gpsTarget ? 'The server picks the map that is nearest to the recording' : 'Not available yet',
-          _options.target == TargetKind.gps, _env.gpsTarget ? () => _set(() => _options.target = TargetKind.gps) : null),
-      _choice('Choose a map myself', 'Adds the recordings to a map that you choose', existing,
-          () => _set(() => _options.target = TargetKind.existing)),
-      _choice('Create a new map', 'Makes a new map from the recordings', _options.target == TargetKind.newMap,
-          () => _set(() => _options.target = TargetKind.newMap)),
-      if (existing) ...[
-        const SizedBox(height: 8),
-        MapPicker(
-            maps: _maps,
-            selected: {if (_options.mapId != null) _options.mapId!},
-            // One target map: the latest one ticked.
-            onChanged: (ids) => _set(() {
-                  final added = ids.difference({if (_options.mapId != null) _options.mapId!});
-                  _options.mapId = added.isNotEmpty ? added.first : ids.firstOrNull;
-                })),
-        if (_options.mapId != null && _options.mapId == _env.mapInUse?.call())
-          Padding(padding: const EdgeInsets.only(top: 4), child: Text('This is the map in use.', style: theme.textTheme.bodySmall)),
-        const SizedBox(height: 8),
-        _field(_updatedName, 'Name for the updated map (optional)'),
-        _switch('Make the updated map the active one', 'The old map is kept, but it is not active.', _options.makeActive,
-            (v) => _options.makeActive = v),
-      ],
-      if (_options.target == TargetKind.newMap) ...[
-        const SizedBox(height: 8),
-        _field(_newName, 'Name for the new map (optional)'),
-        const SizedBox(height: 8),
-        _field(_folder, 'Folder for the new map (optional)'),
-      ],
+      const Text(mapByGpsLine),
       const SizedBox(height: 16),
       Semantics(header: true, child: Text('Upload on', style: theme.textTheme.titleMedium)),
       _choice('Wi-Fi only', 'The upload waits for Wi-Fi', !_options.allowMetered, () => _set(() => _options.allowMetered = false)),
@@ -852,12 +804,6 @@ class _ImportScreenState extends State<ImportScreen> {
       constraints: const BoxConstraints(minHeight: 88),
       child: SwitchListTile(
           contentPadding: EdgeInsets.zero, value: value, onChanged: (v) => _set(() => set(v)), title: Text(title), subtitle: Text(subtitle)));
-
-  Widget _field(TextEditingController c, String label) => ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 88),
-      child: Align(
-          alignment: Alignment.centerLeft,
-          child: TextField(controller: c, decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()))));
 
   List<Widget> _copyStep() {
     final (text, frac) = _progress;
