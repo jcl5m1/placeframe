@@ -1,0 +1,130 @@
+# The core host on a VPS: the always-on services without GPU work (#125 step 7).
+#
+#   docker compose --env-file .env --env-file .env.lock --env-file .env.vps \
+#     -f compose.yml -f compose.postgres.yml -f compose.vps.yml up -d
+#
+# Runs Postgres, Keycloak (production mode, its data in Postgres), the API, the gateway, the public filter (Caddy) and
+# state-sync. Not here: MinIO (R2 is the object store), the localizer and the reconstructor (GPU hosts), Loki, Alloy
+# and Grafana (Grafana Cloud), CloudBeaver, ngrok and the Tailscale relay. They are put in the profile "not-on-vps",
+# which is never enabled on the VPS. cloudflared runs as a system service of the VPS (tunnel pf-core-vps) and sends
+# placeframe.lgitech.net to the filter on 127.0.0.1:58082, as on 28palomas.
+#
+# .env.vps holds the VPS-only values (mode 600, never in git): see .env.vps.sample.
+
+x-bounded-logs: &bounded-logs
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "3"
+
+services:
+  minio:
+    profiles: [not-on-vps]
+  initialize-minio:
+    profiles: [not-on-vps]
+  minio-logger:
+    profiles: [not-on-vps]
+  initialize-cloudbeaver:
+    profiles: [not-on-vps]
+  cloudbeaver:
+    profiles: [not-on-vps]
+  ngrok:
+    profiles: [not-on-vps]
+  loki:
+    profiles: [not-on-vps]
+  alloy:
+    profiles: [not-on-vps]
+  grafana:
+    profiles: [not-on-vps]
+
+  postgres:
+    restart: unless-stopped
+    logging: *bounded-logs
+    ports: !override ["127.0.0.1:55432:5432"]
+    # Each finished WAL segment (at least one every 5 min) is copied to VPS_WAL_DIR; a host timer uploads the
+    # segments to R2 and removes the uploaded ones, so a restore loses at most about 5 minutes of writes.
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_timeout=300
+      - -c
+      - archive_command=test ! -f /wal-out/%f && cp %p /wal-out/%f
+    volumes:
+      - "${VPS_WAL_DIR:?err}:/wal-out"
+
+  create-database:
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+
+  keycloak:
+    restart: unless-stopped
+    logging: *bounded-logs
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+    # Production mode with the realm in Postgres (database "keycloak"). The realm is imported once from an export of
+    # the old host (kc.sh import), not with --import-realm from the template, so the realm signing keys (kid) and the
+    # users stay the same and tokens signed before the move still verify.
+    command: !override
+      - start
+      - --health-enabled=true
+      - --http-enabled=true
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: "jdbc:postgresql://postgres:5432/keycloak"
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: "${KEYCLOAK_DB_PASSWORD:?err}"
+      KEYCLOAK_ADMIN_PASSWORD: "${KEYCLOAK_ADMIN_PASSWORD:?err}"
+      KC_HOSTNAME_DEBUG: "false"
+      JAVA_OPTS_KC_HEAP: "-XX:MaxRAMPercentage=25"
+
+  api:
+    restart: unless-stopped
+    logging: *bounded-logs
+    depends_on: !override
+      keycloak:
+        condition: service_healthy
+      migrate-database:
+        condition: service_completed_successfully
+    ports: !override []
+    # No Docker socket on the VPS (the API does not use it).
+    volumes: !override
+      - ./:/app:ro
+    environment:
+      RELOAD: "false"
+      # The issuer of the old Keycloak host name, so tokens signed under it stay valid while they live.
+      AUTH_EXTRA_ISSUER_URLS: "${AUTH_EXTRA_ISSUER_URLS:-}"
+      # R2 in place of MinIO (S3 API). The key may read and write pf-maps and pf-captures only.
+      MINIO_ENDPOINT_URL: "https://${R2_ACCOUNT_ID:?err}.r2.cloudflarestorage.com"
+      MINIO_ACCESS_KEY: "${R2_API_ACCESS_KEY_ID:?err}"
+      MINIO_SECRET_KEY: "${R2_API_SECRET_ACCESS_KEY:?err}"
+      RECONSTRUCTIONS_BUCKET: "${RECONSTRUCTIONS_BUCKET:-pf-maps}"
+      # The localizer is on a GPU host: the edge Worker's GPU pool, or a GPU machine over Tailscale.
+      LOCALIZER_CONTAINER_URL: "${VPS_LOCALIZER_URL:?err}"
+      # Loki is not on the VPS: ZED box logs go to a hosted Loki push URL.
+      LOKI_URL: "${VPS_LOKI_URL:?err}"
+
+  gateway:
+    restart: unless-stopped
+    logging: *bounded-logs
+    ports: !override
+      - "127.0.0.1:${GATEWAY_PORT:?err}:8443"
+      - "127.0.0.1:58081:8080"
+
+  state-sync:
+    restart: unless-stopped
+    logging: *bounded-logs
+
+  # The same filter as on 28palomas: admin paths only through Cloudflare Access, Tailscale identity headers removed.
+  funnel-filter:
+    logging: *bounded-logs
+    image: "caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./docker/funnel-filter/Caddyfile:/etc/caddy/Caddyfile:ro
