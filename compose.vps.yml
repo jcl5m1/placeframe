@@ -44,7 +44,6 @@ services:
     # Each finished WAL segment (at least one every 5 min) is copied to VPS_WAL_DIR; a host timer uploads the
     # segments to R2 and removes the uploaded ones, so a restore loses at most about 5 minutes of writes.
     command:
-      - postgres
       - -c
       - wal_level=replica
       - -c
@@ -56,7 +55,15 @@ services:
     volumes:
       - "${VPS_WAL_DIR:?err}:/wal-out"
 
+  # Run once on a new VPS (pfdc run --rm create-database): it makes the database and its roles, then fails at its
+  # CloudBeaver step (no CloudBeaver here), which is harmless. The migration does not wait for it.
   create-database:
+    profiles: [vps-setup]
+    depends_on: !override
+      postgres:
+        condition: service_healthy
+
+  migrate-database:
     depends_on: !override
       postgres:
         condition: service_healthy
