@@ -47,8 +47,11 @@ class GeofenceMiddleware:
         await self.app(scope, receive, send)
 
 
-# A capture's location.json ({"latitude", "longitude", ...}); anything else is ignored.
-def refuse_location_json(raw: bytes) -> None:
+# A capture's location.json ({"latitude", "longitude", ...}); anything else is ignored. A research-dataset capture
+# (its name) of a caller with a research role is exempt.
+def refuse_location_json(raw: bytes, name: str | None = None, roles: Iterable[str] = ()) -> None:
+    if geofence().research_exempt(name, roles):
+        return
     try:
         location: object = json.loads(raw)
     except ValueError:
@@ -58,10 +61,22 @@ def refuse_location_json(raw: bytes) -> None:
         refuse_point(fields.get("latitude"), fields.get("longitude"))
 
 
-# Localization map rows or DTOs: position_x/y/z is the ECEF translation of the map_transform (the map's place).
-def refuse_maps(maps: Iterable[Any]) -> None:
+# Localization map rows or DTOs: position_x/y/z is the ECEF translation of the map_transform (the map's place). The
+# one exemption: a research-dataset map (its name) for a caller with a research role (the policy's research_datasets).
+def refuse_maps(maps: Iterable[Any], roles: Iterable[str] = ()) -> None:
+    gf = geofence()
     for m in maps:
-        refuse_ecef(m.position_x, m.position_y, m.position_z)
+        if not gf.research_exempt(getattr(m, "name", None), roles):
+            refuse_ecef(m.position_x, m.position_y, m.position_z)
+
+
+# The Keycloak realm roles of the request's token (none for device tokens and for no token).
+def caller_roles(auth: Any) -> list[str]:
+    if not isinstance(auth, dict):
+        return []
+    realm = cast(dict[str, Any], auth).get("realm_access")
+    roles = cast(dict[str, Any], realm).get("roles") if isinstance(realm, dict) else None
+    return [str(r) for r in cast(list[Any], roles)] if isinstance(roles, list) else []
 
 
 def refuse_point(latitude: Any, longitude: Any) -> None:

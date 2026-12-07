@@ -49,7 +49,7 @@ from .. import map_group_plan as mg
 from ..age_gate import refuse_minor
 from ..database import get_session
 from ..errors import api_error, is_device
-from ..geofence import refuse_maps, refuse_point
+from ..geofence import caller_roles, refuse_maps, refuse_point
 from ..geofence_core import STATUS as GEOFENCE_STATUS
 from ..position_hint import PositionHint, PositionHintField, position_in_map_frame
 from ..settings import get_settings
@@ -106,7 +106,7 @@ async def localize_image(
     try:
         _check_image_size(request, image)
         camera = await request_camera(session, data.camera_config, data.camera_profile_id)
-        result = await _localize(session, data, camera, image, landmarks)
+        result = await _localize(session, data, camera, image, landmarks, caller_roles(request.auth))
     except HTTPException as e:
         _record(request, data, image, received_at, started, None, e.status_code, landmarks)
         raise
@@ -141,13 +141,14 @@ async def _localize(
     camera: CameraConfig,
     image: bytes,
     landmarks: list[dict[str, Any]],
+    roles: list[str],
 ) -> list[MapLocalization]:
     reconstruction_id_to_map_id = {
         map.reconstruction_id: map for map in await fetch_localization_maps(session, data.map_ids or [])
     }
     if not reconstruction_id_to_map_id:
         raise _no_maps(data.map_ids or [])
-    refuse_maps(reconstruction_id_to_map_id.values())
+    refuse_maps(reconstruction_id_to_map_id.values(), roles)
     manifest_rows = (
         await session.execute(
             select(Reconstruction.id, Reconstruction.manifest).where(
@@ -267,7 +268,7 @@ async def localize_tracked(
         raise _no_maps(data.map_ids)
     if data.position_hint is not None:
         refuse_point(data.position_hint.latitude, data.position_hint.longitude)
-    refuse_maps(maps.values())
+    refuse_maps(maps.values(), caller_roles(request.auth))
     manifest_rows = (
         await session.execute(
             select(Reconstruction.id, Reconstruction.manifest).where(Reconstruction.id.in_(maps.keys()))

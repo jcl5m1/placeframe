@@ -1,7 +1,7 @@
 import csv
 import io
 import tarfile
-from typing import IO, Annotated, BinaryIO, cast
+from typing import IO, Annotated, Any, BinaryIO, cast
 from uuid import UUID
 
 from botocore.exceptions import ReadTimeoutError
@@ -22,7 +22,7 @@ from datamodels.public_dtos import (
     reconstruction_to_dto,
 )
 from datamodels.public_tables import CaptureSession, DeviceType, LocalizationMap, Reconstruction
-from litestar import Router, delete, get, patch, post
+from litestar import Request, Router, delete, get, patch, post
 from litestar.datastructures import UploadFile
 from litestar.di import Provide
 from litestar.enums import RequestEncodingType
@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..age_gate import refuse_minor
 from ..database import get_session
-from ..geofence import refuse_location_json
+from ..geofence import caller_roles, refuse_location_json
 from ..storage import get_storage
 
 BUCKET = "dev-captures"
@@ -87,11 +87,12 @@ class CaptureSessionUploadRequest(MultipartRequestModel):
 
 @post("", operation_class=MultipartRequestOperation, guards=[refuse_minor])
 async def create_capture_session(
+    request: Request[Any, Any, Any],
     session: AsyncSession,
     data: Annotated[CaptureSessionUploadRequest, Body(media_type=RequestEncodingType.MULTI_PART)],
 ) -> CaptureSessionRead:
     fileobj = data.data.file
-    _validate_capture_session_tar(fileobj)
+    _validate_capture_session_tar(fileobj, data.name, caller_roles(request.auth))
 
     row = await _create_capture(
         session,
@@ -273,7 +274,7 @@ async def update_capture_sessions(
     return [capture_session_to_dto(r) for r in rows]
 
 
-def _validate_capture_session_tar(fileobj: IO[bytes]) -> None:
+def _validate_capture_session_tar(fileobj: IO[bytes], name: str | None = None, roles: list[str] | None = None) -> None:
     try:
         fileobj.seek(0)
         with tarfile.open(fileobj=fileobj, mode="r:*") as tf:
@@ -306,7 +307,7 @@ def _validate_capture_session_tar(fileobj: IO[bytes]) -> None:
             if manifest.capture_interval_seconds is not None:
                 _validate_temporal_coverage(tf, manifest.capture_interval_seconds)
 
-            _refuse_blocked_location(tf)
+            _refuse_blocked_location(tf, name, roles or [])
 
         fileobj.seek(0)
     except tarfile.ReadError as e:
@@ -314,14 +315,14 @@ def _validate_capture_session_tar(fileobj: IO[bytes]) -> None:
 
 
 # A capture recorded in a blocked area (its location.json) is refused with 451, before it is stored.
-def _refuse_blocked_location(tf: tarfile.TarFile) -> None:
+def _refuse_blocked_location(tf: tarfile.TarFile, name: str | None, roles: list[str]) -> None:
     try:
         member = tf.getmember("location.json")
     except KeyError:
         return
     location_file = tf.extractfile(member) if member.isfile() else None
     if location_file is not None:
-        refuse_location_json(location_file.read(64 * 1024))
+        refuse_location_json(location_file.read(64 * 1024), name, roles)
 
 
 @get(

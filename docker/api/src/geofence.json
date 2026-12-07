@@ -7,6 +7,7 @@
     "checks.ip: refuse by the visitor's IP country/region (edge Worker, Cloudflare WAF rule, API, map updater).",
     "checks.gps: refuse by GPS (uploads, recordings, map builds and placements, localization with GPS, maps whose place",
     "  is in an area), with border_margin_km around each area. allow_paths stay open from blocked places.",
+    "research_datasets: the only exemption (research maps; admin/developer roles only; never served).",
     "message: the user text of the HTTP 451 answer; gps_message adds the area's name for GPS refusals.",
     "TO CHANGE: edit this file, then 'python ops/geofence.py apply --dry-run', then 'python ops/geofence.py apply'",
     "(build: outlines, Worker module, API copy, app text, Terms page; tests; test Worker; Worker; WAF rule; VPS).",
@@ -23,6 +24,26 @@
     "/removal-request"
   ],
   "border_margin_km": 1,
+  "research_datasets": {
+    "note": [
+      "The one exemption (owner 12-07, #627): maps of public research datasets (development and tests only).",
+      "A map, recording or job whose name starts with one of name_prefixes (any case) may be built,",
+      "created, placed and localized in a blocked area ONLY by a caller with one of roles (Keycloak realm",
+      "roles). Such maps are never served to other users (they get 451), never public. No other bypass."
+    ],
+    "name_prefixes": [
+      "OM360",
+      "OTR",
+      "7-Scenes",
+      "OmniRooms",
+      "Hilti",
+      "Cambridge Landmarks"
+    ],
+    "roles": [
+      "placeframe-admin",
+      "placeframe-developer"
+    ]
+  },
   "countries": {
     "CN": "China: PIPL; Surveying and Mapping Law (map data export)",
     "HK": "China (Hong Kong)",

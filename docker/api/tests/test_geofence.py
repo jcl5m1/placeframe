@@ -11,7 +11,15 @@ from litestar.exceptions import HTTPException
 from litestar.middleware.base import DefineMiddleware
 from litestar.testing import TestClient
 from src.geo_placement import ecef_from_geodetic
-from src.geofence import GeofenceMiddleware, geofence, refuse_ecef, refuse_location_json, refuse_maps, refuse_point
+from src.geofence import (
+    GeofenceMiddleware,
+    caller_roles,
+    geofence,
+    refuse_ecef,
+    refuse_location_json,
+    refuse_maps,
+    refuse_point,
+)
 from src.geofence_core import geodetic_from_ecef
 
 CHICAGO = (41.88, -87.63)
@@ -94,3 +102,28 @@ def test_ecef_round_trip():
     hit = geofence().blocked_at_ecef(*xyz)
     assert hit is not None
     assert hit["code"] == "US-IL"
+
+
+class Map:
+    def __init__(self, name: str, lat_lon: tuple[float, float]) -> None:
+        self.name = name
+        self.position_x, self.position_y, self.position_z = (float(v) for v in ecef_from_geodetic(*lat_lon, 0.0))
+
+
+def test_research_dataset_maps_only_for_research_roles():
+    seven_scenes = Map("7-Scenes stairs (prior-pose mapper)", (52.21, 0.09))  # placed at Cambridge, UK
+    admin = caller_roles({"realm_access": {"roles": ["offline_access", "placeframe-admin"]}})
+    assert admin == ["offline_access", "placeframe-admin"]
+    refuse_maps([seven_scenes], admin)
+    refuse_maps([seven_scenes], ["placeframe-developer"])
+    for roles in ([], ["offline_access"], caller_roles(None), caller_roles({"device": {}})):
+        with pytest.raises(HTTPException):
+            refuse_maps([seven_scenes], roles)
+    with pytest.raises(HTTPException):  # a user's map with a research-like name is not exempt for a user
+        refuse_maps([Map("OM360 my street", CHICAGO)], [])
+    with pytest.raises(HTTPException):  # not a research name: no exemption, also for an admin
+        refuse_maps([Map("lakehouse", BEIJING)], admin)
+    chicago = json.dumps({"latitude": CHICAGO[0], "longitude": CHICAGO[1]}).encode()
+    refuse_location_json(chicago, "OTR survey 3", admin)
+    with pytest.raises(HTTPException):
+        refuse_location_json(chicago, "OTR survey 3", [])

@@ -22,7 +22,7 @@ import json
 import math
 import os
 import threading
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, cast
@@ -158,6 +158,18 @@ class Geofence:
                     ))
                 self._areas, self._akey = out, key
             return self._areas
+
+    # A research-dataset map, recording or job: its name starts with one of research_datasets.name_prefixes.
+    def research_dataset(self, name: str | None) -> bool:
+        prefixes = cast(list[str], self.section("research_datasets").get("name_prefixes") or [])
+        n = (name or "").strip().lower()
+        return bool(n) and any(n.startswith(p.lower()) for p in prefixes)
+
+    # The only exemption: a research-dataset name AND a caller with one of research_datasets.roles. Everyone else
+    # gets the normal refusal; research maps are never served to them.
+    def research_exempt(self, name: str | None, roles: Iterable[str] | None) -> bool:
+        allowed = set(cast(list[str], self.section("research_datasets").get("roles") or []))
+        return self.research_dataset(name) and bool(allowed & set(roles or ()))
 
     def margin_km(self) -> float:
         return float(self.policy().get("border_margin_km", 0) or 0)
