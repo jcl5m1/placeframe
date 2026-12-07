@@ -107,6 +107,11 @@ services:
       # Keep each build's features and matches so a later merge into the map reuses them (only the new recording's
       # images are extracted and only new pairs matched).
       RECONSTRUCTOR_KEEP_FEATURES: "1"
+      # R2 as the main object store (object_store.py; empty: MinIO only). The key may read and write pf-maps and
+      # pf-captures only.
+      R2_ENDPOINT_URL: "${RECONSTRUCTOR_R2_ENDPOINT_URL:-}"
+      R2_ACCESS_KEY: "${RECONSTRUCTOR_R2_ACCESS_KEY:-}"
+      R2_SECRET_KEY: "${RECONSTRUCTOR_R2_SECRET_KEY:-}"
     extra_hosts: ["${PUBLIC_DOMAIN:?err}:172.17.0.1"]
     # Local patches (upstream-PR candidates), mounted over the installed package — no image rebuild:
     #  pairs.py  — panoramic rigs (e.g. 360 cameras split into pinhole views): pair frames by proximity
@@ -126,6 +131,9 @@ services:
       #              (on only with RECONSTRUCTOR_CHECKPOINTS=1); progress_publisher.py — lease heartbeat.
       - ./docker/reconstructor/src/reconstructor/run_reconstruction.py:/opt/uv/venv/lib/python3.13/site-packages/reconstructor/run_reconstruction.py:ro
       - ./docker/reconstructor/src/reconstructor/checkpoints.py:/opt/uv/venv/lib/python3.13/site-packages/reconstructor/checkpoints.py:ro
+      #  object_store.py + settings.py — R2 as the main object store when R2_ENDPOINT_URL is set (MinIO a mirror).
+      - ./docker/reconstructor/src/reconstructor/object_store.py:/opt/uv/venv/lib/python3.13/site-packages/reconstructor/object_store.py:ro
+      - ./docker/reconstructor/src/reconstructor/settings.py:/opt/uv/venv/lib/python3.13/site-packages/reconstructor/settings.py:ro
       - ./docker/reconstructor/src/reconstructor/progress_publisher.py:/opt/uv/venv/lib/python3.13/site-packages/reconstructor/progress_publisher.py:ro
       #  memory_log.py — RSS and GPU memory at each build stage ("[memory]" log lines, task #291).
       - ./docker/reconstructor/src/reconstructor/memory_log.py:/opt/uv/venv/lib/python3.13/site-packages/reconstructor/memory_log.py:ro

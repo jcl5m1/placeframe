@@ -16,6 +16,12 @@ class Settings(BaseSettings):
     captures_bucket: str = Field()
     reconstructions_bucket: str = Field()
 
+    # Cloudflare R2 as the main object store (object_store.py); empty: MinIO only.
+    r2_endpoint_url: AnyHttpUrl | None = None
+    r2_access_key: str | None = None
+    r2_secret_key: str | None = None
+    r2_buckets: str = "dev-reconstructions=pf-maps,dev-captures=pf-captures"
+
     @model_validator(mode="after")
     def check_storage_config(self):
         using_minio = self.minio_endpoint_url is not None

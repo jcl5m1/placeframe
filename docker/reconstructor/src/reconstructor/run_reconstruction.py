@@ -10,7 +10,6 @@ from time import perf_counter
 from typing import Any
 from uuid import UUID
 
-from common.boto_clients import create_s3_client
 from core.axis_convention import AxisConvention
 from core.camera_config import PinholeCameraConfig
 from core.capture_session_manifest import CaptureSessionManifest
@@ -57,6 +56,7 @@ from torch import Tensor, cuda, from_numpy, inference_mode  # type: ignore
 from . import checkpoints
 from .colmap import run_colmap_reconstruction
 from .memory_log import StageMemory, release_memory
+from .object_store import create_object_store
 from .merge_new import BASE_MODEL_FILES, MergeRequest, image_rig, read_merge_request, split_pairs
 from .metrics_builder import MetricsBuilder
 from .options_builder import OptionsBuilder
@@ -129,11 +129,7 @@ def _run_reconstruction(
 ) -> ReconstructionMetrics:
 
     settings = get_settings()
-    s3_client = create_s3_client(
-        minio_endpoint_url=settings.minio_endpoint_url,
-        minio_access_key=settings.minio_access_key,
-        minio_secret_key=settings.minio_secret_key,
-    )
+    s3_client = create_object_store(settings)
 
     prepare_work_dir(reconstruction_id)
 
