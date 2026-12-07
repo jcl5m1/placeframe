@@ -10,6 +10,7 @@ from .auth import AuthMiddleware
 from .routers.account_age import router as account_age_router
 from .routers.camera_profiles import router as camera_profiles_router
 from .routers.capture_sessions import router as capture_sessions_router
+from .routers.consents import router as consents_router
 from .routers.devices import pair_help
 from .routers.devices import router as devices_router
 from .routers.graph import router as graph_router
@@ -109,6 +110,7 @@ app = create_litestar_app(
         localization_router,
         camera_profiles_router,
         devices_router,
+        consents_router,
         pair_help,
         groups_router,
         layers_router,

@@ -24,6 +24,8 @@ from placeframe_api_client.models.capture_session_manifest import CaptureSession
 from placeframe_api_client.models.capture_session_read import CaptureSessionRead
 from placeframe_api_client.models.capture_session_update import CaptureSessionUpdate
 from placeframe_api_client.models.capture_sessions_expanded import CaptureSessionsExpanded
+from placeframe_api_client.models.consent_create import ConsentCreate
+from placeframe_api_client.models.consent_read import ConsentRead
 from placeframe_api_client.models.create_graph_request import CreateGraphRequest
 from placeframe_api_client.models.create_graph_response import CreateGraphResponse
 from placeframe_api_client.models.device_read import DeviceRead

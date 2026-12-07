@@ -39,6 +39,8 @@ __all__ = [
     "CaptureSessionRead",
     "CaptureSessionUpdate",
     "CaptureSessionsExpanded",
+    "ConsentCreate",
+    "ConsentRead",
     "CreateGraphRequest",
     "CreateGraphResponse",
     "DeviceRead",
@@ -120,6 +122,8 @@ from placeframe_api_client.models.capture_session_manifest import CaptureSession
 from placeframe_api_client.models.capture_session_read import CaptureSessionRead as CaptureSessionRead
 from placeframe_api_client.models.capture_session_update import CaptureSessionUpdate as CaptureSessionUpdate
 from placeframe_api_client.models.capture_sessions_expanded import CaptureSessionsExpanded as CaptureSessionsExpanded
+from placeframe_api_client.models.consent_create import ConsentCreate as ConsentCreate
+from placeframe_api_client.models.consent_read import ConsentRead as ConsentRead
 from placeframe_api_client.models.create_graph_request import CreateGraphRequest as CreateGraphRequest
 from placeframe_api_client.models.create_graph_response import CreateGraphResponse as CreateGraphResponse
 from placeframe_api_client.models.device_read import DeviceRead as DeviceRead

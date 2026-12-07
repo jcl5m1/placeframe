@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+import 'consent.dart';
 import 'import_queue.dart';
 import 'import_speech.dart';
 import 'map_picker.dart';
@@ -310,6 +311,8 @@ class ImportEnv {
     this.sourceOptions = const {},
     this.testCamera = false,
     this.gpsTarget = false,
+    this.confirmUpload,
+    this.contributeDefault,
     DateTime Function()? now,
   }) : now = now ?? DateTime.now;
 
@@ -326,6 +329,12 @@ class ImportEnv {
   final Map<String, Map<String, dynamic>> sourceOptions; // options for connect, by source id
   final bool testCamera; // use the fake camera of the tests (debug builds list it as the source "fake")
   final bool gpsTarget; // the server can pick the map by the recording's GPS
+  // The daily upload consent (lib/consent.dart, ConsentGate.upload): false = do not start. [wifiOnly]: the upload
+  // waits for Wi-Fi.
+  final Future<bool> Function(BuildContext context, {required bool wifiOnly})? confirmUpload;
+  // The contribute switch of the uploads (the account's default, GET {map-updater}/quota): true, false, or null when
+  // not known. The list step shows it, also when the upload consent is not asked (Always accept).
+  final Future<bool?> Function()? contributeDefault;
   final DateTime Function() now;
 }
 
@@ -359,6 +368,8 @@ class _ImportScreenState extends State<ImportScreen> {
   bool _busy = false;
   List<int> _batch = const []; // the row ids of the copy that this screen started or continues
   bool _open = true;
+  bool? _contribute; // the contribute switch of the uploads; null: not known
+  bool _contributeKnown = false;
 
   ImportEnv get _env => widget.env;
   CameraImport get _cam => _env.camera;
@@ -413,6 +424,12 @@ class _ImportScreenState extends State<ImportScreen> {
     try {
       _sources = [for (final s in await _cam.sources()) if (s.id != 'fake' || _env.testCamera) s];
       unawaited(_env.maps().then((m) => _set(() => _maps = m)).catchError((Object _) {}));
+      if (_env.contributeDefault != null) {
+        unawaited(_env.contributeDefault!().then((v) => _set(() {
+              _contribute = v;
+              _contributeKnown = true;
+            })).catchError((Object _) => _set(() => _contributeKnown = true)));
+      }
       // The notification permission: the progress of the copy and of the upload are notifications.
       if (await _env.notificationsNeeded?.call() ?? false) {
         await _env.sayAndWait(ImportText.dialog('notifications'), 'import');
@@ -596,6 +613,12 @@ class _ImportScreenState extends State<ImportScreen> {
     if (chosen.isEmpty) return _refuse(ImportText.nothingSelected);
     if (_options.target == TargetKind.existing && _options.mapId == null) return _refuse(ImportText.chooseMap);
     if (_env.user().isEmpty) return _refuse(ImportText.signIn);
+    final confirm = _env.confirmUpload;
+    if (confirm != null && !await confirm(context, wifiOnly: !_options.allowMetered)) {
+      _event('refused', {'text': 'upload consent cancelled'});
+      return;
+    }
+    if (!mounted) return;
     _options
       ..newMapName = _newName.text
       ..folder = _folder.text
@@ -766,6 +789,14 @@ class _ImportScreenState extends State<ImportScreen> {
         _field(_newName, 'Name for the new map (optional)'),
         const SizedBox(height: 8),
         _field(_folder, 'Folder for the new map (optional)'),
+      ],
+      if (_env.contributeDefault != null) ...[
+        const SizedBox(height: 16),
+        Semantics(
+            key: const Key('contribute-state'),
+            container: true,
+            child: Text(_contributeKnown ? ConsentText.contribute(_contribute) : 'Contribute switch: checking.',
+                style: theme.textTheme.titleMedium)),
       ],
       const SizedBox(height: 16),
       Semantics(header: true, child: Text('Upload on', style: theme.textTheme.titleMedium)),

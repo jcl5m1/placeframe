@@ -34,6 +34,8 @@ src/PlaceframeApiClient/Model/CaptureSessionManifest.cs
 src/PlaceframeApiClient/Model/CaptureSessionRead.cs
 src/PlaceframeApiClient/Model/CaptureSessionUpdate.cs
 src/PlaceframeApiClient/Model/CaptureSessionsExpanded.cs
+src/PlaceframeApiClient/Model/ConsentCreate.cs
+src/PlaceframeApiClient/Model/ConsentRead.cs
 src/PlaceframeApiClient/Model/CreateGraphRequest.cs
 src/PlaceframeApiClient/Model/CreateGraphResponse.cs
 src/PlaceframeApiClient/Model/DeviceRead.cs
