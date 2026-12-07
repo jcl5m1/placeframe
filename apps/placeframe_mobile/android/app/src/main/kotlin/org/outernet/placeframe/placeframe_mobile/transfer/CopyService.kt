@@ -149,7 +149,7 @@ class CopyService : Service() {
             val copier = Copier(db, Transfers.importsDir(), AndroidSpace(this), stopped = { stop }, onCopied = {
                 // The upload of this recording can start while the next one is copied.
                 UploadScheduler.ensure(this)
-            })
+            }, log = { Log.w(Transfers.TAG, it) })
             val rows = copier.pending(source.id, info.serial)
             if (rows.isEmpty()) return
             val ids = rows.map { it.id }
