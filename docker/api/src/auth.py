@@ -21,6 +21,9 @@ settings = get_settings()
 logger = getLogger(__name__)
 
 ALGORITHM = "RS256"
+# The accepted token issuers (AUTH_ISSUER_URL and AUTH_EXTRA_ISSUER_URLS): PyJWT accepts the token if its "iss" is one
+# of them.
+ISSUERS = settings.accepted_issuers()
 
 
 class JsonWebKey(BaseModel):
@@ -94,7 +97,7 @@ class AuthMiddleware(AbstractAuthenticationMiddleware):
                 public_key,
                 algorithms=[ALGORITHM],
                 audience=settings.auth_audience,
-                issuer=str(settings.auth_issuer_url),
+                issuer=ISSUERS,
                 leeway=self._leeway,
                 options={"require": ["exp", "iat", "sub"]},
             )

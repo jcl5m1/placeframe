@@ -3,7 +3,6 @@ from io import BytesIO
 from typing import Annotated
 from uuid import UUID
 
-from common.boto_clients import create_s3_client
 from datamodels.public_dtos import (
     LocalizationMapBatchUpdate,
     LocalizationMapCreate,
@@ -29,15 +28,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..database import get_session
 from ..geo_placement import placement_from_location
 from ..settings import get_settings
+from ..stores import create_store_client
 from .reconstructions import fetch_reconstruction_status
 
 settings = get_settings()
 
-s3_client = create_s3_client(
-    minio_endpoint_url=settings.minio_endpoint_url,
-    minio_access_key=settings.minio_access_key,
-    minio_secret_key=settings.minio_secret_key,
-)
+s3_client = create_store_client()
 
 _UNPLACED = {
     "position_x": 0.0,

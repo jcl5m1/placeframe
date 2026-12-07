@@ -11,6 +11,9 @@ class Settings(BaseSettings):
 
     auth_audience: str = Field()
     auth_issuer_url: AnyHttpUrl = Field()
+    # More accepted token issuers, comma-separated, for a host name move (the core host on a VPS, #125 step 7): tokens
+    # of the old Keycloak name stay valid until they expire. Same Keycloak keys and audience; empty: only AUTH_ISSUER_URL.
+    auth_extra_issuer_urls: str = ""
     auth_url: AnyHttpUrl = Field()
     auth_token_url: AnyHttpUrl = Field()
     auth_certs_url: AnyHttpUrl = Field()
@@ -27,6 +30,11 @@ class Settings(BaseSettings):
     minio_endpoint_url: AnyHttpUrl | None = None
     minio_access_key: str | None = None
     minio_secret_key: str | None = None
+    # Object reads from Cloudflare R2 first (stores.py); empty: only MinIO.
+    r2_read_endpoint_url: AnyHttpUrl | None = None
+    r2_read_access_key: str | None = None
+    r2_read_secret_key: str | None = None
+    r2_read_buckets: str = "dev-reconstructions=pf-maps,dev-captures=pf-captures"
 
     localizer_container_url: AnyHttpUrl = Field()
     loki_url: AnyHttpUrl = Field()
@@ -40,6 +48,15 @@ class Settings(BaseSettings):
     # The read-only Keycloak service account (realm-management view-users) that tells whether a device's owner is
     # disabled: a file with PLACEFRAME_CLIENT_ID= and PLACEFRAME_CLIENT_SECRET= lines. Without it the check is off.
     keycloak_users_client_file: Path | None = None
+
+    def accepted_issuers(self) -> list[str]:
+        """AUTH_ISSUER_URL first, then AUTH_EXTRA_ISSUER_URLS; no trailing slash differences, no duplicates."""
+        out: list[str] = []
+        for url in [str(self.auth_issuer_url), *self.auth_extra_issuer_urls.split(",")]:
+            url = url.strip().rstrip("/")
+            if url and url not in out:
+                out.append(url)
+        return out
 
     @model_validator(mode="after")
     def check_storage_config(self):
