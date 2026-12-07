@@ -7,6 +7,7 @@ from litestar.openapi.plugins import ScalarRenderPlugin
 from litestar.openapi.spec import Components, OAuthFlow, OAuthFlows, SecurityScheme, Server
 
 from .auth import AuthMiddleware
+from .routers.account_age import router as account_age_router
 from .routers.camera_profiles import router as camera_profiles_router
 from .routers.capture_sessions import router as capture_sessions_router
 from .routers.devices import pair_help
@@ -114,6 +115,7 @@ app = create_litestar_app(
         nodes_router,
         graph_router,
         zed_box_logs_router,
+        account_age_router,
     ],
     openapi_config,
     middleware,

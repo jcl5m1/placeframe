@@ -23,6 +23,15 @@ class MainActivity : FlutterActivity() {
         voice = v
         EventChannel(messenger, "placeframe/voice/events").setStreamHandler(v)
         EventChannel(messenger, "placeframe/motion").setStreamHandler(Motion(this))
+        // Google Play Age Signals: the age category for the server's adults-only rule (AgeSignals.kt, #610).
+        val age = AgeSignals(this)
+        MethodChannel(messenger, "placeframe/age").setMethodCallHandler { call, result ->
+            try {
+                age.handle(call, result)
+            } catch (e: Exception) {
+                result.success(mapOf("status" to "error", "error" to (e.message ?: e.javaClass.simpleName)))
+            }
+        }
         MethodChannel(messenger, "placeframe/voice").setMethodCallHandler { call, result ->
             try {
                 v.handle(call, result)

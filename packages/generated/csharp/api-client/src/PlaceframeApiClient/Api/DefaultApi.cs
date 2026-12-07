@@ -29,6 +29,42 @@ namespace PlaceframeApiClient.Api
     {
         #region Synchronous Operations
         /// <summary>
+        /// CancelPairing
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns></returns>
+        void CancelPairing(Guid id);
+
+        /// <summary>
+        /// CancelPairing
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns>ApiResponse of Object(void)</returns>
+        ApiResponse<Object> CancelPairingWithHttpInfo(Guid id);
+        /// <summary>
+        /// CreateCameraProfile
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cameraProfileCreate"></param>
+        /// <returns>CameraProfileRead</returns>
+        CameraProfileRead CreateCameraProfile(CameraProfileCreate cameraProfileCreate);
+
+        /// <summary>
+        /// CreateCameraProfile
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cameraProfileCreate"></param>
+        /// <returns>ApiResponse of CameraProfileRead</returns>
+        ApiResponse<CameraProfileRead> CreateCameraProfileWithHttpInfo(CameraProfileCreate cameraProfileCreate);
+        /// <summary>
         /// CreateCaptureSession
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
@@ -201,6 +237,24 @@ namespace PlaceframeApiClient.Api
         /// <returns>ApiResponse of List&lt;NodeRead&gt;</returns>
         ApiResponse<List<NodeRead>> CreateNodesBatchWithHttpInfo(List<NodeCreate> nodeCreate);
         /// <summary>
+        /// CreatePairing
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="pairingCreate"></param>
+        /// <returns>PairingCreated</returns>
+        PairingCreated CreatePairing(PairingCreate pairingCreate);
+
+        /// <summary>
+        /// CreatePairing
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="pairingCreate"></param>
+        /// <returns>ApiResponse of PairingCreated</returns>
+        ApiResponse<PairingCreated> CreatePairingWithHttpInfo(PairingCreate pairingCreate);
+        /// <summary>
         /// CreateReconstruction
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
@@ -219,6 +273,24 @@ namespace PlaceframeApiClient.Api
         /// <returns>ApiResponse of ReconstructionRead</returns>
         ApiResponse<ReconstructionRead> CreateReconstructionWithHttpInfo(ReconstructionCreateWithOptions reconstructionCreateWithOptions);
         /// <summary>
+        /// DeleteCameraProfile
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns></returns>
+        void DeleteCameraProfile(Guid id);
+
+        /// <summary>
+        /// DeleteCameraProfile
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns>ApiResponse of Object(void)</returns>
+        ApiResponse<Object> DeleteCameraProfileWithHttpInfo(Guid id);
+        /// <summary>
         /// DeleteCaptureSession
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
@@ -236,6 +308,40 @@ namespace PlaceframeApiClient.Api
         /// <param name="id"></param>
         /// <returns>ApiResponse of Object(void)</returns>
         ApiResponse<Object> DeleteCaptureSessionWithHttpInfo(Guid id);
+        /// <summary>
+        /// DeleteDevice
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns></returns>
+        void DeleteDevice(Guid id);
+
+        /// <summary>
+        /// DeleteDevice
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns>ApiResponse of Object(void)</returns>
+        ApiResponse<Object> DeleteDeviceWithHttpInfo(Guid id);
+        /// <summary>
+        /// DeleteDeviceSelf
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns></returns>
+        void DeleteDeviceSelf();
+
+        /// <summary>
+        /// DeleteDeviceSelf
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns>ApiResponse of Object(void)</returns>
+        ApiResponse<Object> DeleteDeviceSelfWithHttpInfo();
         /// <summary>
         /// DeleteGroups
         /// </summary>
@@ -347,6 +453,28 @@ namespace PlaceframeApiClient.Api
         /// <returns>ApiResponse of Object(void)</returns>
         ApiResponse<Object> DeleteReconstructionWithHttpInfo(Guid id);
         /// <summary>
+        /// DeviceToken
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="grantType"> (optional)</param>
+        /// <param name="clientId"> (optional)</param>
+        /// <param name="clientSecret"> (optional)</param>
+        /// <returns>Object</returns>
+        Object DeviceToken(string? grantType = default, string? clientId = default, string? clientSecret = default);
+
+        /// <summary>
+        /// DeviceToken
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="grantType"> (optional)</param>
+        /// <param name="clientId"> (optional)</param>
+        /// <param name="clientSecret"> (optional)</param>
+        /// <returns>ApiResponse of Object</returns>
+        ApiResponse<Object> DeviceTokenWithHttpInfo(string? grantType = default, string? clientId = default, string? clientSecret = default);
+        /// <summary>
         /// DownloadCaptureSessionTar
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
@@ -384,6 +512,56 @@ namespace PlaceframeApiClient.Api
         /// <param name="body"></param>
         /// <returns>ApiResponse of Object(void)</returns>
         ApiResponse<Object> FailLeaseWithHttpInfo(Guid id, string body);
+        /// <summary>
+        /// GetAgeSignal
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns>AgeSignalRead</returns>
+        AgeSignalRead GetAgeSignal();
+
+        /// <summary>
+        /// GetAgeSignal
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns>ApiResponse of AgeSignalRead</returns>
+        ApiResponse<AgeSignalRead> GetAgeSignalWithHttpInfo();
+        /// <summary>
+        /// GetCameraProfile
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns>CameraProfileRead</returns>
+        CameraProfileRead GetCameraProfile(Guid id);
+
+        /// <summary>
+        /// GetCameraProfile
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns>ApiResponse of CameraProfileRead</returns>
+        ApiResponse<CameraProfileRead> GetCameraProfileWithHttpInfo(Guid id);
+        /// <summary>
+        /// GetCameraProfiles
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns>List&lt;CameraProfileRead&gt;</returns>
+        List<CameraProfileRead> GetCameraProfiles();
+
+        /// <summary>
+        /// GetCameraProfiles
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns>ApiResponse of List&lt;CameraProfileRead&gt;</returns>
+        ApiResponse<List<CameraProfileRead>> GetCameraProfilesWithHttpInfo();
         /// <summary>
         /// GetCaptureSession
         /// </summary>
@@ -528,6 +706,38 @@ namespace PlaceframeApiClient.Api
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
         /// <returns>ApiResponse of CaptureSessionsExpanded</returns>
         ApiResponse<CaptureSessionsExpanded> GetCaptureSessionsExpandedWithHttpInfo();
+        /// <summary>
+        /// GetDeviceSelf
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns>DeviceSelf</returns>
+        DeviceSelf GetDeviceSelf();
+
+        /// <summary>
+        /// GetDeviceSelf
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns>ApiResponse of DeviceSelf</returns>
+        ApiResponse<DeviceSelf> GetDeviceSelfWithHttpInfo();
+        /// <summary>
+        /// GetDevices
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns>List&lt;DeviceRead&gt;</returns>
+        List<DeviceRead> GetDevices();
+
+        /// <summary>
+        /// GetDevices
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns>ApiResponse of List&lt;DeviceRead&gt;</returns>
+        ApiResponse<List<DeviceRead>> GetDevicesWithHttpInfo();
         /// <summary>
         /// GetGroups
         /// </summary>
@@ -745,6 +955,24 @@ namespace PlaceframeApiClient.Api
         /// <returns>ApiResponse of List&lt;NodeRead&gt;</returns>
         ApiResponse<List<NodeRead>> GetNodesWithHttpInfo(List<Guid>? ids = default, double? positionX = default, double? positionY = default, double? positionZ = default, double? radius = default);
         /// <summary>
+        /// GetPairing
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns>PairingState</returns>
+        PairingState GetPairing(Guid id);
+
+        /// <summary>
+        /// GetPairing
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns>ApiResponse of PairingState</returns>
+        ApiResponse<PairingState> GetPairingWithHttpInfo(Guid id);
+        /// <summary>
         /// GetReconstruction
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
@@ -884,14 +1112,16 @@ namespace PlaceframeApiClient.Api
         /// LocalizeImage
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
-        /// <param name="mapIds"></param>
-        /// <param name="cameraConfig"></param>
         /// <param name="axisConvention"></param>
         /// <param name="image"></param>
+        /// <param name="mapIds"> (optional)</param>
+        /// <param name="cameraConfig"> (optional)</param>
+        /// <param name="cameraProfileId"> (optional)</param>
         /// <param name="retrievalTopK"> (optional)</param>
         /// <param name="ransacThreshold"> (optional)</param>
+        /// <param name="capturedAt">datetime with the constraint that the value must have timezone info (optional)</param>
         /// <returns>List&lt;MapLocalization&gt;</returns>
-        List<MapLocalization> LocalizeImage(List<Guid> mapIds, PinholeCameraConfig cameraConfig, AxisConvention axisConvention, FileParameter image, int? retrievalTopK = default, double? ransacThreshold = default);
+        List<MapLocalization> LocalizeImage(AxisConvention axisConvention, FileParameter image, List<Guid>? mapIds = default, PinholeCameraConfig? cameraConfig = default, Guid? cameraProfileId = default, int? retrievalTopK = default, double? ransacThreshold = default, DateTime? capturedAt = default);
 
         /// <summary>
         /// LocalizeImage
@@ -900,26 +1130,30 @@ namespace PlaceframeApiClient.Api
         /// 
         /// </remarks>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
-        /// <param name="mapIds"></param>
-        /// <param name="cameraConfig"></param>
         /// <param name="axisConvention"></param>
         /// <param name="image"></param>
+        /// <param name="mapIds"> (optional)</param>
+        /// <param name="cameraConfig"> (optional)</param>
+        /// <param name="cameraProfileId"> (optional)</param>
         /// <param name="retrievalTopK"> (optional)</param>
         /// <param name="ransacThreshold"> (optional)</param>
+        /// <param name="capturedAt">datetime with the constraint that the value must have timezone info (optional)</param>
         /// <returns>ApiResponse of List&lt;MapLocalization&gt;</returns>
-        ApiResponse<List<MapLocalization>> LocalizeImageWithHttpInfo(List<Guid> mapIds, PinholeCameraConfig cameraConfig, AxisConvention axisConvention, FileParameter image, int? retrievalTopK = default, double? ransacThreshold = default);
+        ApiResponse<List<MapLocalization>> LocalizeImageWithHttpInfo(AxisConvention axisConvention, FileParameter image, List<Guid>? mapIds = default, PinholeCameraConfig? cameraConfig = default, Guid? cameraProfileId = default, int? retrievalTopK = default, double? ransacThreshold = default, DateTime? capturedAt = default);
         /// <summary>
         /// LocalizeTracked
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
-        /// <param name="mapIds"></param>
-        /// <param name="cameraConfig"></param>
         /// <param name="sessionId"></param>
         /// <param name="odometryFromCamera"></param>
         /// <param name="image"></param>
+        /// <param name="mapIds"> (optional)</param>
+        /// <param name="cameraConfig"> (optional)</param>
+        /// <param name="cameraProfileId"> (optional)</param>
         /// <param name="positionHint"> (optional)</param>
+        /// <param name="capturedAt">datetime with the constraint that the value must have timezone info (optional)</param>
         /// <returns>TrackedMapLocalization</returns>
-        TrackedMapLocalization LocalizeTracked(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, PositionHint? positionHint = default);
+        TrackedMapLocalization LocalizeTracked(string sessionId, Transform odometryFromCamera, FileParameter image, List<Guid>? mapIds = default, PinholeCameraConfig? cameraConfig = default, Guid? cameraProfileId = default, PositionHint? positionHint = default, DateTime? capturedAt = default);
 
         /// <summary>
         /// LocalizeTracked
@@ -928,14 +1162,16 @@ namespace PlaceframeApiClient.Api
         /// 
         /// </remarks>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
-        /// <param name="mapIds"></param>
-        /// <param name="cameraConfig"></param>
         /// <param name="sessionId"></param>
         /// <param name="odometryFromCamera"></param>
         /// <param name="image"></param>
+        /// <param name="mapIds"> (optional)</param>
+        /// <param name="cameraConfig"> (optional)</param>
+        /// <param name="cameraProfileId"> (optional)</param>
         /// <param name="positionHint"> (optional)</param>
+        /// <param name="capturedAt">datetime with the constraint that the value must have timezone info (optional)</param>
         /// <returns>ApiResponse of TrackedMapLocalization</returns>
-        ApiResponse<TrackedMapLocalization> LocalizeTrackedWithHttpInfo(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, PositionHint? positionHint = default);
+        ApiResponse<TrackedMapLocalization> LocalizeTrackedWithHttpInfo(string sessionId, Transform odometryFromCamera, FileParameter image, List<Guid>? mapIds = default, PinholeCameraConfig? cameraConfig = default, Guid? cameraProfileId = default, PositionHint? positionHint = default, DateTime? capturedAt = default);
         /// <summary>
         /// PushZedBoxLogs
         /// </summary>
@@ -954,6 +1190,42 @@ namespace PlaceframeApiClient.Api
         /// <param name="logRelayBatch"></param>
         /// <returns>ApiResponse of Object(void)</returns>
         ApiResponse<Object> PushZedBoxLogsWithHttpInfo(LogRelayBatch logRelayBatch);
+        /// <summary>
+        /// PutAgeSignal
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="ageSignalReport"></param>
+        /// <returns>AgeSignalRead</returns>
+        AgeSignalRead PutAgeSignal(AgeSignalReport ageSignalReport);
+
+        /// <summary>
+        /// PutAgeSignal
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="ageSignalReport"></param>
+        /// <returns>ApiResponse of AgeSignalRead</returns>
+        ApiResponse<AgeSignalRead> PutAgeSignalWithHttpInfo(AgeSignalReport ageSignalReport);
+        /// <summary>
+        /// RedeemPairing
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="pairRequest"></param>
+        /// <returns>Paired</returns>
+        Paired RedeemPairing(PairRequest pairRequest);
+
+        /// <summary>
+        /// RedeemPairing
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="pairRequest"></param>
+        /// <returns>ApiResponse of Paired</returns>
+        ApiResponse<Paired> RedeemPairingWithHttpInfo(PairRequest pairRequest);
         /// <summary>
         /// RequestLease
         /// </summary>
@@ -1048,6 +1320,26 @@ namespace PlaceframeApiClient.Api
         /// <param name="allowMissing"> (optional, default to false)</param>
         /// <returns>ApiResponse of List&lt;CaptureSessionRead&gt;</returns>
         ApiResponse<List<CaptureSessionRead>> UpdateCaptureSessionsWithHttpInfo(List<CaptureSessionBatchUpdate> captureSessionBatchUpdate, bool? allowMissing = default);
+        /// <summary>
+        /// UpdateDevice
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="deviceUpdate"></param>
+        /// <returns>DeviceRead</returns>
+        DeviceRead UpdateDevice(Guid id, DeviceUpdate deviceUpdate);
+
+        /// <summary>
+        /// UpdateDevice
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="deviceUpdate"></param>
+        /// <returns>ApiResponse of DeviceRead</returns>
+        ApiResponse<DeviceRead> UpdateDeviceWithHttpInfo(Guid id, DeviceUpdate deviceUpdate);
         /// <summary>
         /// UpdateGroups
         /// </summary>
@@ -1197,6 +1489,52 @@ namespace PlaceframeApiClient.Api
     public interface IDefaultApiAsync : IApiAccessor
     {
         #region Asynchronous Operations
+        /// <summary>
+        /// CancelPairing
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of void</returns>
+        Cysharp.Threading.Tasks.UniTask CancelPairingAsync(Guid id, System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// CancelPairing
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<Object>> CancelPairingWithHttpInfoAsync(Guid id, System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// CreateCameraProfile
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cameraProfileCreate"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of CameraProfileRead</returns>
+        Cysharp.Threading.Tasks.UniTask<CameraProfileRead> CreateCameraProfileAsync(CameraProfileCreate cameraProfileCreate, System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// CreateCameraProfile
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cameraProfileCreate"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (CameraProfileRead)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<CameraProfileRead>> CreateCameraProfileWithHttpInfoAsync(CameraProfileCreate cameraProfileCreate, System.Threading.CancellationToken cancellationToken = default);
         /// <summary>
         /// CreateCaptureSession
         /// </summary>
@@ -1415,6 +1753,29 @@ namespace PlaceframeApiClient.Api
         /// <returns>Task of ApiResponse (List&lt;NodeRead&gt;)</returns>
         Cysharp.Threading.Tasks.UniTask<ApiResponse<List<NodeRead>>> CreateNodesBatchWithHttpInfoAsync(List<NodeCreate> nodeCreate, System.Threading.CancellationToken cancellationToken = default);
         /// <summary>
+        /// CreatePairing
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="pairingCreate"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of PairingCreated</returns>
+        Cysharp.Threading.Tasks.UniTask<PairingCreated> CreatePairingAsync(PairingCreate pairingCreate, System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// CreatePairing
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="pairingCreate"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (PairingCreated)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<PairingCreated>> CreatePairingWithHttpInfoAsync(PairingCreate pairingCreate, System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
         /// CreateReconstruction
         /// </summary>
         /// <remarks>
@@ -1438,6 +1799,29 @@ namespace PlaceframeApiClient.Api
         /// <returns>Task of ApiResponse (ReconstructionRead)</returns>
         Cysharp.Threading.Tasks.UniTask<ApiResponse<ReconstructionRead>> CreateReconstructionWithHttpInfoAsync(ReconstructionCreateWithOptions reconstructionCreateWithOptions, System.Threading.CancellationToken cancellationToken = default);
         /// <summary>
+        /// DeleteCameraProfile
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of void</returns>
+        Cysharp.Threading.Tasks.UniTask DeleteCameraProfileAsync(Guid id, System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// DeleteCameraProfile
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<Object>> DeleteCameraProfileWithHttpInfoAsync(Guid id, System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
         /// DeleteCaptureSession
         /// </summary>
         /// <remarks>
@@ -1460,6 +1844,50 @@ namespace PlaceframeApiClient.Api
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
         /// <returns>Task of ApiResponse</returns>
         Cysharp.Threading.Tasks.UniTask<ApiResponse<Object>> DeleteCaptureSessionWithHttpInfoAsync(Guid id, System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// DeleteDevice
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of void</returns>
+        Cysharp.Threading.Tasks.UniTask DeleteDeviceAsync(Guid id, System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// DeleteDevice
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<Object>> DeleteDeviceWithHttpInfoAsync(Guid id, System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// DeleteDeviceSelf
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of void</returns>
+        Cysharp.Threading.Tasks.UniTask DeleteDeviceSelfAsync(System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// DeleteDeviceSelf
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<Object>> DeleteDeviceSelfWithHttpInfoAsync(System.Threading.CancellationToken cancellationToken = default);
         /// <summary>
         /// DeleteGroups
         /// </summary>
@@ -1601,6 +2029,33 @@ namespace PlaceframeApiClient.Api
         /// <returns>Task of ApiResponse</returns>
         Cysharp.Threading.Tasks.UniTask<ApiResponse<Object>> DeleteReconstructionWithHttpInfoAsync(Guid id, System.Threading.CancellationToken cancellationToken = default);
         /// <summary>
+        /// DeviceToken
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="grantType"> (optional)</param>
+        /// <param name="clientId"> (optional)</param>
+        /// <param name="clientSecret"> (optional)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of Object</returns>
+        Cysharp.Threading.Tasks.UniTask<Object> DeviceTokenAsync(string? grantType = default, string? clientId = default, string? clientSecret = default, System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// DeviceToken
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="grantType"> (optional)</param>
+        /// <param name="clientId"> (optional)</param>
+        /// <param name="clientSecret"> (optional)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (Object)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<Object>> DeviceTokenWithHttpInfoAsync(string? grantType = default, string? clientId = default, string? clientSecret = default, System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
         /// DownloadCaptureSessionTar
         /// </summary>
         /// <remarks>
@@ -1648,6 +2103,71 @@ namespace PlaceframeApiClient.Api
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
         /// <returns>Task of ApiResponse</returns>
         Cysharp.Threading.Tasks.UniTask<ApiResponse<Object>> FailLeaseWithHttpInfoAsync(Guid id, string body, System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// GetAgeSignal
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of AgeSignalRead</returns>
+        Cysharp.Threading.Tasks.UniTask<AgeSignalRead> GetAgeSignalAsync(System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// GetAgeSignal
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (AgeSignalRead)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<AgeSignalRead>> GetAgeSignalWithHttpInfoAsync(System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// GetCameraProfile
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of CameraProfileRead</returns>
+        Cysharp.Threading.Tasks.UniTask<CameraProfileRead> GetCameraProfileAsync(Guid id, System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// GetCameraProfile
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (CameraProfileRead)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<CameraProfileRead>> GetCameraProfileWithHttpInfoAsync(Guid id, System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// GetCameraProfiles
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of List&lt;CameraProfileRead&gt;</returns>
+        Cysharp.Threading.Tasks.UniTask<List<CameraProfileRead>> GetCameraProfilesAsync(System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// GetCameraProfiles
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (List&lt;CameraProfileRead&gt;)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<List<CameraProfileRead>>> GetCameraProfilesWithHttpInfoAsync(System.Threading.CancellationToken cancellationToken = default);
         /// <summary>
         /// GetCaptureSession
         /// </summary>
@@ -1832,6 +2352,48 @@ namespace PlaceframeApiClient.Api
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
         /// <returns>Task of ApiResponse (CaptureSessionsExpanded)</returns>
         Cysharp.Threading.Tasks.UniTask<ApiResponse<CaptureSessionsExpanded>> GetCaptureSessionsExpandedWithHttpInfoAsync(System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// GetDeviceSelf
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of DeviceSelf</returns>
+        Cysharp.Threading.Tasks.UniTask<DeviceSelf> GetDeviceSelfAsync(System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// GetDeviceSelf
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (DeviceSelf)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<DeviceSelf>> GetDeviceSelfWithHttpInfoAsync(System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// GetDevices
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of List&lt;DeviceRead&gt;</returns>
+        Cysharp.Threading.Tasks.UniTask<List<DeviceRead>> GetDevicesAsync(System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// GetDevices
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (List&lt;DeviceRead&gt;)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<List<DeviceRead>>> GetDevicesWithHttpInfoAsync(System.Threading.CancellationToken cancellationToken = default);
         /// <summary>
         /// GetGroups
         /// </summary>
@@ -2099,6 +2661,29 @@ namespace PlaceframeApiClient.Api
         /// <returns>Task of ApiResponse (List&lt;NodeRead&gt;)</returns>
         Cysharp.Threading.Tasks.UniTask<ApiResponse<List<NodeRead>>> GetNodesWithHttpInfoAsync(List<Guid>? ids = default, double? positionX = default, double? positionY = default, double? positionZ = default, double? radius = default, System.Threading.CancellationToken cancellationToken = default);
         /// <summary>
+        /// GetPairing
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of PairingState</returns>
+        Cysharp.Threading.Tasks.UniTask<PairingState> GetPairingAsync(Guid id, System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// GetPairing
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (PairingState)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<PairingState>> GetPairingWithHttpInfoAsync(Guid id, System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
         /// GetReconstruction
         /// </summary>
         /// <remarks>
@@ -2276,15 +2861,17 @@ namespace PlaceframeApiClient.Api
         /// 
         /// </remarks>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
-        /// <param name="mapIds"></param>
-        /// <param name="cameraConfig"></param>
         /// <param name="axisConvention"></param>
         /// <param name="image"></param>
+        /// <param name="mapIds"> (optional)</param>
+        /// <param name="cameraConfig"> (optional)</param>
+        /// <param name="cameraProfileId"> (optional)</param>
         /// <param name="retrievalTopK"> (optional)</param>
         /// <param name="ransacThreshold"> (optional)</param>
+        /// <param name="capturedAt">datetime with the constraint that the value must have timezone info (optional)</param>
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
         /// <returns>Task of List&lt;MapLocalization&gt;</returns>
-        Cysharp.Threading.Tasks.UniTask<List<MapLocalization>> LocalizeImageAsync(List<Guid> mapIds, PinholeCameraConfig cameraConfig, AxisConvention axisConvention, FileParameter image, int? retrievalTopK = default, double? ransacThreshold = default, System.Threading.CancellationToken cancellationToken = default);
+        Cysharp.Threading.Tasks.UniTask<List<MapLocalization>> LocalizeImageAsync(AxisConvention axisConvention, FileParameter image, List<Guid>? mapIds = default, PinholeCameraConfig? cameraConfig = default, Guid? cameraProfileId = default, int? retrievalTopK = default, double? ransacThreshold = default, DateTime? capturedAt = default, System.Threading.CancellationToken cancellationToken = default);
 
         /// <summary>
         /// LocalizeImage
@@ -2293,15 +2880,17 @@ namespace PlaceframeApiClient.Api
         /// 
         /// </remarks>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
-        /// <param name="mapIds"></param>
-        /// <param name="cameraConfig"></param>
         /// <param name="axisConvention"></param>
         /// <param name="image"></param>
+        /// <param name="mapIds"> (optional)</param>
+        /// <param name="cameraConfig"> (optional)</param>
+        /// <param name="cameraProfileId"> (optional)</param>
         /// <param name="retrievalTopK"> (optional)</param>
         /// <param name="ransacThreshold"> (optional)</param>
+        /// <param name="capturedAt">datetime with the constraint that the value must have timezone info (optional)</param>
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
         /// <returns>Task of ApiResponse (List&lt;MapLocalization&gt;)</returns>
-        Cysharp.Threading.Tasks.UniTask<ApiResponse<List<MapLocalization>>> LocalizeImageWithHttpInfoAsync(List<Guid> mapIds, PinholeCameraConfig cameraConfig, AxisConvention axisConvention, FileParameter image, int? retrievalTopK = default, double? ransacThreshold = default, System.Threading.CancellationToken cancellationToken = default);
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<List<MapLocalization>>> LocalizeImageWithHttpInfoAsync(AxisConvention axisConvention, FileParameter image, List<Guid>? mapIds = default, PinholeCameraConfig? cameraConfig = default, Guid? cameraProfileId = default, int? retrievalTopK = default, double? ransacThreshold = default, DateTime? capturedAt = default, System.Threading.CancellationToken cancellationToken = default);
         /// <summary>
         /// LocalizeTracked
         /// </summary>
@@ -2309,15 +2898,17 @@ namespace PlaceframeApiClient.Api
         /// 
         /// </remarks>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
-        /// <param name="mapIds"></param>
-        /// <param name="cameraConfig"></param>
         /// <param name="sessionId"></param>
         /// <param name="odometryFromCamera"></param>
         /// <param name="image"></param>
+        /// <param name="mapIds"> (optional)</param>
+        /// <param name="cameraConfig"> (optional)</param>
+        /// <param name="cameraProfileId"> (optional)</param>
         /// <param name="positionHint"> (optional)</param>
+        /// <param name="capturedAt">datetime with the constraint that the value must have timezone info (optional)</param>
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
         /// <returns>Task of TrackedMapLocalization</returns>
-        Cysharp.Threading.Tasks.UniTask<TrackedMapLocalization> LocalizeTrackedAsync(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, PositionHint? positionHint = default, System.Threading.CancellationToken cancellationToken = default);
+        Cysharp.Threading.Tasks.UniTask<TrackedMapLocalization> LocalizeTrackedAsync(string sessionId, Transform odometryFromCamera, FileParameter image, List<Guid>? mapIds = default, PinholeCameraConfig? cameraConfig = default, Guid? cameraProfileId = default, PositionHint? positionHint = default, DateTime? capturedAt = default, System.Threading.CancellationToken cancellationToken = default);
 
         /// <summary>
         /// LocalizeTracked
@@ -2326,15 +2917,17 @@ namespace PlaceframeApiClient.Api
         /// 
         /// </remarks>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
-        /// <param name="mapIds"></param>
-        /// <param name="cameraConfig"></param>
         /// <param name="sessionId"></param>
         /// <param name="odometryFromCamera"></param>
         /// <param name="image"></param>
+        /// <param name="mapIds"> (optional)</param>
+        /// <param name="cameraConfig"> (optional)</param>
+        /// <param name="cameraProfileId"> (optional)</param>
         /// <param name="positionHint"> (optional)</param>
+        /// <param name="capturedAt">datetime with the constraint that the value must have timezone info (optional)</param>
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
         /// <returns>Task of ApiResponse (TrackedMapLocalization)</returns>
-        Cysharp.Threading.Tasks.UniTask<ApiResponse<TrackedMapLocalization>> LocalizeTrackedWithHttpInfoAsync(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, PositionHint? positionHint = default, System.Threading.CancellationToken cancellationToken = default);
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<TrackedMapLocalization>> LocalizeTrackedWithHttpInfoAsync(string sessionId, Transform odometryFromCamera, FileParameter image, List<Guid>? mapIds = default, PinholeCameraConfig? cameraConfig = default, Guid? cameraProfileId = default, PositionHint? positionHint = default, DateTime? capturedAt = default, System.Threading.CancellationToken cancellationToken = default);
         /// <summary>
         /// PushZedBoxLogs
         /// </summary>
@@ -2358,6 +2951,52 @@ namespace PlaceframeApiClient.Api
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
         /// <returns>Task of ApiResponse</returns>
         Cysharp.Threading.Tasks.UniTask<ApiResponse<Object>> PushZedBoxLogsWithHttpInfoAsync(LogRelayBatch logRelayBatch, System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// PutAgeSignal
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="ageSignalReport"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of AgeSignalRead</returns>
+        Cysharp.Threading.Tasks.UniTask<AgeSignalRead> PutAgeSignalAsync(AgeSignalReport ageSignalReport, System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// PutAgeSignal
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="ageSignalReport"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (AgeSignalRead)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<AgeSignalRead>> PutAgeSignalWithHttpInfoAsync(AgeSignalReport ageSignalReport, System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// RedeemPairing
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="pairRequest"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of Paired</returns>
+        Cysharp.Threading.Tasks.UniTask<Paired> RedeemPairingAsync(PairRequest pairRequest, System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// RedeemPairing
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="pairRequest"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (Paired)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<Paired>> RedeemPairingWithHttpInfoAsync(PairRequest pairRequest, System.Threading.CancellationToken cancellationToken = default);
         /// <summary>
         /// RequestLease
         /// </summary>
@@ -2477,6 +3116,31 @@ namespace PlaceframeApiClient.Api
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
         /// <returns>Task of ApiResponse (List&lt;CaptureSessionRead&gt;)</returns>
         Cysharp.Threading.Tasks.UniTask<ApiResponse<List<CaptureSessionRead>>> UpdateCaptureSessionsWithHttpInfoAsync(List<CaptureSessionBatchUpdate> captureSessionBatchUpdate, bool? allowMissing = default, System.Threading.CancellationToken cancellationToken = default);
+        /// <summary>
+        /// UpdateDevice
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="deviceUpdate"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of DeviceRead</returns>
+        Cysharp.Threading.Tasks.UniTask<DeviceRead> UpdateDeviceAsync(Guid id, DeviceUpdate deviceUpdate, System.Threading.CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// UpdateDevice
+        /// </summary>
+        /// <remarks>
+        /// 
+        /// </remarks>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="deviceUpdate"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (DeviceRead)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<DeviceRead>> UpdateDeviceWithHttpInfoAsync(Guid id, DeviceUpdate deviceUpdate, System.Threading.CancellationToken cancellationToken = default);
         /// <summary>
         /// UpdateGroups
         /// </summary>
@@ -2863,6 +3527,228 @@ namespace PlaceframeApiClient.Api
                 return _exceptionFactory;
             }
             set { _exceptionFactory = value; }
+        }
+
+        /// <summary>
+        /// CancelPairing 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns></returns>
+        public void CancelPairing(Guid id)
+        {
+            CancelPairingWithHttpInfo(id);
+        }
+
+        /// <summary>
+        /// CancelPairing 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns>ApiResponse of Object(void)</returns>
+        public PlaceframeApiClient.Client.ApiResponse<Object> CancelPairingWithHttpInfo(Guid id)
+        {
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(id)); // path parameter
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Delete<Object>("/devices/pairings/{id}", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("CancelPairing", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// CancelPairing 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of void</returns>
+        public async Cysharp.Threading.Tasks.UniTask CancelPairingAsync(Guid id, System.Threading.CancellationToken cancellationToken = default)
+        {
+            await CancelPairingWithHttpInfoAsync(id, cancellationToken);
+        }
+
+        /// <summary>
+        /// CancelPairing 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<Object>> CancelPairingWithHttpInfoAsync(Guid id, System.Threading.CancellationToken cancellationToken = default)
+        {
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(id)); // path parameter
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.DeleteAsync<Object>("/devices/pairings/{id}", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("CancelPairing", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// CreateCameraProfile 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cameraProfileCreate"></param>
+        /// <returns>CameraProfileRead</returns>
+        public CameraProfileRead CreateCameraProfile(CameraProfileCreate cameraProfileCreate)
+        {
+            PlaceframeApiClient.Client.ApiResponse<CameraProfileRead> localVarResponse = CreateCameraProfileWithHttpInfo(cameraProfileCreate);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// CreateCameraProfile 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cameraProfileCreate"></param>
+        /// <returns>ApiResponse of CameraProfileRead</returns>
+        public PlaceframeApiClient.Client.ApiResponse<CameraProfileRead> CreateCameraProfileWithHttpInfo(CameraProfileCreate cameraProfileCreate)
+        {
+            // verify the required parameter 'cameraProfileCreate' is set
+            if (cameraProfileCreate == null)
+                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'cameraProfileCreate' when calling DefaultApi->CreateCameraProfile");
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+                "application/json"
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.Data = cameraProfileCreate;
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Post<CameraProfileRead>("/camera-profiles", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("CreateCameraProfile", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// CreateCameraProfile 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cameraProfileCreate"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of CameraProfileRead</returns>
+        public async Cysharp.Threading.Tasks.UniTask<CameraProfileRead> CreateCameraProfileAsync(CameraProfileCreate cameraProfileCreate, System.Threading.CancellationToken cancellationToken = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<CameraProfileRead> localVarResponse = await CreateCameraProfileWithHttpInfoAsync(cameraProfileCreate, cancellationToken);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// CreateCameraProfile 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cameraProfileCreate"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (CameraProfileRead)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<CameraProfileRead>> CreateCameraProfileWithHttpInfoAsync(CameraProfileCreate cameraProfileCreate, System.Threading.CancellationToken cancellationToken = default)
+        {
+            // verify the required parameter 'cameraProfileCreate' is set
+            if (cameraProfileCreate == null)
+                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'cameraProfileCreate' when calling DefaultApi->CreateCameraProfile");
+
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+                "application/json"
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.Data = cameraProfileCreate;
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.PostAsync<CameraProfileRead>("/camera-profiles", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("CreateCameraProfile", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
         }
 
         /// <summary>
@@ -3981,6 +4867,123 @@ namespace PlaceframeApiClient.Api
         }
 
         /// <summary>
+        /// CreatePairing 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="pairingCreate"></param>
+        /// <returns>PairingCreated</returns>
+        public PairingCreated CreatePairing(PairingCreate pairingCreate)
+        {
+            PlaceframeApiClient.Client.ApiResponse<PairingCreated> localVarResponse = CreatePairingWithHttpInfo(pairingCreate);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// CreatePairing 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="pairingCreate"></param>
+        /// <returns>ApiResponse of PairingCreated</returns>
+        public PlaceframeApiClient.Client.ApiResponse<PairingCreated> CreatePairingWithHttpInfo(PairingCreate pairingCreate)
+        {
+            // verify the required parameter 'pairingCreate' is set
+            if (pairingCreate == null)
+                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'pairingCreate' when calling DefaultApi->CreatePairing");
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+                "application/json"
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.Data = pairingCreate;
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Post<PairingCreated>("/devices/pairings", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("CreatePairing", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// CreatePairing 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="pairingCreate"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of PairingCreated</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PairingCreated> CreatePairingAsync(PairingCreate pairingCreate, System.Threading.CancellationToken cancellationToken = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<PairingCreated> localVarResponse = await CreatePairingWithHttpInfoAsync(pairingCreate, cancellationToken);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// CreatePairing 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="pairingCreate"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (PairingCreated)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<PairingCreated>> CreatePairingWithHttpInfoAsync(PairingCreate pairingCreate, System.Threading.CancellationToken cancellationToken = default)
+        {
+            // verify the required parameter 'pairingCreate' is set
+            if (pairingCreate == null)
+                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'pairingCreate' when calling DefaultApi->CreatePairing");
+
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+                "application/json"
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.Data = pairingCreate;
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.PostAsync<PairingCreated>("/devices/pairings", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("CreatePairing", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
         /// CreateReconstruction 
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
@@ -4098,6 +5101,111 @@ namespace PlaceframeApiClient.Api
         }
 
         /// <summary>
+        /// DeleteCameraProfile 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns></returns>
+        public void DeleteCameraProfile(Guid id)
+        {
+            DeleteCameraProfileWithHttpInfo(id);
+        }
+
+        /// <summary>
+        /// DeleteCameraProfile 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns>ApiResponse of Object(void)</returns>
+        public PlaceframeApiClient.Client.ApiResponse<Object> DeleteCameraProfileWithHttpInfo(Guid id)
+        {
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(id)); // path parameter
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Delete<Object>("/camera-profiles/{id}", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("DeleteCameraProfile", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// DeleteCameraProfile 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of void</returns>
+        public async Cysharp.Threading.Tasks.UniTask DeleteCameraProfileAsync(Guid id, System.Threading.CancellationToken cancellationToken = default)
+        {
+            await DeleteCameraProfileWithHttpInfoAsync(id, cancellationToken);
+        }
+
+        /// <summary>
+        /// DeleteCameraProfile 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<Object>> DeleteCameraProfileWithHttpInfoAsync(Guid id, System.Threading.CancellationToken cancellationToken = default)
+        {
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(id)); // path parameter
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.DeleteAsync<Object>("/camera-profiles/{id}", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("DeleteCameraProfile", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
         /// DeleteCaptureSession 
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
@@ -4196,6 +5304,208 @@ namespace PlaceframeApiClient.Api
             if (this.ExceptionFactory != null)
             {
                 Exception _exception = this.ExceptionFactory("DeleteCaptureSession", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// DeleteDevice 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns></returns>
+        public void DeleteDevice(Guid id)
+        {
+            DeleteDeviceWithHttpInfo(id);
+        }
+
+        /// <summary>
+        /// DeleteDevice 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns>ApiResponse of Object(void)</returns>
+        public PlaceframeApiClient.Client.ApiResponse<Object> DeleteDeviceWithHttpInfo(Guid id)
+        {
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(id)); // path parameter
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Delete<Object>("/devices/{id}", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("DeleteDevice", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// DeleteDevice 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of void</returns>
+        public async Cysharp.Threading.Tasks.UniTask DeleteDeviceAsync(Guid id, System.Threading.CancellationToken cancellationToken = default)
+        {
+            await DeleteDeviceWithHttpInfoAsync(id, cancellationToken);
+        }
+
+        /// <summary>
+        /// DeleteDevice 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<Object>> DeleteDeviceWithHttpInfoAsync(Guid id, System.Threading.CancellationToken cancellationToken = default)
+        {
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(id)); // path parameter
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.DeleteAsync<Object>("/devices/{id}", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("DeleteDevice", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// DeleteDeviceSelf 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns></returns>
+        public void DeleteDeviceSelf()
+        {
+            DeleteDeviceSelfWithHttpInfo();
+        }
+
+        /// <summary>
+        /// DeleteDeviceSelf 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns>ApiResponse of Object(void)</returns>
+        public PlaceframeApiClient.Client.ApiResponse<Object> DeleteDeviceSelfWithHttpInfo()
+        {
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Delete<Object>("/devices/self", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("DeleteDeviceSelf", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// DeleteDeviceSelf 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of void</returns>
+        public async Cysharp.Threading.Tasks.UniTask DeleteDeviceSelfAsync(System.Threading.CancellationToken cancellationToken = default)
+        {
+            await DeleteDeviceSelfWithHttpInfoAsync(cancellationToken);
+        }
+
+        /// <summary>
+        /// DeleteDeviceSelf 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<Object>> DeleteDeviceSelfWithHttpInfoAsync(System.Threading.CancellationToken cancellationToken = default)
+        {
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.DeleteAsync<Object>("/devices/self", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("DeleteDeviceSelf", localVarResponse);
                 if (_exception != null) throw _exception;
             }
 
@@ -4877,6 +6187,151 @@ namespace PlaceframeApiClient.Api
         }
 
         /// <summary>
+        /// DeviceToken 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="grantType"> (optional)</param>
+        /// <param name="clientId"> (optional)</param>
+        /// <param name="clientSecret"> (optional)</param>
+        /// <returns>Object</returns>
+        public Object DeviceToken(string? grantType = default, string? clientId = default, string? clientSecret = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<Object> localVarResponse = DeviceTokenWithHttpInfo(grantType, clientId, clientSecret);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// DeviceToken 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="grantType"> (optional)</param>
+        /// <param name="clientId"> (optional)</param>
+        /// <param name="clientSecret"> (optional)</param>
+        /// <returns>ApiResponse of Object</returns>
+        public PlaceframeApiClient.Client.ApiResponse<Object> DeviceTokenWithHttpInfo(string? grantType = default, string? clientId = default, string? clientSecret = default)
+        {
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+                "application/x-www-form-urlencoded"
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            if (grantType != null)
+            {
+                // Primitive types (int, string, bool) go as standard form fields
+                localVarRequestOptions.FormParameters.Add("grant_type", PlaceframeApiClient.Client.ClientUtils.ParameterToString(grantType));
+            }
+            if (clientId != null)
+            {
+                // Primitive types (int, string, bool) go as standard form fields
+                localVarRequestOptions.FormParameters.Add("client_id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(clientId));
+            }
+            if (clientSecret != null)
+            {
+                // Primitive types (int, string, bool) go as standard form fields
+                localVarRequestOptions.FormParameters.Add("client_secret", PlaceframeApiClient.Client.ClientUtils.ParameterToString(clientSecret));
+            }
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Post<Object>("/devices/token", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("DeviceToken", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// DeviceToken 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="grantType"> (optional)</param>
+        /// <param name="clientId"> (optional)</param>
+        /// <param name="clientSecret"> (optional)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of Object</returns>
+        public async Cysharp.Threading.Tasks.UniTask<Object> DeviceTokenAsync(string? grantType = default, string? clientId = default, string? clientSecret = default, System.Threading.CancellationToken cancellationToken = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<Object> localVarResponse = await DeviceTokenWithHttpInfoAsync(grantType, clientId, clientSecret, cancellationToken);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// DeviceToken 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="grantType"> (optional)</param>
+        /// <param name="clientId"> (optional)</param>
+        /// <param name="clientSecret"> (optional)</param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (Object)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<Object>> DeviceTokenWithHttpInfoAsync(string? grantType = default, string? clientId = default, string? clientSecret = default, System.Threading.CancellationToken cancellationToken = default)
+        {
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+                "application/x-www-form-urlencoded"
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            if (grantType != null)
+            {
+                // Primitive types (int, string, bool) go as standard form fields
+                localVarRequestOptions.FormParameters.Add("grant_type", PlaceframeApiClient.Client.ClientUtils.ParameterToString(grantType));
+            }
+            if (clientId != null)
+            {
+                // Primitive types (int, string, bool) go as standard form fields
+                localVarRequestOptions.FormParameters.Add("client_id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(clientId));
+            }
+            if (clientSecret != null)
+            {
+                // Primitive types (int, string, bool) go as standard form fields
+                localVarRequestOptions.FormParameters.Add("client_secret", PlaceframeApiClient.Client.ClientUtils.ParameterToString(clientSecret));
+            }
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.PostAsync<Object>("/devices/token", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("DeviceToken", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
         /// DownloadCaptureSessionTar 
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
@@ -5100,6 +6555,315 @@ namespace PlaceframeApiClient.Api
             if (this.ExceptionFactory != null)
             {
                 Exception _exception = this.ExceptionFactory("FailLease", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetAgeSignal 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns>AgeSignalRead</returns>
+        public AgeSignalRead GetAgeSignal()
+        {
+            PlaceframeApiClient.Client.ApiResponse<AgeSignalRead> localVarResponse = GetAgeSignalWithHttpInfo();
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetAgeSignal 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns>ApiResponse of AgeSignalRead</returns>
+        public PlaceframeApiClient.Client.ApiResponse<AgeSignalRead> GetAgeSignalWithHttpInfo()
+        {
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Get<AgeSignalRead>("/account/age-signal", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetAgeSignal", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetAgeSignal 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of AgeSignalRead</returns>
+        public async Cysharp.Threading.Tasks.UniTask<AgeSignalRead> GetAgeSignalAsync(System.Threading.CancellationToken cancellationToken = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<AgeSignalRead> localVarResponse = await GetAgeSignalWithHttpInfoAsync(cancellationToken);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetAgeSignal 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (AgeSignalRead)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<AgeSignalRead>> GetAgeSignalWithHttpInfoAsync(System.Threading.CancellationToken cancellationToken = default)
+        {
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.GetAsync<AgeSignalRead>("/account/age-signal", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetAgeSignal", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetCameraProfile 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns>CameraProfileRead</returns>
+        public CameraProfileRead GetCameraProfile(Guid id)
+        {
+            PlaceframeApiClient.Client.ApiResponse<CameraProfileRead> localVarResponse = GetCameraProfileWithHttpInfo(id);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetCameraProfile 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns>ApiResponse of CameraProfileRead</returns>
+        public PlaceframeApiClient.Client.ApiResponse<CameraProfileRead> GetCameraProfileWithHttpInfo(Guid id)
+        {
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(id)); // path parameter
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Get<CameraProfileRead>("/camera-profiles/{id}", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetCameraProfile", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetCameraProfile 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of CameraProfileRead</returns>
+        public async Cysharp.Threading.Tasks.UniTask<CameraProfileRead> GetCameraProfileAsync(Guid id, System.Threading.CancellationToken cancellationToken = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<CameraProfileRead> localVarResponse = await GetCameraProfileWithHttpInfoAsync(id, cancellationToken);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetCameraProfile 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (CameraProfileRead)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<CameraProfileRead>> GetCameraProfileWithHttpInfoAsync(Guid id, System.Threading.CancellationToken cancellationToken = default)
+        {
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(id)); // path parameter
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.GetAsync<CameraProfileRead>("/camera-profiles/{id}", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetCameraProfile", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetCameraProfiles 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns>List&lt;CameraProfileRead&gt;</returns>
+        public List<CameraProfileRead> GetCameraProfiles()
+        {
+            PlaceframeApiClient.Client.ApiResponse<List<CameraProfileRead>> localVarResponse = GetCameraProfilesWithHttpInfo();
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetCameraProfiles 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns>ApiResponse of List&lt;CameraProfileRead&gt;</returns>
+        public PlaceframeApiClient.Client.ApiResponse<List<CameraProfileRead>> GetCameraProfilesWithHttpInfo()
+        {
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Get<List<CameraProfileRead>>("/camera-profiles", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetCameraProfiles", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetCameraProfiles 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of List&lt;CameraProfileRead&gt;</returns>
+        public async Cysharp.Threading.Tasks.UniTask<List<CameraProfileRead>> GetCameraProfilesAsync(System.Threading.CancellationToken cancellationToken = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<List<CameraProfileRead>> localVarResponse = await GetCameraProfilesWithHttpInfoAsync(cancellationToken);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetCameraProfiles 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (List&lt;CameraProfileRead&gt;)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<List<CameraProfileRead>>> GetCameraProfilesWithHttpInfoAsync(System.Threading.CancellationToken cancellationToken = default)
+        {
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.GetAsync<List<CameraProfileRead>>("/camera-profiles", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetCameraProfiles", localVarResponse);
                 if (_exception != null) throw _exception;
             }
 
@@ -5966,6 +7730,208 @@ namespace PlaceframeApiClient.Api
             if (this.ExceptionFactory != null)
             {
                 Exception _exception = this.ExceptionFactory("GetCaptureSessionsExpanded", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetDeviceSelf 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns>DeviceSelf</returns>
+        public DeviceSelf GetDeviceSelf()
+        {
+            PlaceframeApiClient.Client.ApiResponse<DeviceSelf> localVarResponse = GetDeviceSelfWithHttpInfo();
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetDeviceSelf 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns>ApiResponse of DeviceSelf</returns>
+        public PlaceframeApiClient.Client.ApiResponse<DeviceSelf> GetDeviceSelfWithHttpInfo()
+        {
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Get<DeviceSelf>("/devices/self", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetDeviceSelf", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetDeviceSelf 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of DeviceSelf</returns>
+        public async Cysharp.Threading.Tasks.UniTask<DeviceSelf> GetDeviceSelfAsync(System.Threading.CancellationToken cancellationToken = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<DeviceSelf> localVarResponse = await GetDeviceSelfWithHttpInfoAsync(cancellationToken);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetDeviceSelf 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (DeviceSelf)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<DeviceSelf>> GetDeviceSelfWithHttpInfoAsync(System.Threading.CancellationToken cancellationToken = default)
+        {
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.GetAsync<DeviceSelf>("/devices/self", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetDeviceSelf", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetDevices 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns>List&lt;DeviceRead&gt;</returns>
+        public List<DeviceRead> GetDevices()
+        {
+            PlaceframeApiClient.Client.ApiResponse<List<DeviceRead>> localVarResponse = GetDevicesWithHttpInfo();
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetDevices 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <returns>ApiResponse of List&lt;DeviceRead&gt;</returns>
+        public PlaceframeApiClient.Client.ApiResponse<List<DeviceRead>> GetDevicesWithHttpInfo()
+        {
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Get<List<DeviceRead>>("/devices", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetDevices", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetDevices 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of List&lt;DeviceRead&gt;</returns>
+        public async Cysharp.Threading.Tasks.UniTask<List<DeviceRead>> GetDevicesAsync(System.Threading.CancellationToken cancellationToken = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<List<DeviceRead>> localVarResponse = await GetDevicesWithHttpInfoAsync(cancellationToken);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetDevices 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (List&lt;DeviceRead&gt;)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<List<DeviceRead>>> GetDevicesWithHttpInfoAsync(System.Threading.CancellationToken cancellationToken = default)
+        {
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.GetAsync<List<DeviceRead>>("/devices", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetDevices", localVarResponse);
                 if (_exception != null) throw _exception;
             }
 
@@ -7301,6 +9267,113 @@ namespace PlaceframeApiClient.Api
         }
 
         /// <summary>
+        /// GetPairing 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns>PairingState</returns>
+        public PairingState GetPairing(Guid id)
+        {
+            PlaceframeApiClient.Client.ApiResponse<PairingState> localVarResponse = GetPairingWithHttpInfo(id);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetPairing 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <returns>ApiResponse of PairingState</returns>
+        public PlaceframeApiClient.Client.ApiResponse<PairingState> GetPairingWithHttpInfo(Guid id)
+        {
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(id)); // path parameter
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Get<PairingState>("/devices/pairings/{id}", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetPairing", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// GetPairing 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of PairingState</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PairingState> GetPairingAsync(Guid id, System.Threading.CancellationToken cancellationToken = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<PairingState> localVarResponse = await GetPairingWithHttpInfoAsync(id, cancellationToken);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// GetPairing 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (PairingState)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<PairingState>> GetPairingWithHttpInfoAsync(Guid id, System.Threading.CancellationToken cancellationToken = default)
+        {
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(id)); // path parameter
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.GetAsync<PairingState>("/devices/pairings/{id}", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("GetPairing", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
         /// GetReconstruction 
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
@@ -8113,16 +10186,18 @@ namespace PlaceframeApiClient.Api
         /// LocalizeImage 
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
-        /// <param name="mapIds"></param>
-        /// <param name="cameraConfig"></param>
         /// <param name="axisConvention"></param>
         /// <param name="image"></param>
+        /// <param name="mapIds"> (optional)</param>
+        /// <param name="cameraConfig"> (optional)</param>
+        /// <param name="cameraProfileId"> (optional)</param>
         /// <param name="retrievalTopK"> (optional)</param>
         /// <param name="ransacThreshold"> (optional)</param>
+        /// <param name="capturedAt">datetime with the constraint that the value must have timezone info (optional)</param>
         /// <returns>List&lt;MapLocalization&gt;</returns>
-        public List<MapLocalization> LocalizeImage(List<Guid> mapIds, PinholeCameraConfig cameraConfig, AxisConvention axisConvention, FileParameter image, int? retrievalTopK = default, double? ransacThreshold = default)
+        public List<MapLocalization> LocalizeImage(AxisConvention axisConvention, FileParameter image, List<Guid>? mapIds = default, PinholeCameraConfig? cameraConfig = default, Guid? cameraProfileId = default, int? retrievalTopK = default, double? ransacThreshold = default, DateTime? capturedAt = default)
         {
-            PlaceframeApiClient.Client.ApiResponse<List<MapLocalization>> localVarResponse = LocalizeImageWithHttpInfo(mapIds, cameraConfig, axisConvention, image, retrievalTopK, ransacThreshold);
+            PlaceframeApiClient.Client.ApiResponse<List<MapLocalization>> localVarResponse = LocalizeImageWithHttpInfo(axisConvention, image, mapIds, cameraConfig, cameraProfileId, retrievalTopK, ransacThreshold, capturedAt);
             return localVarResponse.Data;
         }
 
@@ -8130,23 +10205,17 @@ namespace PlaceframeApiClient.Api
         /// LocalizeImage 
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
-        /// <param name="mapIds"></param>
-        /// <param name="cameraConfig"></param>
         /// <param name="axisConvention"></param>
         /// <param name="image"></param>
+        /// <param name="mapIds"> (optional)</param>
+        /// <param name="cameraConfig"> (optional)</param>
+        /// <param name="cameraProfileId"> (optional)</param>
         /// <param name="retrievalTopK"> (optional)</param>
         /// <param name="ransacThreshold"> (optional)</param>
+        /// <param name="capturedAt">datetime with the constraint that the value must have timezone info (optional)</param>
         /// <returns>ApiResponse of List&lt;MapLocalization&gt;</returns>
-        public PlaceframeApiClient.Client.ApiResponse<List<MapLocalization>> LocalizeImageWithHttpInfo(List<Guid> mapIds, PinholeCameraConfig cameraConfig, AxisConvention axisConvention, FileParameter image, int? retrievalTopK = default, double? ransacThreshold = default)
+        public PlaceframeApiClient.Client.ApiResponse<List<MapLocalization>> LocalizeImageWithHttpInfo(AxisConvention axisConvention, FileParameter image, List<Guid>? mapIds = default, PinholeCameraConfig? cameraConfig = default, Guid? cameraProfileId = default, int? retrievalTopK = default, double? ransacThreshold = default, DateTime? capturedAt = default)
         {
-            // verify the required parameter 'mapIds' is set
-            if (mapIds == null)
-                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'mapIds' when calling DefaultApi->LocalizeImage");
-
-            // verify the required parameter 'cameraConfig' is set
-            if (cameraConfig == null)
-                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'cameraConfig' when calling DefaultApi->LocalizeImage");
-
             // verify the required parameter 'image' is set
             if (image == null)
                 throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'image' when calling DefaultApi->LocalizeImage");
@@ -8168,23 +10237,34 @@ namespace PlaceframeApiClient.Api
             var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
             if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
 
-            // COMPLEX TYPE: Serialize to JSON and add as a "File" with application/json header
             if (mapIds != null)
             {
-                var _json_mapIds = Newtonsoft.Json.JsonConvert.SerializeObject(mapIds, this.ApiClient.SerializerSettings);
-                var _stream_mapIds = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(_json_mapIds));
+                // COMPLEX TYPE: Serialize to JSON and add as a "File" with application/json header
+                if (mapIds != null)
+                {
+                    var _json_mapIds = Newtonsoft.Json.JsonConvert.SerializeObject(mapIds, this.ApiClient.SerializerSettings);
+                    var _stream_mapIds = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(_json_mapIds));
 
-                // Add as a file parameter with null filename and application/json content type
-                localVarRequestOptions.FileParameters.Add("map_ids", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_mapIds));
+                    // Add as a file parameter with null filename and application/json content type
+                    localVarRequestOptions.FileParameters.Add("map_ids", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_mapIds));
+                }
             }
-            // COMPLEX TYPE: Serialize to JSON and add as a "File" with application/json header
             if (cameraConfig != null)
             {
-                var _json_cameraConfig = Newtonsoft.Json.JsonConvert.SerializeObject(cameraConfig, this.ApiClient.SerializerSettings);
-                var _stream_cameraConfig = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(_json_cameraConfig));
+                // COMPLEX TYPE: Serialize to JSON and add as a "File" with application/json header
+                if (cameraConfig != null)
+                {
+                    var _json_cameraConfig = Newtonsoft.Json.JsonConvert.SerializeObject(cameraConfig, this.ApiClient.SerializerSettings);
+                    var _stream_cameraConfig = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(_json_cameraConfig));
 
-                // Add as a file parameter with null filename and application/json content type
-                localVarRequestOptions.FileParameters.Add("camera_config", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_cameraConfig));
+                    // Add as a file parameter with null filename and application/json content type
+                    localVarRequestOptions.FileParameters.Add("camera_config", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_cameraConfig));
+                }
+            }
+            if (cameraProfileId != null)
+            {
+                // Primitive types (int, string, bool) go as standard form fields
+                localVarRequestOptions.FormParameters.Add("camera_profile_id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(cameraProfileId));
             }
             // Primitive types (int, string, bool) go as standard form fields
             localVarRequestOptions.FormParameters.Add("axis_convention", PlaceframeApiClient.Client.ClientUtils.ParameterToString(axisConvention));
@@ -8197,6 +10277,11 @@ namespace PlaceframeApiClient.Api
             {
                 // Primitive types (int, string, bool) go as standard form fields
                 localVarRequestOptions.FormParameters.Add("ransac_threshold", PlaceframeApiClient.Client.ClientUtils.ParameterToString(ransacThreshold));
+            }
+            if (capturedAt != null)
+            {
+                // Primitive types (int, string, bool) go as standard form fields
+                localVarRequestOptions.FormParameters.Add("captured_at", PlaceframeApiClient.Client.ClientUtils.ParameterToString(capturedAt));
             }
             localVarRequestOptions.FileParameters.Add("image", image);
 
@@ -8217,17 +10302,19 @@ namespace PlaceframeApiClient.Api
         /// LocalizeImage 
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
-        /// <param name="mapIds"></param>
-        /// <param name="cameraConfig"></param>
         /// <param name="axisConvention"></param>
         /// <param name="image"></param>
+        /// <param name="mapIds"> (optional)</param>
+        /// <param name="cameraConfig"> (optional)</param>
+        /// <param name="cameraProfileId"> (optional)</param>
         /// <param name="retrievalTopK"> (optional)</param>
         /// <param name="ransacThreshold"> (optional)</param>
+        /// <param name="capturedAt">datetime with the constraint that the value must have timezone info (optional)</param>
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
         /// <returns>Task of List&lt;MapLocalization&gt;</returns>
-        public async Cysharp.Threading.Tasks.UniTask<List<MapLocalization>> LocalizeImageAsync(List<Guid> mapIds, PinholeCameraConfig cameraConfig, AxisConvention axisConvention, FileParameter image, int? retrievalTopK = default, double? ransacThreshold = default, System.Threading.CancellationToken cancellationToken = default)
+        public async Cysharp.Threading.Tasks.UniTask<List<MapLocalization>> LocalizeImageAsync(AxisConvention axisConvention, FileParameter image, List<Guid>? mapIds = default, PinholeCameraConfig? cameraConfig = default, Guid? cameraProfileId = default, int? retrievalTopK = default, double? ransacThreshold = default, DateTime? capturedAt = default, System.Threading.CancellationToken cancellationToken = default)
         {
-            PlaceframeApiClient.Client.ApiResponse<List<MapLocalization>> localVarResponse = await LocalizeImageWithHttpInfoAsync(mapIds, cameraConfig, axisConvention, image, retrievalTopK, ransacThreshold, cancellationToken);
+            PlaceframeApiClient.Client.ApiResponse<List<MapLocalization>> localVarResponse = await LocalizeImageWithHttpInfoAsync(axisConvention, image, mapIds, cameraConfig, cameraProfileId, retrievalTopK, ransacThreshold, capturedAt, cancellationToken);
             return localVarResponse.Data;
         }
 
@@ -8235,24 +10322,18 @@ namespace PlaceframeApiClient.Api
         /// LocalizeImage 
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
-        /// <param name="mapIds"></param>
-        /// <param name="cameraConfig"></param>
         /// <param name="axisConvention"></param>
         /// <param name="image"></param>
+        /// <param name="mapIds"> (optional)</param>
+        /// <param name="cameraConfig"> (optional)</param>
+        /// <param name="cameraProfileId"> (optional)</param>
         /// <param name="retrievalTopK"> (optional)</param>
         /// <param name="ransacThreshold"> (optional)</param>
+        /// <param name="capturedAt">datetime with the constraint that the value must have timezone info (optional)</param>
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
         /// <returns>Task of ApiResponse (List&lt;MapLocalization&gt;)</returns>
-        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<List<MapLocalization>>> LocalizeImageWithHttpInfoAsync(List<Guid> mapIds, PinholeCameraConfig cameraConfig, AxisConvention axisConvention, FileParameter image, int? retrievalTopK = default, double? ransacThreshold = default, System.Threading.CancellationToken cancellationToken = default)
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<List<MapLocalization>>> LocalizeImageWithHttpInfoAsync(AxisConvention axisConvention, FileParameter image, List<Guid>? mapIds = default, PinholeCameraConfig? cameraConfig = default, Guid? cameraProfileId = default, int? retrievalTopK = default, double? ransacThreshold = default, DateTime? capturedAt = default, System.Threading.CancellationToken cancellationToken = default)
         {
-            // verify the required parameter 'mapIds' is set
-            if (mapIds == null)
-                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'mapIds' when calling DefaultApi->LocalizeImage");
-
-            // verify the required parameter 'cameraConfig' is set
-            if (cameraConfig == null)
-                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'cameraConfig' when calling DefaultApi->LocalizeImage");
-
             // verify the required parameter 'image' is set
             if (image == null)
                 throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'image' when calling DefaultApi->LocalizeImage");
@@ -8276,23 +10357,34 @@ namespace PlaceframeApiClient.Api
             var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
             if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
 
-            // COMPLEX TYPE: Serialize to JSON and add as a "File" with application/json header
             if (mapIds != null)
             {
-                var _json_mapIds = Newtonsoft.Json.JsonConvert.SerializeObject(mapIds, this.ApiClient.SerializerSettings);
-                var _stream_mapIds = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(_json_mapIds));
+                // COMPLEX TYPE: Serialize to JSON and add as a "File" with application/json header
+                if (mapIds != null)
+                {
+                    var _json_mapIds = Newtonsoft.Json.JsonConvert.SerializeObject(mapIds, this.ApiClient.SerializerSettings);
+                    var _stream_mapIds = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(_json_mapIds));
 
-                // Add as a file parameter with null filename and application/json content type
-                localVarRequestOptions.FileParameters.Add("map_ids", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_mapIds));
+                    // Add as a file parameter with null filename and application/json content type
+                    localVarRequestOptions.FileParameters.Add("map_ids", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_mapIds));
+                }
             }
-            // COMPLEX TYPE: Serialize to JSON and add as a "File" with application/json header
             if (cameraConfig != null)
             {
-                var _json_cameraConfig = Newtonsoft.Json.JsonConvert.SerializeObject(cameraConfig, this.ApiClient.SerializerSettings);
-                var _stream_cameraConfig = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(_json_cameraConfig));
+                // COMPLEX TYPE: Serialize to JSON and add as a "File" with application/json header
+                if (cameraConfig != null)
+                {
+                    var _json_cameraConfig = Newtonsoft.Json.JsonConvert.SerializeObject(cameraConfig, this.ApiClient.SerializerSettings);
+                    var _stream_cameraConfig = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(_json_cameraConfig));
 
-                // Add as a file parameter with null filename and application/json content type
-                localVarRequestOptions.FileParameters.Add("camera_config", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_cameraConfig));
+                    // Add as a file parameter with null filename and application/json content type
+                    localVarRequestOptions.FileParameters.Add("camera_config", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_cameraConfig));
+                }
+            }
+            if (cameraProfileId != null)
+            {
+                // Primitive types (int, string, bool) go as standard form fields
+                localVarRequestOptions.FormParameters.Add("camera_profile_id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(cameraProfileId));
             }
             // Primitive types (int, string, bool) go as standard form fields
             localVarRequestOptions.FormParameters.Add("axis_convention", PlaceframeApiClient.Client.ClientUtils.ParameterToString(axisConvention));
@@ -8305,6 +10397,11 @@ namespace PlaceframeApiClient.Api
             {
                 // Primitive types (int, string, bool) go as standard form fields
                 localVarRequestOptions.FormParameters.Add("ransac_threshold", PlaceframeApiClient.Client.ClientUtils.ParameterToString(ransacThreshold));
+            }
+            if (capturedAt != null)
+            {
+                // Primitive types (int, string, bool) go as standard form fields
+                localVarRequestOptions.FormParameters.Add("captured_at", PlaceframeApiClient.Client.ClientUtils.ParameterToString(capturedAt));
             }
             localVarRequestOptions.FileParameters.Add("image", image);
 
@@ -8326,16 +10423,18 @@ namespace PlaceframeApiClient.Api
         /// LocalizeTracked 
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
-        /// <param name="mapIds"></param>
-        /// <param name="cameraConfig"></param>
         /// <param name="sessionId"></param>
         /// <param name="odometryFromCamera"></param>
         /// <param name="image"></param>
+        /// <param name="mapIds"> (optional)</param>
+        /// <param name="cameraConfig"> (optional)</param>
+        /// <param name="cameraProfileId"> (optional)</param>
         /// <param name="positionHint"> (optional)</param>
+        /// <param name="capturedAt">datetime with the constraint that the value must have timezone info (optional)</param>
         /// <returns>TrackedMapLocalization</returns>
-        public TrackedMapLocalization LocalizeTracked(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, PositionHint? positionHint = default)
+        public TrackedMapLocalization LocalizeTracked(string sessionId, Transform odometryFromCamera, FileParameter image, List<Guid>? mapIds = default, PinholeCameraConfig? cameraConfig = default, Guid? cameraProfileId = default, PositionHint? positionHint = default, DateTime? capturedAt = default)
         {
-            PlaceframeApiClient.Client.ApiResponse<TrackedMapLocalization> localVarResponse = LocalizeTrackedWithHttpInfo(mapIds, cameraConfig, sessionId, odometryFromCamera, image, positionHint);
+            PlaceframeApiClient.Client.ApiResponse<TrackedMapLocalization> localVarResponse = LocalizeTrackedWithHttpInfo(sessionId, odometryFromCamera, image, mapIds, cameraConfig, cameraProfileId, positionHint, capturedAt);
             return localVarResponse.Data;
         }
 
@@ -8343,23 +10442,17 @@ namespace PlaceframeApiClient.Api
         /// LocalizeTracked 
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
-        /// <param name="mapIds"></param>
-        /// <param name="cameraConfig"></param>
         /// <param name="sessionId"></param>
         /// <param name="odometryFromCamera"></param>
         /// <param name="image"></param>
+        /// <param name="mapIds"> (optional)</param>
+        /// <param name="cameraConfig"> (optional)</param>
+        /// <param name="cameraProfileId"> (optional)</param>
         /// <param name="positionHint"> (optional)</param>
+        /// <param name="capturedAt">datetime with the constraint that the value must have timezone info (optional)</param>
         /// <returns>ApiResponse of TrackedMapLocalization</returns>
-        public PlaceframeApiClient.Client.ApiResponse<TrackedMapLocalization> LocalizeTrackedWithHttpInfo(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, PositionHint? positionHint = default)
+        public PlaceframeApiClient.Client.ApiResponse<TrackedMapLocalization> LocalizeTrackedWithHttpInfo(string sessionId, Transform odometryFromCamera, FileParameter image, List<Guid>? mapIds = default, PinholeCameraConfig? cameraConfig = default, Guid? cameraProfileId = default, PositionHint? positionHint = default, DateTime? capturedAt = default)
         {
-            // verify the required parameter 'mapIds' is set
-            if (mapIds == null)
-                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'mapIds' when calling DefaultApi->LocalizeTracked");
-
-            // verify the required parameter 'cameraConfig' is set
-            if (cameraConfig == null)
-                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'cameraConfig' when calling DefaultApi->LocalizeTracked");
-
             // verify the required parameter 'sessionId' is set
             if (sessionId == null)
                 throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'sessionId' when calling DefaultApi->LocalizeTracked");
@@ -8389,23 +10482,34 @@ namespace PlaceframeApiClient.Api
             var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
             if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
 
-            // COMPLEX TYPE: Serialize to JSON and add as a "File" with application/json header
             if (mapIds != null)
             {
-                var _json_mapIds = Newtonsoft.Json.JsonConvert.SerializeObject(mapIds, this.ApiClient.SerializerSettings);
-                var _stream_mapIds = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(_json_mapIds));
+                // COMPLEX TYPE: Serialize to JSON and add as a "File" with application/json header
+                if (mapIds != null)
+                {
+                    var _json_mapIds = Newtonsoft.Json.JsonConvert.SerializeObject(mapIds, this.ApiClient.SerializerSettings);
+                    var _stream_mapIds = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(_json_mapIds));
 
-                // Add as a file parameter with null filename and application/json content type
-                localVarRequestOptions.FileParameters.Add("map_ids", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_mapIds));
+                    // Add as a file parameter with null filename and application/json content type
+                    localVarRequestOptions.FileParameters.Add("map_ids", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_mapIds));
+                }
             }
-            // COMPLEX TYPE: Serialize to JSON and add as a "File" with application/json header
             if (cameraConfig != null)
             {
-                var _json_cameraConfig = Newtonsoft.Json.JsonConvert.SerializeObject(cameraConfig, this.ApiClient.SerializerSettings);
-                var _stream_cameraConfig = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(_json_cameraConfig));
+                // COMPLEX TYPE: Serialize to JSON and add as a "File" with application/json header
+                if (cameraConfig != null)
+                {
+                    var _json_cameraConfig = Newtonsoft.Json.JsonConvert.SerializeObject(cameraConfig, this.ApiClient.SerializerSettings);
+                    var _stream_cameraConfig = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(_json_cameraConfig));
 
-                // Add as a file parameter with null filename and application/json content type
-                localVarRequestOptions.FileParameters.Add("camera_config", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_cameraConfig));
+                    // Add as a file parameter with null filename and application/json content type
+                    localVarRequestOptions.FileParameters.Add("camera_config", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_cameraConfig));
+                }
+            }
+            if (cameraProfileId != null)
+            {
+                // Primitive types (int, string, bool) go as standard form fields
+                localVarRequestOptions.FormParameters.Add("camera_profile_id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(cameraProfileId));
             }
             // Primitive types (int, string, bool) go as standard form fields
             localVarRequestOptions.FormParameters.Add("session_id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(sessionId));
@@ -8430,6 +10534,11 @@ namespace PlaceframeApiClient.Api
                     // Add as a file parameter with null filename and application/json content type
                     localVarRequestOptions.FileParameters.Add("position_hint", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_positionHint));
                 }
+            }
+            if (capturedAt != null)
+            {
+                // Primitive types (int, string, bool) go as standard form fields
+                localVarRequestOptions.FormParameters.Add("captured_at", PlaceframeApiClient.Client.ClientUtils.ParameterToString(capturedAt));
             }
 
 
@@ -8449,17 +10558,19 @@ namespace PlaceframeApiClient.Api
         /// LocalizeTracked 
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
-        /// <param name="mapIds"></param>
-        /// <param name="cameraConfig"></param>
         /// <param name="sessionId"></param>
         /// <param name="odometryFromCamera"></param>
         /// <param name="image"></param>
+        /// <param name="mapIds"> (optional)</param>
+        /// <param name="cameraConfig"> (optional)</param>
+        /// <param name="cameraProfileId"> (optional)</param>
         /// <param name="positionHint"> (optional)</param>
+        /// <param name="capturedAt">datetime with the constraint that the value must have timezone info (optional)</param>
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
         /// <returns>Task of TrackedMapLocalization</returns>
-        public async Cysharp.Threading.Tasks.UniTask<TrackedMapLocalization> LocalizeTrackedAsync(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, PositionHint? positionHint = default, System.Threading.CancellationToken cancellationToken = default)
+        public async Cysharp.Threading.Tasks.UniTask<TrackedMapLocalization> LocalizeTrackedAsync(string sessionId, Transform odometryFromCamera, FileParameter image, List<Guid>? mapIds = default, PinholeCameraConfig? cameraConfig = default, Guid? cameraProfileId = default, PositionHint? positionHint = default, DateTime? capturedAt = default, System.Threading.CancellationToken cancellationToken = default)
         {
-            PlaceframeApiClient.Client.ApiResponse<TrackedMapLocalization> localVarResponse = await LocalizeTrackedWithHttpInfoAsync(mapIds, cameraConfig, sessionId, odometryFromCamera, image, positionHint, cancellationToken);
+            PlaceframeApiClient.Client.ApiResponse<TrackedMapLocalization> localVarResponse = await LocalizeTrackedWithHttpInfoAsync(sessionId, odometryFromCamera, image, mapIds, cameraConfig, cameraProfileId, positionHint, capturedAt, cancellationToken);
             return localVarResponse.Data;
         }
 
@@ -8467,24 +10578,18 @@ namespace PlaceframeApiClient.Api
         /// LocalizeTracked 
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
-        /// <param name="mapIds"></param>
-        /// <param name="cameraConfig"></param>
         /// <param name="sessionId"></param>
         /// <param name="odometryFromCamera"></param>
         /// <param name="image"></param>
+        /// <param name="mapIds"> (optional)</param>
+        /// <param name="cameraConfig"> (optional)</param>
+        /// <param name="cameraProfileId"> (optional)</param>
         /// <param name="positionHint"> (optional)</param>
+        /// <param name="capturedAt">datetime with the constraint that the value must have timezone info (optional)</param>
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
         /// <returns>Task of ApiResponse (TrackedMapLocalization)</returns>
-        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<TrackedMapLocalization>> LocalizeTrackedWithHttpInfoAsync(List<Guid> mapIds, PinholeCameraConfig cameraConfig, string sessionId, Transform odometryFromCamera, FileParameter image, PositionHint? positionHint = default, System.Threading.CancellationToken cancellationToken = default)
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<TrackedMapLocalization>> LocalizeTrackedWithHttpInfoAsync(string sessionId, Transform odometryFromCamera, FileParameter image, List<Guid>? mapIds = default, PinholeCameraConfig? cameraConfig = default, Guid? cameraProfileId = default, PositionHint? positionHint = default, DateTime? capturedAt = default, System.Threading.CancellationToken cancellationToken = default)
         {
-            // verify the required parameter 'mapIds' is set
-            if (mapIds == null)
-                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'mapIds' when calling DefaultApi->LocalizeTracked");
-
-            // verify the required parameter 'cameraConfig' is set
-            if (cameraConfig == null)
-                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'cameraConfig' when calling DefaultApi->LocalizeTracked");
-
             // verify the required parameter 'sessionId' is set
             if (sessionId == null)
                 throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'sessionId' when calling DefaultApi->LocalizeTracked");
@@ -8516,23 +10621,34 @@ namespace PlaceframeApiClient.Api
             var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
             if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
 
-            // COMPLEX TYPE: Serialize to JSON and add as a "File" with application/json header
             if (mapIds != null)
             {
-                var _json_mapIds = Newtonsoft.Json.JsonConvert.SerializeObject(mapIds, this.ApiClient.SerializerSettings);
-                var _stream_mapIds = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(_json_mapIds));
+                // COMPLEX TYPE: Serialize to JSON and add as a "File" with application/json header
+                if (mapIds != null)
+                {
+                    var _json_mapIds = Newtonsoft.Json.JsonConvert.SerializeObject(mapIds, this.ApiClient.SerializerSettings);
+                    var _stream_mapIds = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(_json_mapIds));
 
-                // Add as a file parameter with null filename and application/json content type
-                localVarRequestOptions.FileParameters.Add("map_ids", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_mapIds));
+                    // Add as a file parameter with null filename and application/json content type
+                    localVarRequestOptions.FileParameters.Add("map_ids", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_mapIds));
+                }
             }
-            // COMPLEX TYPE: Serialize to JSON and add as a "File" with application/json header
             if (cameraConfig != null)
             {
-                var _json_cameraConfig = Newtonsoft.Json.JsonConvert.SerializeObject(cameraConfig, this.ApiClient.SerializerSettings);
-                var _stream_cameraConfig = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(_json_cameraConfig));
+                // COMPLEX TYPE: Serialize to JSON and add as a "File" with application/json header
+                if (cameraConfig != null)
+                {
+                    var _json_cameraConfig = Newtonsoft.Json.JsonConvert.SerializeObject(cameraConfig, this.ApiClient.SerializerSettings);
+                    var _stream_cameraConfig = new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(_json_cameraConfig));
 
-                // Add as a file parameter with null filename and application/json content type
-                localVarRequestOptions.FileParameters.Add("camera_config", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_cameraConfig));
+                    // Add as a file parameter with null filename and application/json content type
+                    localVarRequestOptions.FileParameters.Add("camera_config", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_cameraConfig));
+                }
+            }
+            if (cameraProfileId != null)
+            {
+                // Primitive types (int, string, bool) go as standard form fields
+                localVarRequestOptions.FormParameters.Add("camera_profile_id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(cameraProfileId));
             }
             // Primitive types (int, string, bool) go as standard form fields
             localVarRequestOptions.FormParameters.Add("session_id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(sessionId));
@@ -8557,6 +10673,11 @@ namespace PlaceframeApiClient.Api
                     // Add as a file parameter with null filename and application/json content type
                     localVarRequestOptions.FileParameters.Add("position_hint", new PlaceframeApiClient.Client.FileParameter(null, "application/json", _stream_positionHint));
                 }
+            }
+            if (capturedAt != null)
+            {
+                // Primitive types (int, string, bool) go as standard form fields
+                localVarRequestOptions.FormParameters.Add("captured_at", PlaceframeApiClient.Client.ClientUtils.ParameterToString(capturedAt));
             }
 
 
@@ -8682,6 +10803,240 @@ namespace PlaceframeApiClient.Api
             if (this.ExceptionFactory != null)
             {
                 Exception _exception = this.ExceptionFactory("PushZedBoxLogs", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// PutAgeSignal 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="ageSignalReport"></param>
+        /// <returns>AgeSignalRead</returns>
+        public AgeSignalRead PutAgeSignal(AgeSignalReport ageSignalReport)
+        {
+            PlaceframeApiClient.Client.ApiResponse<AgeSignalRead> localVarResponse = PutAgeSignalWithHttpInfo(ageSignalReport);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// PutAgeSignal 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="ageSignalReport"></param>
+        /// <returns>ApiResponse of AgeSignalRead</returns>
+        public PlaceframeApiClient.Client.ApiResponse<AgeSignalRead> PutAgeSignalWithHttpInfo(AgeSignalReport ageSignalReport)
+        {
+            // verify the required parameter 'ageSignalReport' is set
+            if (ageSignalReport == null)
+                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'ageSignalReport' when calling DefaultApi->PutAgeSignal");
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+                "application/json"
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.Data = ageSignalReport;
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Put<AgeSignalRead>("/account/age-signal", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("PutAgeSignal", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// PutAgeSignal 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="ageSignalReport"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of AgeSignalRead</returns>
+        public async Cysharp.Threading.Tasks.UniTask<AgeSignalRead> PutAgeSignalAsync(AgeSignalReport ageSignalReport, System.Threading.CancellationToken cancellationToken = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<AgeSignalRead> localVarResponse = await PutAgeSignalWithHttpInfoAsync(ageSignalReport, cancellationToken);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// PutAgeSignal 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="ageSignalReport"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (AgeSignalRead)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<AgeSignalRead>> PutAgeSignalWithHttpInfoAsync(AgeSignalReport ageSignalReport, System.Threading.CancellationToken cancellationToken = default)
+        {
+            // verify the required parameter 'ageSignalReport' is set
+            if (ageSignalReport == null)
+                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'ageSignalReport' when calling DefaultApi->PutAgeSignal");
+
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+                "application/json"
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.Data = ageSignalReport;
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.PutAsync<AgeSignalRead>("/account/age-signal", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("PutAgeSignal", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// RedeemPairing 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="pairRequest"></param>
+        /// <returns>Paired</returns>
+        public Paired RedeemPairing(PairRequest pairRequest)
+        {
+            PlaceframeApiClient.Client.ApiResponse<Paired> localVarResponse = RedeemPairingWithHttpInfo(pairRequest);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// RedeemPairing 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="pairRequest"></param>
+        /// <returns>ApiResponse of Paired</returns>
+        public PlaceframeApiClient.Client.ApiResponse<Paired> RedeemPairingWithHttpInfo(PairRequest pairRequest)
+        {
+            // verify the required parameter 'pairRequest' is set
+            if (pairRequest == null)
+                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'pairRequest' when calling DefaultApi->RedeemPairing");
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+                "application/json"
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.Data = pairRequest;
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Post<Paired>("/devices/pair", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("RedeemPairing", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// RedeemPairing 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="pairRequest"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of Paired</returns>
+        public async Cysharp.Threading.Tasks.UniTask<Paired> RedeemPairingAsync(PairRequest pairRequest, System.Threading.CancellationToken cancellationToken = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<Paired> localVarResponse = await RedeemPairingWithHttpInfoAsync(pairRequest, cancellationToken);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// RedeemPairing 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="pairRequest"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (Paired)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<Paired>> RedeemPairingWithHttpInfoAsync(PairRequest pairRequest, System.Threading.CancellationToken cancellationToken = default)
+        {
+            // verify the required parameter 'pairRequest' is set
+            if (pairRequest == null)
+                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'pairRequest' when calling DefaultApi->RedeemPairing");
+
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+                "application/json"
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.Data = pairRequest;
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.PostAsync<Paired>("/devices/pair", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("RedeemPairing", localVarResponse);
                 if (_exception != null) throw _exception;
             }
 
@@ -9263,6 +11618,129 @@ namespace PlaceframeApiClient.Api
             if (this.ExceptionFactory != null)
             {
                 Exception _exception = this.ExceptionFactory("UpdateCaptureSessions", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// UpdateDevice 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="deviceUpdate"></param>
+        /// <returns>DeviceRead</returns>
+        public DeviceRead UpdateDevice(Guid id, DeviceUpdate deviceUpdate)
+        {
+            PlaceframeApiClient.Client.ApiResponse<DeviceRead> localVarResponse = UpdateDeviceWithHttpInfo(id, deviceUpdate);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// UpdateDevice 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="deviceUpdate"></param>
+        /// <returns>ApiResponse of DeviceRead</returns>
+        public PlaceframeApiClient.Client.ApiResponse<DeviceRead> UpdateDeviceWithHttpInfo(Guid id, DeviceUpdate deviceUpdate)
+        {
+            // verify the required parameter 'deviceUpdate' is set
+            if (deviceUpdate == null)
+                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'deviceUpdate' when calling DefaultApi->UpdateDevice");
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+                "application/json"
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(id)); // path parameter
+            localVarRequestOptions.Data = deviceUpdate;
+
+
+            // make the HTTP request
+            var localVarResponse = this.Client.Patch<DeviceRead>("/devices/{id}", localVarRequestOptions, this.Configuration);
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("UpdateDevice", localVarResponse);
+                if (_exception != null) throw _exception;
+            }
+
+            return localVarResponse;
+        }
+
+        /// <summary>
+        /// UpdateDevice 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="deviceUpdate"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of DeviceRead</returns>
+        public async Cysharp.Threading.Tasks.UniTask<DeviceRead> UpdateDeviceAsync(Guid id, DeviceUpdate deviceUpdate, System.Threading.CancellationToken cancellationToken = default)
+        {
+            PlaceframeApiClient.Client.ApiResponse<DeviceRead> localVarResponse = await UpdateDeviceWithHttpInfoAsync(id, deviceUpdate, cancellationToken);
+            return localVarResponse.Data;
+        }
+
+        /// <summary>
+        /// UpdateDevice 
+        /// </summary>
+        /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
+        /// <param name="id"></param>
+        /// <param name="deviceUpdate"></param>
+        /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
+        /// <returns>Task of ApiResponse (DeviceRead)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<DeviceRead>> UpdateDeviceWithHttpInfoAsync(Guid id, DeviceUpdate deviceUpdate, System.Threading.CancellationToken cancellationToken = default)
+        {
+            // verify the required parameter 'deviceUpdate' is set
+            if (deviceUpdate == null)
+                throw new PlaceframeApiClient.Client.ApiException(400, "Missing required parameter 'deviceUpdate' when calling DefaultApi->UpdateDevice");
+
+
+            PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
+
+            string[] _contentTypes = new string[] {
+                "application/json"
+            };
+
+            // to determine the Accept header
+            string[] _accepts = new string[] {
+                "application/json"
+            };
+
+
+            var localVarContentType = PlaceframeApiClient.Client.ClientUtils.SelectHeaderContentType(_contentTypes);
+            if (localVarContentType != null) localVarRequestOptions.HeaderParameters.Add("Content-Type", localVarContentType);
+
+            var localVarAccept = PlaceframeApiClient.Client.ClientUtils.SelectHeaderAccept(_accepts);
+            if (localVarAccept != null) localVarRequestOptions.HeaderParameters.Add("Accept", localVarAccept);
+
+            localVarRequestOptions.PathParameters.Add("id", PlaceframeApiClient.Client.ClientUtils.ParameterToString(id)); // path parameter
+            localVarRequestOptions.Data = deviceUpdate;
+
+
+            // make the HTTP request
+
+            var localVarResponse = await this.AsynchronousClient.PatchAsync<DeviceRead>("/devices/{id}", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+
+            if (this.ExceptionFactory != null)
+            {
+                Exception _exception = this.ExceptionFactory("UpdateDevice", localVarResponse);
                 if (_exception != null) throw _exception;
             }
 
