@@ -44,9 +44,40 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   132 dp).
 - **Microphone** (task #318, `lib/voice_command.dart`): one button for every spoken request. "Help" and many other
   ways to ask ("what can you do", "what can I say", "what are the commands", "how does this work") say the list of
-  commands. It also understands "where am I", "take me to the kitchen" (or "directions to", "go to", "where is",
-  or a place name alone), "get directions", "stop directions", "repeat", "add a point" (with or without a name),
-  "list points", "delete <name>" and "rename <name> to <new name>".
+  commands. The fixed commands: "where am I", "take me to the kitchen" (or "directions to", "go to", or a place
+  name alone), "where is the fridge" (or "find", "is there a", "how far is": the app says where it is and asks
+  "Do you want directions?"), "get directions", "stop directions", "repeat", "how much further", "what is around
+  me", "which map is this", "speak slower" / "faster" / "be brief" / "be more verbose", "is my way clear" (a fixed
+  answer: the app cannot see), "add a point" (with or without a name), "list points", "delete <name>" and
+  "rename <name> to <new name>".
+- **Voice understanding** (#534 design; work items #561, #562, #566 to #569): free speech ("I need to pee", "you
+  talk too much") goes to a language model back end, which answers with 1 or 2 calls of the 17 tools of
+  `assets/voice/tools.json` (byte-equal to `research/voice_llm/tools.json` of placeframe-insta360; the prompt is
+  `assets/voice/prompt.json`). The app, not the model, checks each call (`lib/voice_tools.dart`: known tool,
+  arguments, allowed values, 2 calls only for a safe pair), applies the code rules, runs the call
+  (`lib/place_services.dart`, the same functions as the fixed commands) and speaks with its own sentences. A model
+  never writes spoken text, a coordinate or a distance.
+  - Back ends (`lib/voice_llm.dart`): `cloud:proxy` (`lib/voice_cloud.dart`: `POST <mapper>/voice/route` with the
+    sign-in token; the server calls Claude Haiku 5.5; no vendor key or vendor name in the app), `rules` (the fixed
+    commands), and later a model on the phone (#573). Settings > **Voice understanding**: Cloud (default, the
+    user's decision of 2026-12-07) or Fixed commands.
+  - Fast path: stop, repeat, where am I and help never wait for a model. Other text: a short vibration, the back end
+    with a time limit of 4 s; at the limit, offline, after a server refusal (the back end then rests 30 s to
+    10 minutes), or with no valid call: the fixed commands, with no error message.
+  - Code rules after any model: several places fit the words and none is named in full ("the bedroom", "the sink",
+    "room 2") -> "Bedroom 1, or bedroom 2? Or say the name."; the model chose a place that the user did not name
+    ("I need a coffee") -> "To the coffee machine?"; a corrected request ("no wait") -> a yes/no question; delete and
+    rename -> always a yes/no question; "what is around me" only with a word such as around or near.
+  - Asking which place (also for the fixed commands, decision E): up to 3 places, nearest first. "The first", "the
+    second one", "the nearest", a number or the name choose; "stop", "cancel" or "no" end the question; a full
+    command ends it and runs; after 2 answers that choose nothing: "OK, cancelled."
+  - A question of the model (`ask_user`) is said only with place names of the map as options, or as the model's
+    words when short (under 15 words, no digits); the answer is the next request, with the question in its context.
+  - Once, before the first request that leaves the phone, the app says that spoken requests go as text to the
+    Placeframe server and a cloud model (switch off with `--dart-define=PF_VOICE_NOTICE=false`; not in emulator
+    test builds).
+  - Log: a Sim event `llm_route` for each request (text, back end, calls, validation, code rules, milliseconds,
+    fallback); `ask_which`, `ask_answer`, `find_place`, `yes_no`, `ask_user`.
 - **Tracking status** (task #319): "Localized · map 87% · fix 12 s ago · 3.2 m walked" (green) while frames agree
   with the map; the map percentage is the mean localizer confidence of the last 8 frames sent (0 for a frame that
   did not agree). "Odometry only · last map fix 44 s ago, 29 m" (amber) when the last map fix is more than 3 m of
@@ -368,7 +399,11 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
 | `lib/navigate.dart` | Directions state and buttons, destination screen, route requests |
 | `lib/poi.dart` | Points of interest: store per map, upload queue, map-updater client, name matching |
 | `lib/poi_view.dart` | Add a point, List points, the points list screen, points commands |
-| `lib/voice_command.dart` | The microphone button: help and the spoken commands |
+| `lib/voice_command.dart` | The microphone button: the fixed commands (the `rules` back end) and the voice command router |
+| `lib/voice_tools.dart` | Voice tools: the tool list, tool calls, the validator and the code rules (pure Dart) |
+| `lib/voice_llm.dart` | Voice understanding back end interface, request context, policy, a fake back end for tests |
+| `lib/voice_cloud.dart` | The cloud back end: `POST <mapper>/voice/route` |
+| `lib/place_services.dart` | One function for each voice tool: the answers of where am I, where is, around me, how much further, ... |
 | `lib/walk_replay.dart` | Walk replay: smoothed walk height, play head, player controls |
 | `lib/voice.dart` | TTS, speech recognition, vibration (Android: `Voice.kt`) |
 | `lib/server_wait.dart` | When the next frame goes to the server after an error answer: `map_loading`, Retry-After, backoff |
