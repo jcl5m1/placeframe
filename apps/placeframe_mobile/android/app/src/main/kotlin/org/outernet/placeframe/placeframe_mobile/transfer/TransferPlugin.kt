@@ -74,6 +74,7 @@ class TransferPlugin(private val activity: Activity, messenger: BinaryMessenger)
         // The app is open: Android accepts the new schedule. The job gets the rule that allows Wi-Fi only.
         if (Transfers.dropOldSettings()) io.execute { UploadScheduler.ensure(activity.applicationContext, restart = true) }
         SafPicker.attach(activity)
+        BtAccess.attach(activity)
         MethodChannel(messenger, "placeframe/transfer").setMethodCallHandler(this)
         EventChannel(messenger, "placeframe/transfer/events").setStreamHandler(this)
     }

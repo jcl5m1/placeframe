@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plain HTTP only to an Insta360 camera on its own Wi-Fi (its file server has no HTTPS): the camera's access point
+     address, its Wi-Fi Aware name, and the SDK's local USB tunnel. All other traffic needs HTTPS. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.42.1</domain>
+        <domain includeSubdomains="false">aware.insta360.camera</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+</network-security-config>

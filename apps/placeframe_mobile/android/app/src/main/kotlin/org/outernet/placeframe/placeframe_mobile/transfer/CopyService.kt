@@ -25,12 +25,15 @@ object Cameras {
     const val DEFAULT_FAKE_URL = "http://10.0.2.2:8765" // the fake camera on the computer that runs the emulator
 
     // How a source is made. A new source (the cable, the Insta360 SDK) adds its line here.
-    val factories: MutableMap<String, (Context, Map<String, Any?>) -> CameraSource> = mutableMapOf(
+    val factories: MutableMap<String, (Context, Map<String, Any?>) -> CameraSource> = mutableMapOf<String, (Context, Map<String, Any?>) -> CameraSource>(
         "fake" to { _, options -> FakeCameraSource((options["url"] as? String)?.trimEnd('/') ?: DEFAULT_FAKE_URL) },
         "saf" to { context, options ->
             SafCameraSource(context.applicationContext, SafPicker, options, onDrive = { Transfers.emit(mapOf("type" to "camera", "state" to it)) })
         },
-    )
+    ).apply {
+        // The Insta360 SDK over Wi-Fi: only in a build with the SDK, and only on a phone that can run it.
+        Insta360Sdks.factory()?.let { put("insta360", it) }
+    }
 
     @Volatile var source: CameraSource? = null
     @Volatile var info: CameraInfo? = null
@@ -45,7 +48,9 @@ object Cameras {
             mapOf("id" to id, "label" to label, "available" to (id in factories && note == null), "note" to note)
         return listOfNotNull(
             line("insta360", "Insta360 camera over Wi-Fi", if ("insta360" in factories) null else "Not in this build."),
-            line("saf", "Use a cable or a card", if ("saf" in factories) null else "Not in this build."),
+            // ready: the phone sees a removable drive now (the camera on the cable, or a card reader). The screen
+            // then starts with this source, not with the Wi-Fi search.
+            line("saf", "Use a cable or a card", if ("saf" in factories) null else "Not in this build.") + mapOf("ready" to (SafPicker.drive() != null)),
             // The fake camera of the tests: never in a release build.
             if (debug) line("fake", "Test camera", null) else null,
         )

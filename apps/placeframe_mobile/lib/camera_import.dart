@@ -196,10 +196,12 @@ const mapByGpsLine = 'Map: the server picks it from the GPS of each recording. Y
 
 // A source of this build (Cameras.sources in CopyService.kt).
 class CameraSourceInfo {
-  const CameraSourceInfo(this.id, this.label, this.available, this.note);
+  const CameraSourceInfo(this.id, this.label, this.available, this.note, {this.ready = false});
   final String id, label;
   final bool available;
   final String? note;
+  // The source has its camera now: for the cable source, the phone sees a drive.
+  final bool ready;
 }
 
 class CameraListing {
@@ -234,7 +236,8 @@ class CameraImport {
     final list = await _call(() => queue.raw('sources')) as List? ?? const [];
     return [
       for (final m in list.cast<Map<dynamic, dynamic>>())
-        CameraSourceInfo(m['id'] as String, m['label'] as String, m['available'] == true, m['note'] as String?)
+        CameraSourceInfo(m['id'] as String, m['label'] as String, m['available'] == true, m['note'] as String?,
+            ready: m['ready'] == true)
     ];
   }
 
@@ -423,10 +426,13 @@ class _ImportScreenState extends State<ImportScreen> {
     await _connect(first, auto: true);
   }
 
-  // The source that the screen tries by itself: the test camera in a test, else the first one of this build.
+  // The source that the screen tries by itself: the test camera in a test, else a source that has its camera now
+  // (a drive on the cable), else the first one of this build (the Wi-Fi search when the build has it).
   CameraSourceInfo? get _preferred {
-    final ready = _sources.where((s) => s.available);
-    return ready.where((s) => s.id == 'fake').firstOrNull ?? ready.firstOrNull;
+    final available = _sources.where((s) => s.available);
+    return available.where((s) => s.id == 'fake').firstOrNull ??
+        available.where((s) => s.ready).firstOrNull ??
+        available.firstOrNull;
   }
 
   // [auto]: the screen opened; the user did not choose the source. The cable source then opens no folder picker
