@@ -1492,17 +1492,6 @@ paths:
       requestBody:
         content:
           multipart/form-data:
-            encoding:
-              camera_config:
-                allowReserved: false
-                contentType: application/json
-                explode: false
-                style: form
-              map_ids:
-                allowReserved: false
-                contentType: application/json
-                explode: false
-                style: form
             schema:
               $ref: "#/components/schemas/LocalizationRequest"
         required: true
@@ -1532,16 +1521,6 @@ paths:
         content:
           multipart/form-data:
             encoding:
-              camera_config:
-                allowReserved: false
-                contentType: application/json
-                explode: false
-                style: form
-              map_ids:
-                allowReserved: false
-                contentType: application/json
-                explode: false
-                style: form
               odometry_from_camera:
                 allowReserved: false
                 contentType: application/json
@@ -1583,6 +1562,414 @@ paths:
                 type: string
           description: "Request fulfilled, document follows"
       summary: GetLocalizerVersion
+      tags:
+      - Default
+  /camera-profiles:
+    get:
+      deprecated: false
+      operationId: get_camera_profiles
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: "#/components/schemas/CameraProfileRead"
+                type: array
+          description: "Request fulfilled, document follows"
+      summary: GetCameraProfiles
+      tags:
+      - Default
+    post:
+      deprecated: false
+      operationId: create_camera_profile
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CameraProfileCreate"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraProfileRead"
+          description: "Document created, URL follows"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/get_capture_sessions_400_response"
+          description: Bad request syntax or unsupported method
+      summary: CreateCameraProfile
+      tags:
+      - Default
+  /camera-profiles/{id}:
+    delete:
+      deprecated: false
+      operationId: delete_camera_profile
+      parameters:
+      - deprecated: false
+        explode: false
+        in: path
+        name: id
+        required: true
+        schema:
+          format: uuid
+          type: string
+        style: simple
+      responses:
+        "204":
+          description: "Request fulfilled, nothing follows"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/get_capture_sessions_400_response"
+          description: Bad request syntax or unsupported method
+      summary: DeleteCameraProfile
+      tags:
+      - Default
+    get:
+      deprecated: false
+      operationId: get_camera_profile
+      parameters:
+      - deprecated: false
+        explode: false
+        in: path
+        name: id
+        required: true
+        schema:
+          format: uuid
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CameraProfileRead"
+          description: "Request fulfilled, document follows"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/get_capture_sessions_400_response"
+          description: Bad request syntax or unsupported method
+      summary: GetCameraProfile
+      tags:
+      - Default
+  /devices/pairings:
+    post:
+      deprecated: false
+      operationId: create_pairing
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PairingCreate"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PairingCreated"
+          description: "Document created, URL follows"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/get_capture_sessions_400_response"
+          description: Bad request syntax or unsupported method
+      summary: CreatePairing
+      tags:
+      - Default
+  /devices/pairings/{id}:
+    delete:
+      deprecated: false
+      operationId: cancel_pairing
+      parameters:
+      - deprecated: false
+        explode: false
+        in: path
+        name: id
+        required: true
+        schema:
+          format: uuid
+          type: string
+        style: simple
+      responses:
+        "204":
+          description: "Request fulfilled, nothing follows"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/get_capture_sessions_400_response"
+          description: Bad request syntax or unsupported method
+      summary: CancelPairing
+      tags:
+      - Default
+    get:
+      deprecated: false
+      operationId: get_pairing
+      parameters:
+      - deprecated: false
+        explode: false
+        in: path
+        name: id
+        required: true
+        schema:
+          format: uuid
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PairingState"
+          description: "Request fulfilled, document follows"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/get_capture_sessions_400_response"
+          description: Bad request syntax or unsupported method
+      summary: GetPairing
+      tags:
+      - Default
+  /devices/pair:
+    post:
+      deprecated: false
+      operationId: redeem_pairing
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PairRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Paired"
+          description: "Document created, URL follows"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/get_capture_sessions_400_response"
+          description: Bad request syntax or unsupported method
+      summary: RedeemPairing
+      tags:
+      - Default
+  /devices/token:
+    post:
+      deprecated: false
+      operationId: device_token
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/TokenRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: {}
+          description: "Request fulfilled, document follows"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/get_capture_sessions_400_response"
+          description: Bad request syntax or unsupported method
+      summary: DeviceToken
+      tags:
+      - Default
+  /devices:
+    get:
+      deprecated: false
+      operationId: get_devices
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: "#/components/schemas/DeviceRead"
+                type: array
+          description: "Request fulfilled, document follows"
+      summary: GetDevices
+      tags:
+      - Default
+  /devices/self:
+    delete:
+      deprecated: false
+      operationId: delete_device_self
+      responses:
+        "204":
+          description: "Request fulfilled, nothing follows"
+      summary: DeleteDeviceSelf
+      tags:
+      - Default
+    get:
+      deprecated: false
+      operationId: get_device_self
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceSelf"
+          description: "Request fulfilled, document follows"
+      summary: GetDeviceSelf
+      tags:
+      - Default
+  /devices/{id}:
+    delete:
+      deprecated: false
+      operationId: delete_device
+      parameters:
+      - deprecated: false
+        explode: false
+        in: path
+        name: id
+        required: true
+        schema:
+          format: uuid
+          type: string
+        style: simple
+      responses:
+        "204":
+          description: "Request fulfilled, nothing follows"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/get_capture_sessions_400_response"
+          description: Bad request syntax or unsupported method
+      summary: DeleteDevice
+      tags:
+      - Default
+    patch:
+      deprecated: false
+      operationId: update_device
+      parameters:
+      - deprecated: false
+        explode: false
+        in: path
+        name: id
+        required: true
+        schema:
+          format: uuid
+          type: string
+        style: simple
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeviceUpdate"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceRead"
+          description: "Request fulfilled, document follows"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/get_capture_sessions_400_response"
+          description: Bad request syntax or unsupported method
+      summary: UpdateDevice
+      tags:
+      - Default
+  /consents:
+    get:
+      deprecated: false
+      operationId: get_consents
+      parameters:
+      - allowEmptyValue: false
+        allowReserved: false
+        deprecated: false
+        explode: true
+        in: query
+        name: kind
+        required: false
+        schema:
+          enum:
+          - terms
+          - navigation_safety
+          - navigation_safety_always
+          - navigation_safety_always_off
+          - upload
+          - upload_always
+          - upload_always_off
+          - cloud_voice_notice
+          - null
+          nullable: true
+          type: string
+        style: form
+      - allowEmptyValue: false
+        allowReserved: false
+        deprecated: false
+        explode: true
+        in: query
+        name: limit
+        required: false
+        schema:
+          default: 100
+          type: integer
+        style: form
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: "#/components/schemas/ConsentRead"
+                type: array
+          description: "Request fulfilled, document follows"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/get_capture_sessions_400_response"
+          description: Bad request syntax or unsupported method
+      summary: GetConsents
+      tags:
+      - Default
+    post:
+      deprecated: false
+      operationId: create_consent
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConsentCreate"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConsentRead"
+          description: "Document created, URL follows"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/get_capture_sessions_400_response"
+          description: Bad request syntax or unsupported method
+      summary: CreateConsent
       tags:
       - Default
   /groups:
@@ -2167,6 +2554,145 @@ components:
       - UNITY
       title: AxisConvention
       type: string
+    CameraProfileCreate:
+      example:
+        rectified_hfov_deg: 9.301444243932576
+        fx: 1.4658129805029452
+        orientation: TOP_LEFT
+        fy: 5.962133916683182
+        cx: 5.637376656633329
+        cy: 2.3021358869347655
+        name: name
+        width: 0
+        model: model
+        height: 6
+        distortion:
+        - 7.061401241503109
+        - 7.061401241503109
+      properties:
+        name:
+          maxLength: 100
+          minLength: 1
+          type: string
+        model:
+          type: string
+        width:
+          type: integer
+        height:
+          type: integer
+        fx:
+          type: number
+        fy:
+          type: number
+        cx:
+          type: number
+        cy:
+          type: number
+        distortion:
+          items:
+            type: number
+          type: array
+        orientation:
+          default: TOP_LEFT
+          type: string
+        rectified_hfov_deg:
+          default: 100.0
+          type: number
+      required:
+      - cx
+      - cy
+      - fx
+      - fy
+      - height
+      - model
+      - name
+      - width
+      title: CameraProfileCreate
+      type: object
+    CameraProfileRead:
+      example:
+        orientation: TOP_LEFT
+        created_at: 2000-01-23T04:56:07.000+00:00
+        rectified_hfov_deg: 9.301444243932576
+        fx: 1.4658129805029452
+        fy: 5.962133916683182
+        created_by_device_id: 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        cx: 5.637376656633329
+        cy: 2.3021358869347655
+        name: name
+        width: 0
+        model: PINHOLE
+        id: 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        height: 6
+        distortion:
+        - 7.061401241503109
+        - 7.061401241503109
+      properties:
+        id:
+          format: uuid
+          type: string
+        name:
+          type: string
+        model:
+          enum:
+          - PINHOLE
+          - OPENCV
+          - OPENCV_FISHEYE
+          - DOUBLE_SPHERE
+          - UNIFIED
+          type: string
+        width:
+          type: integer
+        height:
+          type: integer
+        fx:
+          type: number
+        fy:
+          type: number
+        cx:
+          type: number
+        cy:
+          type: number
+        distortion:
+          items:
+            type: number
+          type: array
+        orientation:
+          enum:
+          - TOP_LEFT
+          - TOP_RIGHT
+          - BOTTOM_RIGHT
+          - BOTTOM_LEFT
+          - LEFT_TOP
+          - RIGHT_TOP
+          - RIGHT_BOTTOM
+          - LEFT_BOTTOM
+          type: string
+        rectified_hfov_deg:
+          type: number
+        created_at:
+          format: date-time
+          type: string
+        created_by_device_id:
+          format: uuid
+          nullable: true
+          type: string
+      required:
+      - created_at
+      - cx
+      - cy
+      - distortion
+      - fx
+      - fy
+      - height
+      - id
+      - model
+      - name
+      - orientation
+      - rectified_hfov_deg
+      - width
+      title: CameraProfileRead
+      type: object
     CaptureSessionBatchUpdate:
       example:
         recorded_at: 2000-01-23T04:56:07.000+00:00
@@ -2500,6 +3026,137 @@ components:
       - capture_sessions
       title: CaptureSessionsExpanded
       type: object
+    ConsentCreate:
+      example:
+        age_confirmed: true
+        terms_version: terms_version
+        app_version: ""
+        wifi_only: true
+        kind: terms
+        local_day: 2000-01-23
+        contribute: true
+        id: 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        text_version: text_version
+        source: app
+        accepted_at: 2000-01-23T04:56:07.000+00:00
+      properties:
+        id:
+          format: uuid
+          type: string
+        kind:
+          enum:
+          - terms
+          - navigation_safety
+          - navigation_safety_always
+          - navigation_safety_always_off
+          - upload
+          - upload_always
+          - upload_always_off
+          - cloud_voice_notice
+          type: string
+        terms_version:
+          maxLength: 40
+          minLength: 1
+          type: string
+        text_version:
+          maxLength: 40
+          minLength: 1
+          type: string
+        accepted_at:
+          description: datetime with the constraint that the value must have timezone
+            info
+          format: date-time
+          title: Created At
+          type: string
+        local_day:
+          format: date
+          type: string
+        app_version:
+          default: ""
+          maxLength: 80
+          type: string
+        source:
+          default: app
+          enum:
+          - app
+          - web
+          type: string
+        age_confirmed:
+          nullable: true
+          type: boolean
+        contribute:
+          nullable: true
+          type: boolean
+        wifi_only:
+          nullable: true
+          type: boolean
+      required:
+      - accepted_at
+      - id
+      - kind
+      - local_day
+      - terms_version
+      - text_version
+      title: ConsentCreate
+      type: object
+    ConsentRead:
+      example:
+        recorded_at: 2000-01-23T04:56:07.000+00:00
+        age_confirmed: true
+        terms_version: terms_version
+        app_version: app_version
+        wifi_only: true
+        kind: kind
+        local_day: 2000-01-23
+        contribute: true
+        id: 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        text_version: text_version
+        source: source
+        accepted_at: 2000-01-23T04:56:07.000+00:00
+      properties:
+        id:
+          format: uuid
+          type: string
+        kind:
+          type: string
+        terms_version:
+          type: string
+        text_version:
+          type: string
+        accepted_at:
+          format: date-time
+          type: string
+        local_day:
+          format: date
+          type: string
+        app_version:
+          type: string
+        source:
+          type: string
+        age_confirmed:
+          nullable: true
+          type: boolean
+        contribute:
+          nullable: true
+          type: boolean
+        wifi_only:
+          nullable: true
+          type: boolean
+        recorded_at:
+          format: date-time
+          type: string
+      required:
+      - accepted_at
+      - app_version
+      - id
+      - kind
+      - local_day
+      - recorded_at
+      - source
+      - terms_version
+      - text_version
+      title: ConsentRead
+      type: object
     CreateGraphRequest:
       example:
         nodes:
@@ -2629,12 +3286,126 @@ components:
       - nodes
       title: CreateGraphResponse
       type: object
+    DeviceRead:
+      example:
+        map_ids:
+        - 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        - 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        requests_today: 0
+        revoked_at: 2000-01-23T04:56:07.000+00:00
+        name: name
+        created_at: 2000-01-23T04:56:07.000+00:00
+        model: model
+        id: 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        camera_profile_id: 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        last_seen_at: 2000-01-23T04:56:07.000+00:00
+        firmware: firmware
+        hardware_id: hardware_id
+      properties:
+        id:
+          format: uuid
+          type: string
+        name:
+          type: string
+        model:
+          nullable: true
+          type: string
+        hardware_id:
+          nullable: true
+          type: string
+        firmware:
+          nullable: true
+          type: string
+        created_at:
+          format: date-time
+          type: string
+        last_seen_at:
+          format: date-time
+          nullable: true
+          type: string
+        requests_today:
+          type: integer
+        map_ids:
+          items:
+            format: uuid
+            type: string
+          type: array
+        camera_profile_id:
+          format: uuid
+          nullable: true
+          type: string
+        revoked_at:
+          format: date-time
+          nullable: true
+          type: string
+      required:
+      - created_at
+      - id
+      - map_ids
+      - name
+      - requests_today
+      title: DeviceRead
+      type: object
+    DeviceSelf:
+      example:
+        owner: owner
+        device:
+          map_ids:
+          - 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+          - 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+          requests_today: 0
+          revoked_at: 2000-01-23T04:56:07.000+00:00
+          name: name
+          created_at: 2000-01-23T04:56:07.000+00:00
+          model: model
+          id: 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+          camera_profile_id: 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+          last_seen_at: 2000-01-23T04:56:07.000+00:00
+          firmware: firmware
+          hardware_id: hardware_id
+        limits:
+          key: ""
+      properties:
+        device:
+          $ref: "#/components/schemas/DeviceRead"
+        owner:
+          nullable: true
+          type: string
+        limits:
+          additionalProperties: {}
+          type: object
+      required:
+      - device
+      - limits
+      title: DeviceSelf
+      type: object
     DeviceType:
       enum:
       - ARFoundation
       - Zed
       title: DeviceType
       type: string
+    DeviceUpdate:
+      example:
+        map_ids:
+        - 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        - 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        name: name
+      properties:
+        name:
+          maxLength: 100
+          minLength: 1
+          nullable: true
+          type: string
+        map_ids:
+          items:
+            format: uuid
+            type: string
+          maxLength: 50
+          nullable: true
+          type: array
+      title: DeviceUpdate
+      type: object
     ExpandedCaptureSession:
       example:
         reconstructions:
@@ -3588,9 +4359,14 @@ components:
           items:
             format: uuid
             type: string
+          nullable: true
           type: array
         camera_config:
           $ref: "#/components/schemas/PinholeCameraConfig"
+        camera_profile_id:
+          format: uuid
+          nullable: true
+          type: string
         axis_convention:
           $ref: "#/components/schemas/AxisConvention"
         retrieval_top_k:
@@ -3599,14 +4375,19 @@ components:
         ransac_threshold:
           nullable: true
           type: number
+        captured_at:
+          description: datetime with the constraint that the value must have timezone
+            info
+          format: date-time
+          nullable: true
+          title: Created At
+          type: string
         image:
           format: binary
           type: string
       required:
       - axis_convention
-      - camera_config
       - image
-      - map_ids
       title: LocalizationRequest
       type: object
     LogRelayBatch:
@@ -4106,6 +4887,167 @@ components:
       - rotation_z
       - updated_at
       title: NodeRead
+      type: object
+    PairRequest:
+      example:
+        code: code
+        name: name
+        model: model
+        firmware: firmware
+        hardware_id: hardware_id
+      properties:
+        code:
+          maxLength: 32
+          type: string
+        name:
+          maxLength: 100
+          minLength: 1
+          type: string
+        model:
+          maxLength: 100
+          nullable: true
+          type: string
+        hardware_id:
+          maxLength: 100
+          nullable: true
+          type: string
+        firmware:
+          maxLength: 100
+          nullable: true
+          type: string
+      required:
+      - code
+      - name
+      title: PairRequest
+      type: object
+    Paired:
+      example:
+        access_token: access_token
+        owner: owner
+        map_ids:
+        - 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        - 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        device_id: 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        api_url: api_url
+        token_type: token_type
+        token_url: token_url
+        expires_in: 0
+        device_secret: device_secret
+      properties:
+        device_id:
+          format: uuid
+          type: string
+        device_secret:
+          type: string
+        api_url:
+          type: string
+        token_url:
+          type: string
+        access_token:
+          type: string
+        token_type:
+          type: string
+        expires_in:
+          type: integer
+        owner:
+          nullable: true
+          type: string
+        map_ids:
+          items:
+            format: uuid
+            type: string
+          type: array
+      required:
+      - access_token
+      - api_url
+      - device_id
+      - device_secret
+      - expires_in
+      - map_ids
+      - token_type
+      - token_url
+      title: Paired
+      type: object
+    PairingCreate:
+      example:
+        map_ids:
+        - 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        - 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        - 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        - 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        - 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+      properties:
+        map_ids:
+          items:
+            format: uuid
+            type: string
+          maxItems: 50
+          type: array
+      title: PairingCreate
+      type: object
+    PairingCreated:
+      example:
+        qr_text: qr_text
+        code: code
+        expires_at: 2000-01-23T04:56:07.000+00:00
+        id: 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        expires_in: 0
+      properties:
+        id:
+          format: uuid
+          type: string
+        code:
+          type: string
+        qr_text:
+          type: string
+        expires_at:
+          format: date-time
+          type: string
+        expires_in:
+          type: integer
+      required:
+      - code
+      - expires_at
+      - expires_in
+      - id
+      - qr_text
+      title: PairingCreated
+      type: object
+    PairingState:
+      example:
+        expires_at: 2000-01-23T04:56:07.000+00:00
+        id: 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        state: state
+        device:
+          map_ids:
+          - 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+          - 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+          requests_today: 0
+          revoked_at: 2000-01-23T04:56:07.000+00:00
+          name: name
+          created_at: 2000-01-23T04:56:07.000+00:00
+          model: model
+          id: 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+          camera_profile_id: 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+          last_seen_at: 2000-01-23T04:56:07.000+00:00
+          firmware: firmware
+          hardware_id: hardware_id
+      properties:
+        id:
+          format: uuid
+          type: string
+        state:
+          type: string
+        expires_at:
+          format: date-time
+          type: string
+        device:
+          $ref: "#/components/schemas/DeviceRead"
+      required:
+      - expires_at
+      - id
+      - state
+      title: PairingState
       type: object
     PinholeCameraConfig:
       example:
@@ -4783,15 +5725,33 @@ components:
       - id
       title: RigConfig
       type: object
+    TokenRequest:
+      properties:
+        grant_type:
+          nullable: true
+          type: string
+        client_id:
+          nullable: true
+          type: string
+        client_secret:
+          nullable: true
+          type: string
+      title: TokenRequest
+      type: object
     TrackedLocalizationRequest:
       properties:
         map_ids:
           items:
             format: uuid
             type: string
+          nullable: true
           type: array
         camera_config:
           $ref: "#/components/schemas/PinholeCameraConfig"
+        camera_profile_id:
+          format: uuid
+          nullable: true
+          type: string
         session_id:
           type: string
         odometry_from_camera:
@@ -4801,10 +5761,15 @@ components:
           type: string
         position_hint:
           $ref: "#/components/schemas/PositionHint"
+        captured_at:
+          description: datetime with the constraint that the value must have timezone
+            info
+          format: date-time
+          nullable: true
+          title: Created At
+          type: string
       required:
-      - camera_config
       - image
-      - map_ids
       - odometry_from_camera
       - session_id
       title: TrackedLocalizationRequest
