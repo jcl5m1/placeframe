@@ -1,4 +1,7 @@
 import ARKit
+#if canImport(DeclaredAgeRange)
+import DeclaredAgeRange
+#endif
 import CoreImage
 import Flutter
 import UIKit
@@ -16,6 +19,9 @@ import UIKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ArFramesPlugin") {
       ArFramesPlugin.register(with: registrar)
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "AgeRangePlugin") {
+      AgeRangePlugin.register(with: registrar)
     }
   }
 }
@@ -129,4 +135,66 @@ final class ArFramesPlugin: NSObject, FlutterPlugin, FlutterStreamHandler, ARSes
       self.sink?(FlutterError(code: "arkit", message: error.localizedDescription, details: nil))
     }
   }
+}
+
+/// Apple Declared Age Range (channel "placeframe/age", method "read"), iOS 26 and later. The Terms of service allow
+/// only adults: the app reports the age category to the server, which refuses uploads and localization for minors
+/// (work item #610). One age gate, 18: an adult gives lowerBound 18, a person under 18 an upperBound of 17 or less.
+/// The answer is a map with "status" ("shared", "not_shared", "unsupported" or "error") and, with "shared", "lower"
+/// and "upper" (left out when open). Same keys as the Android AgeSignals.kt. The entitlement
+/// com.apple.developer.declared-age-range must be in the signed app; without it the request fails ("error").
+final class AgeRangePlugin: NSObject, FlutterPlugin {
+  static func register(with registrar: FlutterPluginRegistrar) {
+    let channel = FlutterMethodChannel(name: "placeframe/age", binaryMessenger: registrar.messenger())
+    registrar.addMethodCallDelegate(AgeRangePlugin(), channel: channel)
+  }
+
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard call.method == "read" else {
+      result(FlutterMethodNotImplemented)
+      return
+    }
+    #if canImport(DeclaredAgeRange)
+    if #available(iOS 26.0, *) {
+      Task { @MainActor in
+        result(await AgeRangePlugin.read())
+      }
+      return
+    }
+    #endif
+    result(["status": "unsupported"])
+  }
+
+  #if canImport(DeclaredAgeRange)
+  @available(iOS 26.0, *)
+  @MainActor
+  private static func read() async -> [String: Any] {
+    guard let controller = topController() else { return ["status": "error", "error": "no view controller"] }
+    do {
+      let response = try await AgeRangeService.shared.requestAgeRange(ageGates: 18, in: controller)
+      switch response {
+      case .sharing(let range):
+        var answer: [String: Any] = ["status": "shared"]
+        if let lower = range.lowerBound { answer["lower"] = lower }
+        if let upper = range.upperBound { answer["upper"] = upper }
+        return answer
+      case .declinedSharing:
+        return ["status": "not_shared"]
+      @unknown default:
+        return ["status": "not_shared"]
+      }
+    } catch {
+      return ["status": "error", "error": String(describing: error).prefix(200).description]
+    }
+  }
+
+  @MainActor
+  private static func topController() -> UIViewController? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let window = scenes.flatMap { $0.windows }.first { $0.isKeyWindow } ?? scenes.first?.windows.first
+    var top = window?.rootViewController
+    while let presented = top?.presentedViewController { top = presented }
+    return top
+  }
+  #endif
 }

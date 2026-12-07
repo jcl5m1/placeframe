@@ -133,6 +133,15 @@ class PlaceframeApi {
     return r.body.isEmpty ? null : jsonDecode(r.body);
   }
 
+  // The account's age category from the phone platform (age_signal.dart): 'adult', 'minor' or 'unknown'. Returns
+  // the category that the server keeps (a report of 'unknown' does not change a known one).
+  Future<String> putAgeSignal(String category, String source) async {
+    final r = await _client.put(_uri('/account/age-signal'),
+        headers: {...await _headers(), 'Content-Type': 'application/json'},
+        body: jsonEncode({'category': category, 'source': source}));
+    return (_check(r) as Map<String, dynamic>)['category'] as String;
+  }
+
   // All maps, or (with a location) the maps with a camera within [radiusMeters] of it.
   Future<List<MapInfo>> maps({double? latitude, double? longitude, double altitude = 0, double? radiusMeters}) async {
     Map<String, String>? query;

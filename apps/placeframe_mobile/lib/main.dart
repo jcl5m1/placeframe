@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'age_signal.dart';
 import 'api.dart';
 import 'ar_frames.dart';
 import 'auth.dart';
@@ -102,7 +103,10 @@ class _PlaceframeAppState extends State<PlaceframeApp> {
       _navigator.currentState?.push(MaterialPageRoute<void>(
           builder: (_) => DeviceTestScreen(test: test, client: client, started: started, afterGuide: true)));
     };
-    if (widget.auth.loggedIn) _session.begin();
+    if (widget.auth.loggedIn) {
+      _session.begin();
+      AgeSignal.report(widget.api); // the adults-only rule (#610): at most once in 30 days
+    }
     // The app's voice for the upload queue: uploaded, map ready, problems, and the sign-in line.
     final queue = ImportQueue.instance;
     if (queue != null) {
@@ -136,6 +140,7 @@ class _PlaceframeAppState extends State<PlaceframeApp> {
               onLoggedIn: () {
                 setState(() {});
                 _session.begin();
+                AgeSignal.report(widget.api, force: true); // the adults-only rule (#610): at each sign-in
               })
           : Scaffold(
               // Nothing in the top bar but Report an issue (task #304): Stop localizing is at the bottom of the tab.
