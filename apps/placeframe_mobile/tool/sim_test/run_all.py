@@ -1845,7 +1845,8 @@ def t_import_fake_camera(rn: Runner):
         j = rn.log.mark()
         nav = [rn.tap_retry("Settings", 5), rn.tap_retry("Uploads", 5)]
         asked = cue("This recording has no GPS. Type where you made it", 20, j)
-        window = rn.labels("Place of the recording")
+        # The app says the line, then opens the window (a page transition): the first look can come before it.
+        window = wait_for(lambda: bool(rn.labels("Place of the recording")), 10)
         field = rn.tap_retry("Place of the recording", 5)
         time.sleep(1)
         adb("shell", "input", "text", "Lake%shouse")
@@ -2039,7 +2040,7 @@ def t_import_folder(rn: Runner):
         j = rn.log.mark()
         rn.tap_retry("Import status", 5, scroll=True)
         asked = cue("This recording has no GPS.", 20, j)
-        opened = bool(rn.labels("Place of the recording"))
+        opened = wait_for(lambda: bool(rn.labels("Place of the recording")), 10)
         time.sleep(36)
         closed = not rn.labels("Place of the recording")
         said_closed = cue("The location question closed by itself.", 10, j)

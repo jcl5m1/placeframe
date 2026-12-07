@@ -235,6 +235,32 @@ void main() {
       await tester.pump(const Duration(seconds: 45));
       expect(find.text('Where was this recording made?'), findsOneWidget);
       expect(find.text(NoGpsText.stopped), findsOneWidget);
+      // Closed, so that the next test can open the window again.
+      await tester.tap(find.text('Skip'));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('the first character stops the timer and the field keeps the focus for the next characters', (tester) async {
+      t.add(1, 'processing')['match_gps'] = 'none';
+      await open(tester);
+      await tester.pump();
+      final field = find.descendant(of: find.byKey(const ValueKey('note-1')), matching: find.byType(EditableText));
+      await tester.showKeyboard(field);
+      final before = tester.state<EditableTextState>(field);
+      tester.testTextInput.enterText('L');
+      await tester.pump();
+      expect(find.textContaining('Closes in'), findsNothing);
+      final after = tester.state<EditableTextState>(field);
+      expect(identical(before, after), isTrue);
+      expect(after.widget.focusNode.hasFocus, isTrue);
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      tester.testTextInput.enterText('Lake house');
+      await tester.pump();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(t.infos, [
+        {'id': 1, 'fields': {'location_note': 'Lake house'}},
+      ]);
     });
 
     testWidgets('another user\'s map: information, a question, and allow_shared only after Add', (tester) async {
