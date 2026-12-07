@@ -348,6 +348,30 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
       group "the cable source" in `test/camera_import_test.dart`, and the emulator test `import_folder`
       (`tool/sim_test/run_all.py`: a folder of the emulator's storage stands in for the drive, and the test presses
       "Use this folder" and "Allow" in Android's own windows).
+- **Consent confirmations** (`lib/consent.dart`, work item #611):
+  - **Terms and age.** After the sign-in, before the tabs: the Terms of Service and the Privacy Policy (links open
+    `https://placeframe.lgitech.net/terms` and `/privacy` in the browser; else the address is copied), a box for
+    the Terms and a box for "I am 18 years or older". Both are needed for Accept. Asked again for a new Terms
+    version (`termsVersion`). No Always option.
+  - **Navigation safety.** One time each calendar day (the phone's local time), before the first directions of the
+    day: `NavigationController.beforeDirections`, checked in `go()`, so a tapped place and a spoken destination
+    both ask. Cancel: no directions ("Directions not started.").
+  - **Upload consent.** One time each day, before the first upload of the day (Start import, and Capture > Upload).
+    It shows the contribute switch of the upload (the account's default, `GET <map-updater>/quota`) and Wi-Fi only.
+    The Import screen also shows the contribute switch, also when the consent is not asked. Cancel: nothing starts.
+  - **Always accept.** The two daily confirmations have a third button, "Always accept, do not ask again" (never
+    pre-selected). Settings > Safety and consent turns it off; then the confirmation comes again from the next
+    time. A new text version of a confirmation (`ConsentKind.textVersion`) asks again, with the Always button.
+  - **For blind users.** Full screen; the title is a header and names the screen for TalkBack and VoiceOver;
+    buttons of 64 to 72 dp; Back is Cancel; no time limit. Without a screen reader the app's voice says the text and
+    listens for "I understand" or "cancel" (two tries; then the buttons). With a screen reader on, the app does not
+    speak over it.
+  - **Records.** Each acceptance is kept on the phone for each account (so a day is not asked two times, also
+    offline) and sent to `POST /consents` (kind, Terms version, text version, time, local day, app version). Records
+    that were not sent wait on the phone (at most 200) and go with the next record or the next app start.
+  - **Emulator tests.** Builds with `PF_SIM` leave the confirmations out; `--dart-define=PF_SIM_CONSENT=true` keeps
+    them in.
+  - **Tests**: `test/consent_test.dart`, `test/consent_import_test.dart`.
 - **Capture**: record frames + AR poses + the best GPS fix while walking, then upload (`POST /capture_sessions`),
   build (`POST /reconstructions`), follow the build status and create a map when it succeeds. The capture includes
   `location.json`, so Placeframe places the new map on the globe and **Nearby** finds it.
@@ -381,6 +405,7 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
 | `lib/import_speech.dart` | All spoken texts of Import from camera (`ImportText`), the app's voice for the queue, and the sign-in line |
 | `lib/camera_import.dart` | Import from camera: the list's rules, the camera channel calls, the screen |
 | `lib/uploads_screen.dart` | Settings > Uploads |
+| `lib/consent.dart` | Terms and age, navigation safety, upload consent, Always accept, the records for `POST /consents` |
 | `android/.../transfer/` | The upload queue (`TransferDb`), the upload (`Uploader`, `UploadClient`, `UploadJobService`), the token store (`TokenStore`), the job state poll (`JobPoller`), the channel (`TransferPlugin`) |
 | `lib/issue_report.dart` | Report an issue (top bar button, Settings): text, screenshot of the app, screen, map, version, device, last log lines and errors → `<map-updater>/issues` (`source` app or voice) |
 | `android/.../ArFrameStreamer.kt` | ARCore session without a view (offscreen EGL), CPU image → JPEG |
