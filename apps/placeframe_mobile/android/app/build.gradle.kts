@@ -1,3 +1,7 @@
+// True when the Insta360 SDK folder is on this computer (settings.gradle.kts): the build then has the module
+// :insta360sdk and the source folder src/insta360/kotlin (RealInsta360Sdk).
+val withInsta360 = rootProject.findProject(":insta360sdk") != null
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -19,7 +23,8 @@ android {
         applicationId = "org.outernet.placeframe.placeframe_mobile"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = maxOf(24, flutter.minSdkVersion) // ARCore needs API 24
+        // ARCore needs API 24; the Insta360 SDK needs API 28.
+        minSdk = maxOf(if (withInsta360) 28 else 24, flutter.minSdkVersion)
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
@@ -29,6 +34,12 @@ android {
         versionName = flutter.versionName
         // Google/Apple sign-in through Keycloak (flutter_appauth) returns to org.outernet.placeframe:/oauth2redirect.
         manifestPlaceholders += mapOf("appAuthRedirectScheme" to "org.outernet.placeframe")
+    }
+
+    if (withInsta360) {
+        sourceSets.getByName("main").java.srcDir("src/insta360/kotlin")
+        // The SDK and ARCore can both bring the C++ runtime library.
+        packaging.jniLibs.pickFirsts += "**/libc++_shared.so"
     }
 
     testOptions {
@@ -68,6 +79,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("androidx.security:security-crypto:1.1.0")
     implementation("androidx.work:work-runtime:2.10.0")
+    if (withInsta360) implementation(project(":insta360sdk"))
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.robolectric:robolectric:4.14.1")

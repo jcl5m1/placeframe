@@ -500,6 +500,26 @@ void main() {
       expect(ImportText.started(2, 3 << 30, cable: true), 'Copying 2 recordings from the camera. About 3 minutes. Keep the camera on and the cable connected.');
     });
 
+    testWidgets('with the Wi-Fi source in the build, the screen starts with the Wi-Fi search, but with the cable when '
+        'the phone sees a drive', (tester) async {
+      fake.sources = [
+        {'id': 'insta360', 'label': 'Insta360 camera over Wi-Fi', 'available': true, 'note': null},
+        {'id': 'saf', 'label': 'Use a cable or a card', 'available': true, 'note': null, 'ready': false},
+      ];
+      await open(tester);
+      expect(fake.lastConnect!['source'], 'insta360');
+      expect(said.first, ImportText.searching);
+
+      fake.sources = [
+        {'id': 'insta360', 'label': 'Insta360 camera over Wi-Fi', 'available': true, 'note': null},
+        {'id': 'saf', 'label': 'Use a cable or a card', 'available': true, 'note': null, 'ready': true},
+      ];
+      said.clear();
+      await open(tester);
+      expect(fake.lastConnect!['source'], 'saf');
+      expect(said.first, ImportText.cableSearching);
+    });
+
     testWidgets('the screen says the cable step, then the picker line, then the picker opens, then the list', (tester) async {
       fake.connectEvents = ['searching', 'found'];
       fake.connectDialog = 'folder_picker';

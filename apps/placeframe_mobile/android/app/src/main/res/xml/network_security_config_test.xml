@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds and the release build of the emulator tests (-Ppf_sim_cleartext=true) only: plain HTTP to the test
+     servers on the computer that runs the emulator (10.0.2.2) and to the fake camera. When an app has a network
+     security config, Android ignores android:usesCleartextTraffic, so these builds need this file. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

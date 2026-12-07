@@ -5,6 +5,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import org.outernet.placeframe.placeframe_mobile.transfer.BtAccess
 import org.outernet.placeframe.placeframe_mobile.transfer.TransferPlugin
 
 class MainActivity : FlutterActivity() {
@@ -67,6 +68,11 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (transfer?.onActivityResult(requestCode, resultCode, data) == true) return
         if (voice?.onActivityResult(requestCode, resultCode, data) != true) super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        // The Bluetooth permission for the Insta360 camera search (transfer/CameraWifi.kt).
+        if (!BtAccess.onResult(requestCode)) super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     override fun onDestroy() {

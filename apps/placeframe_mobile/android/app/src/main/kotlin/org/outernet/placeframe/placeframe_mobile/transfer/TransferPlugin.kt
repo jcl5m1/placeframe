@@ -69,6 +69,7 @@ class TransferPlugin(private val activity: Activity, messenger: BinaryMessenger)
     init {
         Transfers.init(activity)
         SafPicker.attach(activity)
+        BtAccess.attach(activity)
         MethodChannel(messenger, "placeframe/transfer").setMethodCallHandler(this)
         EventChannel(messenger, "placeframe/transfer/events").setStreamHandler(this)
     }

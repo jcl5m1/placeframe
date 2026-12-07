@@ -1,10 +1,14 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- The INTERNET permission is required for development. Specifically,
          the Flutter tool needs it to communicate with the running application
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Debug builds only: plain HTTP to a local test server (the emulator tests' tool/sim_test/sim_server.py at
-         http://10.0.2.2:8170). Release builds keep Android's default (HTTPS only). -->
-    <application android:usesCleartextTraffic="true"/>
+         http://10.0.2.2:8170). Release builds allow plain HTTP only to the Insta360 camera (xml/network_security_config). -->
+    <application
+        android:usesCleartextTraffic="true"
+        android:networkSecurityConfig="@xml/network_security_config_test"
+        tools:replace="android:networkSecurityConfig"/>
 </manifest>
