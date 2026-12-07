@@ -9,6 +9,7 @@ import 'config.dart';
 import 'floorplan.dart';
 import 'geo.dart';
 import 'phone_device.dart';
+import 'region_block.dart';
 
 class MapInfo {
   MapInfo(this.json);
@@ -105,7 +106,7 @@ class Localization {
 
 // The Placeframe API calls this app uses (same endpoints as the Unity client and the Python tools).
 class PlaceframeApi {
-  PlaceframeApi(this.config, this.auth, {http.Client? client}) : _client = client ?? http.Client();
+  PlaceframeApi(this.config, this.auth, {http.Client? client}) : _client = client ?? newHttpClient();
 
   final Config config;
   final Auth auth;

@@ -14,6 +14,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'config.dart';
 import 'sim.dart';
 import 'voice_feedback.dart';
+import 'region_block.dart';
 
 // 'Report an issue' (task #126): a report goes to the map-updater (POST <mapperUrl>/issues, the same login as the
 // rest of the app), which stores it for triage (insta360 mapper/issues.py) and tells the team. A report holds the
@@ -93,7 +94,7 @@ class IssueReportException implements Exception {
 }
 
 class IssueReporter {
-  IssueReporter({required this.baseUrl, required this.token, http.Client? client}) : _client = client ?? http.Client();
+  IssueReporter({required this.baseUrl, required this.token, http.Client? client}) : _client = client ?? newHttpClient();
 
   // Set in main(): the map-updater URL (Config.mapperUrl) and the login's token.
   static IssueReporter? _instance;
