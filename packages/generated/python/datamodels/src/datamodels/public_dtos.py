@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -9,6 +10,7 @@ from sqlalchemy import inspect as sa_inspect
 from .public_tables import (
     CameraProfile,
     CaptureSession,
+    ConsentRecord,
     Device,
     DevicePairing,
     DeviceType,
@@ -116,6 +118,90 @@ class CameraProfileRead(BaseModel):
     params_hash: str = Field(..., title="Params Hash")
     name: str = Field(..., title="Name")
     created_by_device_id: UUID | None = Field(None, title="Created By Device Id")
+
+
+class ConsentRecordCreate(BaseModel):
+    user_id: UUID = Field(..., title="User Id")
+    client_record_id: UUID = Field(..., title="Client Record Id")
+    id: UUID | None = Field(None, title="Id")
+    recorded_at: AwareDatetime | None = Field(None, title="Recorded At")
+    accepted_at: AwareDatetime = Field(..., title="Accepted At")
+    local_day: date = Field(..., title="Local Day")
+    text_version: str = Field(..., title="Text Version")
+    source: str | None = Field(None, title="Source")
+    app_version: str = Field(..., title="App Version")
+    terms_version: str = Field(..., title="Terms Version")
+    kind: str = Field(..., title="Kind")
+    age_confirmed: bool | None = Field(None, title="Age Confirmed")
+    wifi_only: bool | None = Field(None, title="Wifi Only")
+    contribute: bool | None = Field(None, title="Contribute")
+
+
+class ConsentRecordBatchCreate(BaseModel):
+    user_id: UUID = Field(..., title="User Id")
+    client_record_id: UUID = Field(..., title="Client Record Id")
+    id: UUID = Field(..., title="Id")
+    recorded_at: AwareDatetime | None = Field(None, title="Recorded At")
+    accepted_at: AwareDatetime = Field(..., title="Accepted At")
+    local_day: date = Field(..., title="Local Day")
+    text_version: str = Field(..., title="Text Version")
+    source: str | None = Field(None, title="Source")
+    app_version: str = Field(..., title="App Version")
+    terms_version: str = Field(..., title="Terms Version")
+    kind: str = Field(..., title="Kind")
+    age_confirmed: bool | None = Field(None, title="Age Confirmed")
+    wifi_only: bool | None = Field(None, title="Wifi Only")
+    contribute: bool | None = Field(None, title="Contribute")
+
+
+class ConsentRecordUpdate(BaseModel):
+    user_id: UUID | None = Field(None, title="User Id")
+    client_record_id: UUID | None = Field(None, title="Client Record Id")
+    recorded_at: AwareDatetime | None = Field(None, title="Recorded At")
+    accepted_at: AwareDatetime | None = Field(None, title="Accepted At")
+    local_day: date | None = Field(None, title="Local Day")
+    text_version: str | None = Field(None, title="Text Version")
+    source: str | None = Field(None, title="Source")
+    app_version: str | None = Field(None, title="App Version")
+    terms_version: str | None = Field(None, title="Terms Version")
+    kind: str | None = Field(None, title="Kind")
+    age_confirmed: bool | None = Field(None, title="Age Confirmed")
+    wifi_only: bool | None = Field(None, title="Wifi Only")
+    contribute: bool | None = Field(None, title="Contribute")
+
+
+class ConsentRecordBatchUpdate(BaseModel):
+    user_id: UUID | None = Field(None, title="User Id")
+    client_record_id: UUID | None = Field(None, title="Client Record Id")
+    id: UUID = Field(..., title="Id")
+    recorded_at: AwareDatetime | None = Field(None, title="Recorded At")
+    accepted_at: AwareDatetime | None = Field(None, title="Accepted At")
+    local_day: date | None = Field(None, title="Local Day")
+    text_version: str | None = Field(None, title="Text Version")
+    source: str | None = Field(None, title="Source")
+    app_version: str | None = Field(None, title="App Version")
+    terms_version: str | None = Field(None, title="Terms Version")
+    kind: str | None = Field(None, title="Kind")
+    age_confirmed: bool | None = Field(None, title="Age Confirmed")
+    wifi_only: bool | None = Field(None, title="Wifi Only")
+    contribute: bool | None = Field(None, title="Contribute")
+
+
+class ConsentRecordRead(BaseModel):
+    user_id: UUID = Field(..., title="User Id")
+    client_record_id: UUID = Field(..., title="Client Record Id")
+    id: UUID = Field(..., title="Id")
+    recorded_at: AwareDatetime = Field(..., title="Recorded At")
+    accepted_at: AwareDatetime = Field(..., title="Accepted At")
+    local_day: date = Field(..., title="Local Day")
+    text_version: str = Field(..., title="Text Version")
+    source: str = Field(..., title="Source")
+    app_version: str = Field(..., title="App Version")
+    terms_version: str = Field(..., title="Terms Version")
+    kind: str = Field(..., title="Kind")
+    age_confirmed: bool | None = Field(None, title="Age Confirmed")
+    wifi_only: bool | None = Field(None, title="Wifi Only")
+    contribute: bool | None = Field(None, title="Contribute")
 
 
 class DeviceCreate(BaseModel):
@@ -885,6 +971,40 @@ def capture_session_apply_dto(instance: CaptureSession, update: CaptureSessionUp
 def capture_session_apply_batch_update_dto(
     instance: CaptureSession, update: CaptureSessionBatchUpdate
 ) -> CaptureSession:
+    for field, value in update.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
+def consent_record_from_dto(create: ConsentRecordCreate) -> ConsentRecord:
+    data = create.model_dump(exclude_unset=True, mode="json")
+    return ConsentRecord(**data)
+
+
+def consent_record_from_batch_create_dto(create: ConsentRecordBatchCreate) -> ConsentRecord:
+    data = create.model_dump(exclude_unset=True, mode="json")
+    return ConsentRecord(**data)
+
+
+def consent_record_from_dto_overwrite(instance: ConsentRecord, create: ConsentRecordCreate) -> ConsentRecord:
+    for field, value in create.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
+def consent_record_to_dto(instance: ConsentRecord) -> ConsentRecordRead:
+    column_keys = tuple(attr.key for attr in sa_inspect(ConsentRecord).mapper.column_attrs)
+    data = {k: getattr(instance, k) for k in column_keys}
+    return ConsentRecordRead.model_validate(data)
+
+
+def consent_record_apply_dto(instance: ConsentRecord, update: ConsentRecordUpdate) -> ConsentRecord:
+    for field, value in update.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
+def consent_record_apply_batch_update_dto(instance: ConsentRecord, update: ConsentRecordBatchUpdate) -> ConsentRecord:
     for field, value in update.model_dump(exclude_unset=True, mode="json").items():
         setattr(instance, field, value)
     return instance
