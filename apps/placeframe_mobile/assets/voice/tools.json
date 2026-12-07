@@ -1,0 +1,32 @@
+{
+  "comment": "The neutral tool definitions of the voice LLM design (#534): name, description, JSON Schema of the arguments. Each back end converts them to its own format (harness.py: to_openai, to_anthropic, to_gemini, to_json_schema). No tool takes a coordinate, a distance or a route.",
+  "tools": [
+    {"name": "where_am_i", "description": "Say the room and position of the user.", "parameters": {}},
+    {"name": "describe_surroundings", "description": "Say which rooms and saved points are near the user.", "parameters": {}},
+    {"name": "navigate_to", "description": "Start walking directions to a room or saved point.",
+     "parameters": {"place": {"type": "string", "description": "A name from Places, or the user's words for the place."}}, "required": ["place"]},
+    {"name": "find_place", "description": "Say where a room or saved point is and how far. Does not start directions.",
+     "parameters": {"place": {"type": "string", "description": "A name from Places, or the user's words for the place."}}, "required": ["place"]},
+    {"name": "stop_navigation", "description": "Stop the directions, or cancel the pending question.", "parameters": {}},
+    {"name": "repeat", "description": "Say the last instruction or answer again.", "parameters": {}},
+    {"name": "route_status", "description": "Say the distance left and the next step of the directions.", "parameters": {}},
+    {"name": "list_places", "description": "Say the rooms and saved points of this map.", "parameters": {}},
+    {"name": "add_point", "description": "Save the place where the user stands as a point with a name.",
+     "parameters": {"name": {"type": "string", "description": "The new point's name."}}, "required": ["name"]},
+    {"name": "rename_place", "description": "Rename a room or a saved point.",
+     "parameters": {"place": {"type": "string", "description": "The present name."}, "new_name": {"type": "string", "description": "The new name."}}, "required": ["place", "new_name"]},
+    {"name": "delete_point", "description": "Delete a saved point.",
+     "parameters": {"place": {"type": "string", "description": "The point's name."}}, "required": ["place"]},
+    {"name": "map_info", "description": "Say the name of the map or building the user is in.", "parameters": {}},
+    {"name": "set_speech", "description": "Change how the app speaks.",
+     "parameters": {"change": {"type": "string", "enum": ["slower", "faster", "brief", "verbose"]}}, "required": ["change"]},
+    {"name": "open_screen", "description": "Open an app screen.",
+     "parameters": {"screen": {"type": "string", "enum": ["pair_device", "import_from_camera", "import_status", "settings"]}}, "required": ["screen"]},
+    {"name": "help", "description": "Say what the user can ask.", "parameters": {}},
+    {"name": "ask_user", "description": "Ask the user one short question when the request is not clear, or when more than one place or action fits.",
+     "parameters": {"question": {"type": "string", "description": "One short question."},
+                    "options": {"type": "array", "items": {"type": "string"}, "description": "Up to 3 choices; place names from Places only."}}, "required": ["question"]},
+    {"name": "cannot_help", "description": "The request is not about this map, its places, directions or this app; or it needs to see obstacles, traffic or text, which this app cannot do.",
+     "parameters": {"reason": {"type": "string", "enum": ["out_of_scope", "cannot_see", "not_supported"]}}, "required": ["reason"]}
+  ]
+}
