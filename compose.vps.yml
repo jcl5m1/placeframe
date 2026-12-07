@@ -89,6 +89,10 @@ services:
       KEYCLOAK_ADMIN_PASSWORD: "${KEYCLOAK_ADMIN_PASSWORD:?err}"
       KC_HOSTNAME_DEBUG: "false"
       JAVA_OPTS_KC_HEAP: "-XX:MaxRAMPercentage=25"
+    # The login theme "placeframe" (#626): Placeframe texts, the limited-preview page when Google refuses an account
+    # that is not a test user, no password form. The realm uses it (ops/keycloak_google_only.py apply).
+    volumes:
+      - ./docker/keycloak/themes/placeframe:/opt/keycloak/themes/placeframe:ro
 
   api:
     restart: unless-stopped

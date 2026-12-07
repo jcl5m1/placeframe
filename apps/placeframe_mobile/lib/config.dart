@@ -19,7 +19,9 @@ class Config {
   // merges a phone capture into an existing map (POST <url>/phone-merges). Empty: no folders, new maps only.
   static const testMapperUrl = String.fromEnvironment('PF_MAPPER_URL');
 
-  String get serverUrl => _prefs.getString('serverUrl') ?? testServer;
+  // The public Placeframe host: a new install signs in there without typing a server address.
+  static const productionServer = 'https://placeframe.lgitech.net';
+  String get serverUrl => _prefs.getString('serverUrl') ?? (testServer.isEmpty ? productionServer : testServer);
   set serverUrl(String v) => _prefs.setString('serverUrl', v.trim().replaceAll(RegExp(r'/+$'), ''));
 
   String get realm => _prefs.getString('realm') ?? 'placeframe-dev';
