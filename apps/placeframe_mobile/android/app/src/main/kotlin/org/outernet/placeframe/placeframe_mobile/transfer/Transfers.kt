@@ -60,10 +60,9 @@ object Transfers {
         main.post { sink?.invoke(event) }
     }
 
-    // The setting "Upload recordings on mobile data". Off: the upload waits for a network that is not metered.
-    var allowMetered: Boolean
-        get() = prefs.getBoolean("allow_metered", false)
-        set(v) = prefs.edit().putBoolean("allow_metered", v).apply()
+    // An older build had the setting "Upload recordings on mobile data". The app ignores it and deletes it. True
+    // one time when it was on: the upload job that Android has can still have the old network rule.
+    fun dropOldSettings(): Boolean = dropOldSettings(prefs)
 
     // The map updater that the signed-in user uses now. Rows of another server wait.
     var mapperUrl: String
@@ -274,4 +273,15 @@ class TransferActionReceiver : BroadcastReceiver() {
         Transfers.db.inStates(St.UPLOADABLE).forEach { Transfers.db.move(it.id, St.UPLOADABLE, St.PAUSED) }
         UploadJobService.wake()
     }
+}
+
+// The key of the old setting "Upload recordings on mobile data".
+const val OLD_ALLOW_METERED = "allow_metered"
+
+// Deletes the old setting; true when it was on.
+fun dropOldSettings(prefs: SharedPreferences): Boolean {
+    if (!prefs.contains(OLD_ALLOW_METERED)) return false
+    val wasOn = prefs.getBoolean(OLD_ALLOW_METERED, false)
+    prefs.edit().remove(OLD_ALLOW_METERED).apply()
+    return wasOn
 }

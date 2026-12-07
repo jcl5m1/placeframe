@@ -73,7 +73,7 @@ void main() {
     await tester.tap(find.text('Resume'));
     await tester.pump();
     await tester.pump();
-    expect(find.textContaining('Waits for Wi-Fi'), findsOneWidget);
+    expect(find.textContaining('Waiting for Wi-Fi'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pump();
     await tester.pump();

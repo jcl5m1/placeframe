@@ -860,19 +860,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             label: const Text('Uploads'),
             onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
                 builder: (_) => UploadsScreen(env: uploadsEnv(widget.session!))))),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: ImportQueue.instance!.allowMetered,
-          onChanged: (v) async {
-            try {
-              await ImportQueue.instance!.setAllowMetered(v);
-            } catch (_) {}
-            if (mounted) setState(() {});
-          },
-          title: const Text('Upload recordings on mobile data'),
-          subtitle: const Text('Off: recordings upload only on Wi-Fi. On: they also upload on mobile data. A recording '
-              'is 2 to 10 gigabytes.'),
-        ),
         const SizedBox(height: 12),
       ],
       // Microphone first in Report an issue (#317): the microphone opens with the form, sent when the speech ends.

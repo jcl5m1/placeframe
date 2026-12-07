@@ -1351,8 +1351,9 @@ def set_wifi(on: bool) -> bool | None:
 def t_upload_queue(rn: Runner):
     """The recording upload queue: a file in the app's storage is added by the test command (no camera), uploads to
     the test server in pieces, continues after a process kill and after airplane mode, waits on a metered network
-    until the setting allows mobile data, refreshes the token after a 401, and waits for a sign-in (one
-    notification, one spoken line) when the session ended. The file is made here; nothing goes to a real server."""
+    (mobile data) with 'Waiting for Wi-Fi' until Wi-Fi is back (there is no setting for mobile data, and an old
+    allow_metered=true is ignored), refreshes the token after a 401, and waits for a sign-in (one notification, one
+    spoken line) when the session ended. The file is made here; nothing goes to a real server."""
     mb = 1 << 20
     i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
     a = rn.speaker.offset()
@@ -1569,9 +1570,27 @@ def t_upload_queue(rn: Runner):
     time.sleep(20)
     r4b = row("VID_sim_4b.insv")
     waits = not upload("VID_sim_4.insv").get("complete") and not upload("VID_sim_4b.insv").get("offset")
-    checks.append(("on mobile data a new recording waits (Wi-Fi only by default)",
+    checks.append(("on mobile data a new recording waits (Wi-Fi only, always)",
                    bool(metered and waits and r4b.get("state") == "copied" and r4b.get("retries") == 0),
                    f"network metered={metered} offset={upload('VID_sim_4b.insv').get('offset')} state={r4b.get('state')}"))
+    # The screens: Settings has no switch for mobile data, and Uploads says 'Waiting for Wi-Fi' for both rows.
+    nav4 = [rn.tap_retry("Settings", 5)]
+    time.sleep(1)
+    mobile_labels = rn.labels("mobile data")
+    nav4.append(rn.tap_retry("Uploads", 5, scroll=True))
+    time.sleep(2)
+    waiting_labels = rn.labels("Waiting for Wi-Fi")
+    checks.append(("Settings has no switch for uploads on mobile data",
+                   bool(nav4[0] and not mobile_labels), f"tap={nav4[0]} labels={mobile_labels}"))
+    checks.append(("on mobile data the Uploads screen says 'Waiting for Wi-Fi' for the waiting rows",
+                   bool(nav4[1] and any("VID_sim_4.insv" in x for x in waiting_labels)
+                        and any("VID_sim_4b.insv" in x for x in waiting_labels)),
+                   f"tap={nav4[1]} labels={waiting_labels}"))
+    _, serr4 = transfer("settings", {"allow_metered": True})
+    time.sleep(10)
+    checks.append(("the app has no 'settings' method for mobile data any more, and the uploads still wait",
+                   bool(serr4 and not upload("VID_sim_4.insv").get("complete") and not upload("VID_sim_4b.insv").get("offset")),
+                   f"err={serr4} offset4b={upload('VID_sim_4b.insv').get('offset')}"))
     # Wi-Fi again: the two uploads continue by themselves.
     unmetered = set_wifi(True) is False
     done4 = wait_for(lambda: upload("VID_sim_4.insv").get("complete") and upload("VID_sim_4b.insv").get("complete"), 300, 2)
@@ -1580,18 +1599,30 @@ def t_upload_queue(rn: Runner):
     checks.append(("on Wi-Fi the uploads continue by themselves, from the server's offset",
                    bool(unmetered and done4 and u4.get("sha256_now") == sha4 and len(offsets4) == len(set(offsets4)) == 10),
                    f"network metered={not unmetered} complete={bool(done4)} pieces={len(offsets4)}"))
-    # With the setting 'Upload recordings on mobile data' the upload uses mobile data.
+    # An older build stored the setting 'Upload recordings on mobile data' as allow_metered=true. The app deletes it
+    # at its start and ignores it: on mobile data the upload still waits, and continues on Wi-Fi.
+    prefs = "shared_prefs/pf_transfer.xml"
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", f"run-as {PACKAGE} sed -i 's#</map>#<boolean name=\"allow_metered\" value=\"true\" /></map>#' {prefs}")
+    stored = 'name="allow_metered" value="true"' in adb("shell", f"run-as {PACKAGE} cat {prefs}")
+    n = rn.log.line_count()
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    rn.log.wait_line("PF: auto-login ok", 40, since=n)
+    time.sleep(3)
+    dropped = "allow_metered" not in adb("shell", f"run-as {PACKAGE} cat {prefs}")
     metered = set_wifi(False)
     make("VID_sim_4c.insv", 20 * mb)
     enqueue("VID_sim_4c.insv")
-    time.sleep(15)
+    time.sleep(30)
+    r4c = row("VID_sim_4c.insv")
     held = not upload("VID_sim_4c.insv").get("offset")
-    _, serr = transfer("settings", {"allow_metered": True})
+    checks.append(("an old stored allow_metered=true is deleted and ignored: on mobile data the upload waits",
+                   bool(stored and dropped and metered and held and r4c.get("state") == "copied"),
+                   f"stored={stored} deleted at start={dropped} network metered={metered} waited={held} state={r4c.get('state')}"))
+    unmetered = set_wifi(True) is False
     done4c = wait_for(lambda: upload("VID_sim_4c.insv").get("complete"), 120, 2)
-    checks.append(("with 'Upload recordings on mobile data' it uploads on mobile data",
-                   bool(metered and held and done4c), f"network metered={metered} waited before={held} complete={done4c} err={serr}"))
-    transfer("settings", {"allow_metered": False})
-    set_wifi(True)
+    checks.append(("on Wi-Fi again that upload continues by itself", bool(unmetered and done4c),
+                   f"network metered={not unmetered} complete={done4c}"))
     time.sleep(5)
 
     # 5. The access token is not valid any more (401): one refresh, then the upload goes on.

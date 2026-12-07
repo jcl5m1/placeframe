@@ -167,8 +167,11 @@ String spokenSize(int bytes) => bytes >= 1 << 30
         ? '${(bytes / (1 << 20)).round()} megabytes'
         : '${(bytes / 1024).ceil()} kilobytes';
 
+// Uploads use only a network that is not metered: never mobile data, never a phone's hotspot. There is no setting.
+const waitingForWifi = 'Waiting for Wi-Fi';
+
 // The state of a row as one short text. A wait for the network or the server is a normal state, not an error.
-String rowStatus(QueueRow r, {required bool allowMetered}) {
+String rowStatus(QueueRow r) {
   switch (r.state) {
     case RowState.selected:
       return 'Waits for its copy from the camera';
@@ -179,7 +182,7 @@ String rowStatus(QueueRow r, {required bool allowMetered}) {
           ? 'Waits for space on the phone, ${r.copyPercent} percent copied'
           : 'Waits for the camera, ${r.copyPercent} percent copied';
     case RowState.copied:
-      return allowMetered ? 'Waits for the network' : 'Waits for Wi-Fi';
+      return waitingForWifi;
     case RowState.uploading:
       return 'Uploading, ${r.percent} percent';
     case RowState.uploadWaiting:
@@ -188,7 +191,7 @@ String rowStatus(QueueRow r, {required bool allowMetered}) {
         return 'Waits for the server: ${r.errorText ?? ''}'.trim();
       }
       if (r.errorCode == 'no_network') {
-        return '${allowMetered ? 'Waits for the network' : 'Waits for Wi-Fi'}, ${r.percent} percent uploaded';
+        return '$waitingForWifi, ${r.percent} percent uploaded';
       }
       return 'Waits for the connection, ${r.percent} percent uploaded';
     case RowState.uploaded:
@@ -215,8 +218,8 @@ String rowStatus(QueueRow r, {required bool allowMetered}) {
 }
 
 // A row as one sentence for TalkBack: "VID_1.insv, 6.2 gigabytes. Uploading, 64 percent. Map: ..."
-String rowLabel(QueueRow r, {required bool allowMetered, String? mapText}) =>
-    '${r.name}, ${spokenSize(r.size)}. ${rowStatus(r, allowMetered: allowMetered)}.${mapText == null ? '' : ' $mapText'}';
+String rowLabel(QueueRow r, {String? mapText}) =>
+    '${r.name}, ${spokenSize(r.size)}. ${rowStatus(r)}.${mapText == null ? '' : ' $mapText'}';
 
 // What the app's voice says for a change of a row, with the cue key (lib/speech_level.dart), or null for no speech.
 // A wait for Wi-Fi, for the server or for a retry is normal and is not said. The sign-in line has its own path
@@ -382,7 +385,6 @@ class ImportQueue {
   late final UploadSpeech _uploads;
   final _camera = StreamController<Map<dynamic, dynamic>>.broadcast();
   StreamSubscription<dynamic>? _sub;
-  bool allowMetered = false;
 
   // All rows, oldest first.
   List<QueueRow> get rows => _rows.values.toList()..sort((a, b) => a.id.compareTo(b.id));
@@ -422,8 +424,6 @@ class ImportQueue {
 
   Future<void> reload() async {
     final list = await _call(() => _channel.invokeListMethod<dynamic>('queue'));
-    final s = await _call(() => _channel.invokeMapMethod<String, dynamic>('settings'));
-    allowMetered = s?['allow_metered'] == true;
     _rows
       ..clear()
       ..addEntries((list ?? const []).map((m) => QueueRow.fromMap(m as Map)).map((r) => MapEntry(r.id, r)));
@@ -504,13 +504,6 @@ class ImportQueue {
 
   // Asks the server for the job states of the uploaded recordings now.
   Future<void> refresh() => _call(() => _channel.invokeMethod<void>('refresh'));
-
-  // The setting "Upload recordings on mobile data".
-  Future<void> setAllowMetered(bool v) async {
-    await _call(() => _channel.invokeMapMethod<String, dynamic>('settings', {'allow_metered': v}));
-    allowMetered = v;
-    _changes.add(const QueueChange(0, null));
-  }
 
   // True one time after the session ended while recordings wait: the app then says the sign-in line.
   Future<bool> takeSignInNotice() async {

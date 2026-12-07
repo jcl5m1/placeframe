@@ -153,14 +153,14 @@ data class NetworkNeed(val internet: Boolean, val validated: Boolean, val unmete
 data class NetworkHas(val internet: Boolean, val validated: Boolean, val unmetered: Boolean)
 
 object NetworkRule {
-    // Wi-Fi (not metered) by default. With the setting "Upload recordings on mobile data", each network with
-    // internet access is good.
-    fun need(allowMetered: Boolean) = NetworkNeed(internet = true, validated = true, unmetered = !allowMetered)
+    // Always a network with validated internet access that is not metered (Wi-Fi). The upload never uses mobile
+    // data, and a metered Wi-Fi (a phone's hotspot) is mobile data too. There is no setting for it.
+    val need = NetworkNeed(internet = true, validated = true, unmetered = true)
 
     // True when the upload can use this network. A missing network is never good.
-    fun allows(has: NetworkHas?, allowMetered: Boolean): Boolean {
+    fun allows(has: NetworkHas?): Boolean {
         if (has == null) return false
-        val n = need(allowMetered)
+        val n = need
         return (!n.internet || has.internet) && (!n.validated || has.validated) && (!n.unmetered || has.unmetered)
     }
 }

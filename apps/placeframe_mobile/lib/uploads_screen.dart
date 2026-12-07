@@ -114,8 +114,7 @@ class _UploadsScreenState extends State<UploadsScreen> {
       if (f == null) return;
       await _q.enqueue([f], server: env.server(), user: env.user());
       env.say(
-          'Added to the upload list: ${f.name}, ${spokenSize(f.size)}. '
-          '${_q.allowMetered ? 'The upload starts when the phone has a connection.' : 'The upload starts when the phone is on Wi-Fi.'}',
+          'Added to the upload list: ${f.name}, ${spokenSize(f.size)}. The upload starts when the phone is on Wi-Fi.',
           'import');
       if (mounted) setState(() => _error = null);
     } catch (e) {
@@ -182,7 +181,7 @@ class _UploadsScreenState extends State<UploadsScreen> {
   @override
   Widget build(BuildContext context) {
     final rows = _q.rows.reversed.toList(); // newest first
-    final network = _q.allowMetered ? 'Uploads use Wi-Fi and mobile data.' : 'Uploads use Wi-Fi only.';
+    const network = 'Uploads use Wi-Fi only.';
     final summary = rows.isEmpty
         ? 'No recordings in the list. $network'
         : '${rows.length} ${rows.length == 1 ? 'recording' : 'recordings'}. $network';
@@ -220,7 +219,6 @@ class _UploadsScreenState extends State<UploadsScreen> {
   }
 
   Widget _row(QueueRow r) {
-    final metered = _q.allowMetered;
     Widget button(String label, VoidCallback onPressed, {bool filled = false}) => Padding(
         padding: const EdgeInsets.only(right: 8, top: 8),
         child: Semantics(
@@ -245,14 +243,14 @@ class _UploadsScreenState extends State<UploadsScreen> {
               Semantics(
                   container: true,
                   label: [
-                    rowLabel(r, allowMetered: metered, mapText: map),
+                    rowLabel(r, mapText: map),
                     if (note.isNotEmpty) 'Location note: $note.',
                     if (offer) sharedText(shared),
                   ].join(' '),
                   child: ExcludeSemantics(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(r.name, style: Theme.of(context).textTheme.titleMedium),
-                    Text('${shownSize(r.size)} · ${rowStatus(r, allowMetered: metered)}'),
+                    Text('${shownSize(r.size)} · ${rowStatus(r)}'),
                     if (map != null) Text(map, style: Theme.of(context).textTheme.bodySmall),
                     if (note.isNotEmpty) Text('Location note: “$note”', style: Theme.of(context).textTheme.bodySmall),
                     if (offer) Text(sharedText(shared), style: Theme.of(context).textTheme.bodySmall),

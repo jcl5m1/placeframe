@@ -184,9 +184,11 @@ List<CameraRecording> sortRecordings(Iterable<CameraRecording> list) =>
 
 // The options of an import. The map is not one of them: the server picks it by GPS (#545).
 class ImportOptions {
-  bool allowMetered = false; // upload on Wi-Fi and mobile data
   bool keepCopies = false;
 }
+
+// The upload never uses mobile data, and there is no setting for it.
+const uploadsOnWifiLine = 'The upload uses Wi-Fi only. A recording is 2 to 10 gigabytes.';
 
 // The line of the list step instead of a map question.
 const mapByGpsLine = 'Map: the server picks it from the GPS of each recording. You can change it in Import status.';
@@ -356,7 +358,6 @@ class _ImportScreenState extends State<ImportScreen> {
   @override
   void initState() {
     super.initState();
-    _options.allowMetered = _q.allowMetered;
     _events = _cam.events.listen(_onEvent);
     _rows = _q.changes.listen((_) {
       if (mounted && _step == _Step.copying) setState(() {});
@@ -550,8 +551,7 @@ class _ImportScreenState extends State<ImportScreen> {
           copied: (e['copied'] as num?)?.toInt() ?? 0,
           total: (e['total'] as num?)?.toInt() ?? 0,
           failed: (e['failed'] as num?)?.toInt() ?? 0,
-          cable: e['cable'] == true,
-          allowMetered: _q.allowMetered);
+          cable: e['cable'] == true);
       _event('copy_end', {'reason': e['reason'], 'copied': e['copied'], 'total': e['total']});
       _set(() {
         _step = _Step.ended;
@@ -579,7 +579,6 @@ class _ImportScreenState extends State<ImportScreen> {
       _error = null;
     });
     try {
-      if (_options.allowMetered != _q.allowMetered) await _q.setAllowMetered(_options.allowMetered);
       final r = await _cam.enqueue(chosen, _options, server: _env.server(), user: _env.user());
       _batch = r.ids;
       // The oldest recordings are copied first; when the phone has no space for all, the newest ones are left out.
@@ -719,11 +718,9 @@ class _ImportScreenState extends State<ImportScreen> {
       for (final r in _recs) _recordingRow(r, now, theme),
       const SizedBox(height: 16),
       const Text(mapByGpsLine),
-      const SizedBox(height: 16),
-      Semantics(header: true, child: Text('Upload on', style: theme.textTheme.titleMedium)),
-      _choice('Wi-Fi only', 'The upload waits for Wi-Fi', !_options.allowMetered, () => _set(() => _options.allowMetered = false)),
-      _choice('Wi-Fi and mobile data', 'A recording is 2 to 10 gigabytes', _options.allowMetered,
-          () => _set(() => _options.allowMetered = true)),
+      const SizedBox(height: 8),
+      const Text(uploadsOnWifiLine),
+      const SizedBox(height: 8),
       _switch('Keep the copies on this phone after the upload', 'Off: each copy is deleted when the server has the recording.',
           _options.keepCopies, (v) => _options.keepCopies = v),
       const SizedBox(height: 16),
@@ -774,31 +771,6 @@ class _ImportScreenState extends State<ImportScreen> {
                           ])),
                         ]))))));
   }
-
-  // One choice of a group (a radio button), at least 88 dp high.
-  Widget _choice(String label, String hint, bool on, VoidCallback? onTap) => Semantics(
-      label: label,
-      hint: hint,
-      inMutuallyExclusiveGroup: true,
-      checked: on,
-      enabled: onTap != null,
-      excludeSemantics: true,
-      onTap: onTap,
-      child: InkWell(
-          onTap: onTap,
-          child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 88),
-              child: Opacity(
-                  opacity: onTap == null ? 0.5 : 1,
-                  child: Row(children: [
-                    Icon(on ? Icons.radio_button_checked : Icons.radio_button_unchecked, size: 32),
-                    const SizedBox(width: 12),
-                    Expanded(
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                      Text(label, style: Theme.of(context).textTheme.bodyLarge),
-                      Text(hint, style: Theme.of(context).textTheme.bodySmall),
-                    ])),
-                  ])))));
 
   Widget _switch(String title, String subtitle, bool value, void Function(bool) set) => ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 88),

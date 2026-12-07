@@ -116,8 +116,8 @@ void main() {
     test('the end of the copy', () {
       expect(ImportText.copyEnd(reason: 'done', copied: 3, total: 3),
           'All 3 recordings are on the phone. You can turn the camera off. The upload starts when the phone is on Wi-Fi.');
-      expect(ImportText.copyEnd(reason: 'done', copied: 1, total: 1, allowMetered: true),
-          'The recording is on the phone. You can turn the camera off. The upload starts when the phone has a connection.');
+      expect(ImportText.copyEnd(reason: 'done', copied: 1, total: 1),
+          'The recording is on the phone. You can turn the camera off. The upload starts when the phone is on Wi-Fi.');
       expect(ImportText.copyEnd(reason: 'done', copied: 2, total: 3, failed: 1),
           '2 of 3 recordings are on the phone. 1 recording could not be copied. Open Import status for the reason. '
           'You can turn the camera off. The upload starts when the phone is on Wi-Fi.');
@@ -146,9 +146,9 @@ void main() {
       expect(spokenChange(r('copying', 500), r('copy_waiting', 500, code: 'camera_gone')), isNull);
       expect(spokenChange(r('copied', 1000), r('upload_waiting', 1000)), isNull);
       expect(spokenChange(r('copying', 900), r('failed', 0, code: 'bad_copy'))!.key, 'import');
-      expect(rowStatus(r('copying', 640), allowMetered: false), 'Copying from the camera, 64 percent');
-      expect(rowStatus(r('copy_waiting', 500), allowMetered: false), 'Waits for the camera, 50 percent copied');
-      expect(rowStatus(r('paused', 500), allowMetered: false), 'Paused, 50 percent copied from the camera');
+      expect(rowStatus(r('copying', 640)), 'Copying from the camera, 64 percent');
+      expect(rowStatus(r('copy_waiting', 500)), 'Waits for the camera, 50 percent copied');
+      expect(rowStatus(r('paused', 500)), 'Paused, 50 percent copied from the camera');
     });
 
     test('the voice commands', () {
@@ -246,7 +246,7 @@ void main() {
       expect(find.bySemanticsLabel('3 December 09:00, 12 minutes, 2.0 gigabytes, map ready.'), findsOneWidget);
       expect(find.bySemanticsLabel('2 December 09:00, 12 minutes, 2.0 gigabytes, not supported yet.'), findsOneWidget);
       // Each control is at least 88 dp high.
-      for (final label in ['Today 14:05, 12 minutes, 6.0 gigabytes, new, selected.', 'Wi-Fi only', 'Wi-Fi and mobile data',
+      for (final label in ['Today 14:05, 12 minutes, 6.0 gigabytes, new, selected.',
         'Start import, 2 recordings, 10.0 gigabytes', 'Import status']) {
         expect(tester.getSize(find.bySemanticsLabel(label)).height, greaterThanOrEqualTo(88), reason: label);
       }
@@ -259,6 +259,11 @@ void main() {
         expect(find.text(gone), findsNothing, reason: gone);
       }
       expect(find.bySemanticsLabel(mapByGpsLine), findsOneWidget);
+      // Uploads use Wi-Fi only: no choice for mobile data.
+      for (final gone in ['Upload on', 'Wi-Fi only', 'Wi-Fi and mobile data']) {
+        expect(find.bySemanticsLabel(gone), findsNothing, reason: gone);
+      }
+      expect(find.text(uploadsOnWifiLine), findsOneWidget);
 
       // The user adds the short recording.
       await tester.tap(find.bySemanticsLabel('Yesterday 09:00, 20 seconds, 1.0 gigabytes, new, not selected.'));
@@ -302,8 +307,6 @@ void main() {
 
     testWidgets('the options go to the queue, and the map is always picked by GPS', (tester) async {
       await open(tester);
-      await tester.tap(find.bySemanticsLabel('Wi-Fi and mobile data'));
-      await tester.pump();
       await tester.tap(find.text('Keep the copies on this phone after the upload'));
       await tester.pump();
       await tester.tap(find.text('Start import'));
@@ -312,7 +315,8 @@ void main() {
       expect(a['target'], {'map_id': 'gps', 'new_map': false, 'folder': ''});
       expect(a['replace'], isFalse);
       expect(a['keep_copy'], isTrue);
-      expect(fake.allowMetered, isTrue);
+      expect(a.keys, isNot(contains('allow_metered')));
+      expect(fake.calls, isNot(contains('settings')));
     });
 
     testWidgets('a recording of the import without GPS: the window opens on the Import screen, said and announced', (tester) async {

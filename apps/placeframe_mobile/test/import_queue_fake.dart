@@ -14,7 +14,6 @@ class FakeTransfer {
   final events = StreamController<dynamic>.broadcast();
   final rows = <int, Map<String, dynamic>>{};
   final calls = <String>[];
-  bool allowMetered = false;
   bool signInNotice = false;
   String? unsupported;
   Map<String, dynamic>? picked = {'path': '/data/imports/1_VID_9.insv', 'name': 'VID_9.insv', 'size': 3 << 30, 'modified_ms': 77};
@@ -89,9 +88,6 @@ class FakeTransfer {
         return unsupported;
       case 'queue':
         return rows.values.toList();
-      case 'settings':
-        if (args['allow_metered'] != null) allowMetered = args['allow_metered'] as bool;
-        return {'allow_metered': allowMetered};
       case 'pause':
         change(id!, {'state': 'paused'});
       case 'resume':

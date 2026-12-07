@@ -30,7 +30,6 @@ import java.util.concurrent.TimeUnit
 //   enqueue {files: [{path, name?, modified_ms?}] | paths, target: {map_id ("gps") | new_map, folder}, new_name, replace,
 //            keep_copy, server, user} -> the row ids. The files are on the phone; the queue owns them from now on.
 //   pause, resume, retry, cancel, remove, deleteCopy {id}
-//   settings {allow_metered?}        -> {allow_metered}
 //   refresh                          asks the server for the job states now
 //   info {id, fields: {map_id | new_map, new_name, folder, replace, location_note}}
 //                                    -> {applied, not_applied, sent}: late information for a row (UploadInfo.kt)
@@ -72,6 +71,8 @@ class TransferPlugin(private val activity: Activity, messenger: BinaryMessenger)
 
     init {
         Transfers.init(activity)
+        // The app is open: Android accepts the new schedule. The job gets the rule that allows Wi-Fi only.
+        if (Transfers.dropOldSettings()) io.execute { UploadScheduler.ensure(activity.applicationContext, restart = true) }
         SafPicker.attach(activity)
         MethodChannel(messenger, "placeframe/transfer").setMethodCallHandler(this)
         EventChannel(messenger, "placeframe/transfer/events").setStreamHandler(this)
@@ -153,15 +154,6 @@ class TransferPlugin(private val activity: Activity, messenger: BinaryMessenger)
                 ) {
                     File(r.localPath).delete()
                 }
-            }
-            "settings" -> background {
-                val v = call.argument<Boolean>("allow_metered")
-                if (v != null && v != Transfers.allowMetered) {
-                    Transfers.allowMetered = v
-                    // The job gets the new network rule. A running upload stops and continues under the new rule.
-                    UploadScheduler.ensure(context, restart = true)
-                }
-                mapOf("allow_metered" to Transfers.allowMetered)
             }
             "refresh" -> background {
                 Transfers.pollJobs()
