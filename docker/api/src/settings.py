@@ -35,8 +35,12 @@ class Settings(BaseSettings):
     r2_read_access_key: str | None = None
     r2_read_secret_key: str | None = None
     r2_read_buckets: str = "dev-reconstructions=pf-maps,dev-captures=pf-captures"
+    # Writes and deletes to R2 first, MinIO as a mirror (stores.py R2FirstStore).
+    r2_write: bool = False
 
     localizer_container_url: AnyHttpUrl = Field()
+    # Sent as X-PF-Localizer when LOCALIZER_CONTAINER_URL is the edge GPU pool (Worker path /edge/localizer).
+    localizer_secret: str | None = None
     loki_url: AnyHttpUrl = Field()
 
     reconstructions_bucket: str = Field(...)
@@ -49,10 +53,12 @@ class Settings(BaseSettings):
     # disabled: a file with PLACEFRAME_CLIENT_ID= and PLACEFRAME_CLIENT_SECRET= lines. Without it the check is off.
     keycloak_users_client_file: Path | None = None
 
+    # AUTH_ISSUER_URL first, then AUTH_EXTRA_ISSUER_URLS; no trailing slash differences, no duplicates. Empty in
+    # codegen (model_construct: no fields set).
     def accepted_issuers(self) -> list[str]:
-        """AUTH_ISSUER_URL first, then AUTH_EXTRA_ISSUER_URLS; no trailing slash differences, no duplicates."""
         out: list[str] = []
-        for url in [str(self.auth_issuer_url), *self.auth_extra_issuer_urls.split(",")]:
+        urls = [getattr(self, "auth_issuer_url", ""), *getattr(self, "auth_extra_issuer_urls", "").split(",")]
+        for url in map(str, urls):
             url = url.strip().rstrip("/")
             if url and url not in out:
                 out.append(url)

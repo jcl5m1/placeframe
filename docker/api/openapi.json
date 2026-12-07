@@ -3321,18 +3321,6 @@
             "multipart/form-data": {
               "schema": {
                 "$ref": "#/components/schemas/LocalizationRequest"
-              },
-              "encoding": {
-                "camera_config": {
-                  "contentType": "application/json",
-                  "explode": false,
-                  "allowReserved": false
-                },
-                "map_ids": {
-                  "contentType": "application/json",
-                  "explode": false,
-                  "allowReserved": false
-                }
               }
             }
           },
@@ -3412,16 +3400,6 @@
                 "$ref": "#/components/schemas/TrackedLocalizationRequest"
               },
               "encoding": {
-                "camera_config": {
-                  "contentType": "application/json",
-                  "explode": false,
-                  "allowReserved": false
-                },
-                "map_ids": {
-                  "contentType": "application/json",
-                  "explode": false,
-                  "allowReserved": false
-                },
                 "odometry_from_camera": {
                   "contentType": "application/json",
                   "explode": false,
@@ -3509,6 +3487,1002 @@
               "text/plain": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      }
+    },
+    "/camera-profiles": {
+      "get": {
+        "tags": [
+          "Camera profiles"
+        ],
+        "summary": "GetCameraProfiles",
+        "operationId": "get_camera_profiles",
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CameraProfileRead"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      },
+      "post": {
+        "tags": [
+          "Camera profiles"
+        ],
+        "summary": "CreateCameraProfile",
+        "operationId": "create_camera_profile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CameraProfileCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Document created, URL follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CameraProfileRead"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status_code": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "extra": {
+                      "additionalProperties": {},
+                      "anyOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "array",
+                          "items": {}
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "detail",
+                    "status_code"
+                  ],
+                  "description": "Validation Exception",
+                  "example": {
+                    "status_code": 400,
+                    "detail": "Bad Request",
+                    "extra": {}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      }
+    },
+    "/camera-profiles/{id}": {
+      "get": {
+        "tags": [
+          "Camera profiles"
+        ],
+        "summary": "GetCameraProfile",
+        "operationId": "get_camera_profile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "deprecated": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CameraProfileRead"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status_code": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "extra": {
+                      "additionalProperties": {},
+                      "anyOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "array",
+                          "items": {}
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "detail",
+                    "status_code"
+                  ],
+                  "description": "Validation Exception",
+                  "example": {
+                    "status_code": 400,
+                    "detail": "Bad Request",
+                    "extra": {}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      },
+      "delete": {
+        "tags": [
+          "Camera profiles"
+        ],
+        "summary": "DeleteCameraProfile",
+        "operationId": "delete_camera_profile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "deprecated": false
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Request fulfilled, nothing follows",
+            "headers": {}
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status_code": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "extra": {
+                      "additionalProperties": {},
+                      "anyOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "array",
+                          "items": {}
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "detail",
+                    "status_code"
+                  ],
+                  "description": "Validation Exception",
+                  "example": {
+                    "status_code": 400,
+                    "detail": "Bad Request",
+                    "extra": {}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      }
+    },
+    "/devices/pairings": {
+      "post": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "CreatePairing",
+        "operationId": "create_pairing",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairingCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Document created, URL follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairingCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status_code": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "extra": {
+                      "additionalProperties": {},
+                      "anyOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "array",
+                          "items": {}
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "detail",
+                    "status_code"
+                  ],
+                  "description": "Validation Exception",
+                  "example": {
+                    "status_code": 400,
+                    "detail": "Bad Request",
+                    "extra": {}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      }
+    },
+    "/devices/pairings/{id}": {
+      "get": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "GetPairing",
+        "operationId": "get_pairing",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "deprecated": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairingState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status_code": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "extra": {
+                      "additionalProperties": {},
+                      "anyOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "array",
+                          "items": {}
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "detail",
+                    "status_code"
+                  ],
+                  "description": "Validation Exception",
+                  "example": {
+                    "status_code": 400,
+                    "detail": "Bad Request",
+                    "extra": {}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      },
+      "delete": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "CancelPairing",
+        "operationId": "cancel_pairing",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "deprecated": false
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Request fulfilled, nothing follows",
+            "headers": {}
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status_code": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "extra": {
+                      "additionalProperties": {},
+                      "anyOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "array",
+                          "items": {}
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "detail",
+                    "status_code"
+                  ],
+                  "description": "Validation Exception",
+                  "example": {
+                    "status_code": 400,
+                    "detail": "Bad Request",
+                    "extra": {}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      }
+    },
+    "/devices/pair": {
+      "post": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "RedeemPairing",
+        "operationId": "redeem_pairing",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Document created, URL follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Paired"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status_code": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "extra": {
+                      "additionalProperties": {},
+                      "anyOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "array",
+                          "items": {}
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "detail",
+                    "status_code"
+                  ],
+                  "description": "Validation Exception",
+                  "example": {
+                    "status_code": 400,
+                    "detail": "Bad Request",
+                    "extra": {}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      }
+    },
+    "/devices/token": {
+      "post": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "DeviceToken",
+        "operationId": "device_token",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status_code": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "extra": {
+                      "additionalProperties": {},
+                      "anyOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "array",
+                          "items": {}
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "detail",
+                    "status_code"
+                  ],
+                  "description": "Validation Exception",
+                  "example": {
+                    "status_code": 400,
+                    "detail": "Bad Request",
+                    "extra": {}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      }
+    },
+    "/devices": {
+      "get": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "GetDevices",
+        "operationId": "get_devices",
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DeviceRead"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      }
+    },
+    "/devices/self": {
+      "get": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "GetDeviceSelf",
+        "operationId": "get_device_self",
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceSelf"
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      },
+      "delete": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "DeleteDeviceSelf",
+        "operationId": "delete_device_self",
+        "responses": {
+          "204": {
+            "description": "Request fulfilled, nothing follows",
+            "headers": {}
+          }
+        },
+        "deprecated": false
+      }
+    },
+    "/devices/{id}": {
+      "delete": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "DeleteDevice",
+        "operationId": "delete_device",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "deprecated": false
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Request fulfilled, nothing follows",
+            "headers": {}
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status_code": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "extra": {
+                      "additionalProperties": {},
+                      "anyOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "array",
+                          "items": {}
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "detail",
+                    "status_code"
+                  ],
+                  "description": "Validation Exception",
+                  "example": {
+                    "status_code": 400,
+                    "detail": "Bad Request",
+                    "extra": {}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      },
+      "patch": {
+        "tags": [
+          "Devices"
+        ],
+        "summary": "UpdateDevice",
+        "operationId": "update_device",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "deprecated": false
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceRead"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status_code": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "extra": {
+                      "additionalProperties": {},
+                      "anyOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "array",
+                          "items": {}
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "detail",
+                    "status_code"
+                  ],
+                  "description": "Validation Exception",
+                  "example": {
+                    "status_code": 400,
+                    "detail": "Bad Request",
+                    "extra": {}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      }
+    },
+    "/consents": {
+      "get": {
+        "tags": [
+          "Consents"
+        ],
+        "summary": "GetConsents",
+        "operationId": "get_consents",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "terms",
+                "navigation_safety",
+                "navigation_safety_always",
+                "navigation_safety_always_off",
+                "upload",
+                "upload_always",
+                "upload_always_off",
+                "cloud_voice_notice",
+                null
+              ],
+              "nullable": true
+            },
+            "required": false,
+            "deprecated": false,
+            "allowEmptyValue": false,
+            "allowReserved": false
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 100
+            },
+            "required": false,
+            "deprecated": false,
+            "allowEmptyValue": false,
+            "allowReserved": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ConsentRead"
+                  },
+                  "type": "array"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status_code": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "extra": {
+                      "additionalProperties": {},
+                      "anyOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "array",
+                          "items": {}
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "detail",
+                    "status_code"
+                  ],
+                  "description": "Validation Exception",
+                  "example": {
+                    "status_code": 400,
+                    "detail": "Bad Request",
+                    "extra": {}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      },
+      "post": {
+        "tags": [
+          "Consents"
+        ],
+        "summary": "CreateConsent",
+        "operationId": "create_consent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Document created, URL follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentRead"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status_code": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "extra": {
+                      "additionalProperties": {},
+                      "anyOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "array",
+                          "items": {}
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "detail",
+                    "status_code"
+                  ],
+                  "description": "Validation Exception",
+                  "example": {
+                    "status_code": 400,
+                    "detail": "Bad Request",
+                    "extra": {}
+                  }
                 }
               }
             }
@@ -4854,10 +5828,156 @@
         },
         "deprecated": false
       }
+    },
+    "/account/age-signal": {
+      "get": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "GetAgeSignal",
+        "operationId": "get_age_signal",
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgeSignalRead"
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      },
+      "put": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "PutAgeSignal",
+        "operationId": "put_age_signal",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgeSignalReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Request fulfilled, document follows",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgeSignalRead"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request syntax or unsupported method",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status_code": {
+                      "type": "integer"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "extra": {
+                      "additionalProperties": {},
+                      "anyOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "array",
+                          "items": {}
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "detail",
+                    "status_code"
+                  ],
+                  "description": "Validation Exception",
+                  "example": {
+                    "status_code": 400,
+                    "detail": "Bad Request",
+                    "extra": {}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false
+      }
     }
   },
   "components": {
     "schemas": {
+      "AgeSignalRead": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "adult",
+              "minor",
+              "unknown"
+            ]
+          },
+          "source": {
+            "nullable": true,
+            "type": "string"
+          },
+          "recorded_at": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "category"
+        ],
+        "title": "AgeSignalRead"
+      },
+      "AgeSignalReport": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "adult",
+              "minor",
+              "unknown"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "google_play_age_signals",
+              "apple_declared_age_range"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "category",
+          "source"
+        ],
+        "title": "AgeSignalReport"
+      },
       "AxisConvention": {
         "type": "string",
         "enum": [
@@ -4866,6 +5986,149 @@
         ],
         "title": "AxisConvention",
         "description": "List of Ids to delete"
+      },
+      "CameraProfileCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1
+          },
+          "model": {
+            "type": "string"
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "fx": {
+            "type": "number"
+          },
+          "fy": {
+            "type": "number"
+          },
+          "cx": {
+            "type": "number"
+          },
+          "cy": {
+            "type": "number"
+          },
+          "distortion": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "orientation": {
+            "type": "string",
+            "default": "TOP_LEFT"
+          },
+          "rectified_hfov_deg": {
+            "type": "number",
+            "default": 100.0
+          }
+        },
+        "type": "object",
+        "required": [
+          "cx",
+          "cy",
+          "fx",
+          "fy",
+          "height",
+          "model",
+          "name",
+          "width"
+        ],
+        "title": "CameraProfileCreate"
+      },
+      "CameraProfileRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "PINHOLE",
+              "OPENCV",
+              "OPENCV_FISHEYE",
+              "DOUBLE_SPHERE",
+              "UNIFIED"
+            ]
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "fx": {
+            "type": "number"
+          },
+          "fy": {
+            "type": "number"
+          },
+          "cx": {
+            "type": "number"
+          },
+          "cy": {
+            "type": "number"
+          },
+          "distortion": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "orientation": {
+            "type": "string",
+            "enum": [
+              "TOP_LEFT",
+              "TOP_RIGHT",
+              "BOTTOM_RIGHT",
+              "BOTTOM_LEFT",
+              "LEFT_TOP",
+              "RIGHT_TOP",
+              "RIGHT_BOTTOM",
+              "LEFT_BOTTOM"
+            ]
+          },
+          "rectified_hfov_deg": {
+            "type": "number"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_by_device_id": {
+            "nullable": true,
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "created_at",
+          "cx",
+          "cy",
+          "distortion",
+          "fx",
+          "fy",
+          "height",
+          "id",
+          "model",
+          "name",
+          "orientation",
+          "rectified_hfov_deg",
+          "width"
+        ],
+        "title": "CameraProfileRead"
       },
       "CaptureSessionBatchUpdate": {
         "properties": {
@@ -5065,6 +6328,142 @@
         ],
         "title": "CaptureSessionsExpanded"
       },
+      "ConsentCreate": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "terms",
+              "navigation_safety",
+              "navigation_safety_always",
+              "navigation_safety_always_off",
+              "upload",
+              "upload_always",
+              "upload_always_off",
+              "cloud_voice_notice"
+            ]
+          },
+          "terms_version": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1
+          },
+          "text_version": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1
+          },
+          "accepted_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "datetime with the constraint that the value must have timezone info"
+          },
+          "local_day": {
+            "type": "string",
+            "format": "date"
+          },
+          "app_version": {
+            "type": "string",
+            "maxLength": 80,
+            "default": ""
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "app",
+              "web"
+            ],
+            "default": "app"
+          },
+          "age_confirmed": {
+            "nullable": true,
+            "type": "boolean"
+          },
+          "contribute": {
+            "nullable": true,
+            "type": "boolean"
+          },
+          "wifi_only": {
+            "nullable": true,
+            "type": "boolean"
+          }
+        },
+        "type": "object",
+        "required": [
+          "accepted_at",
+          "id",
+          "kind",
+          "local_day",
+          "terms_version",
+          "text_version"
+        ],
+        "title": "ConsentCreate"
+      },
+      "ConsentRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "terms_version": {
+            "type": "string"
+          },
+          "text_version": {
+            "type": "string"
+          },
+          "accepted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "local_day": {
+            "type": "string",
+            "format": "date"
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "age_confirmed": {
+            "nullable": true,
+            "type": "boolean"
+          },
+          "contribute": {
+            "nullable": true,
+            "type": "boolean"
+          },
+          "wifi_only": {
+            "nullable": true,
+            "type": "boolean"
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "accepted_at",
+          "app_version",
+          "id",
+          "kind",
+          "local_day",
+          "recorded_at",
+          "source",
+          "terms_version",
+          "text_version"
+        ],
+        "title": "ConsentRead"
+      },
       "CreateGraphRequest": {
         "properties": {
           "groups": {
@@ -5106,6 +6505,88 @@
         ],
         "title": "CreateGraphResponse"
       },
+      "DeviceRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "model": {
+            "nullable": true,
+            "type": "string"
+          },
+          "hardware_id": {
+            "nullable": true,
+            "type": "string"
+          },
+          "firmware": {
+            "nullable": true,
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_seen_at": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time"
+          },
+          "requests_today": {
+            "type": "integer"
+          },
+          "map_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array"
+          },
+          "camera_profile_id": {
+            "nullable": true,
+            "type": "string",
+            "format": "uuid"
+          },
+          "revoked_at": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "created_at",
+          "id",
+          "map_ids",
+          "name",
+          "requests_today"
+        ],
+        "title": "DeviceRead"
+      },
+      "DeviceSelf": {
+        "properties": {
+          "device": {
+            "$ref": "#/components/schemas/DeviceRead"
+          },
+          "owner": {
+            "nullable": true,
+            "type": "string"
+          },
+          "limits": {
+            "additionalProperties": {},
+            "type": "object"
+          }
+        },
+        "type": "object",
+        "required": [
+          "device",
+          "limits"
+        ],
+        "title": "DeviceSelf"
+      },
       "DeviceType": {
         "type": "string",
         "enum": [
@@ -5113,6 +6594,28 @@
           "Zed"
         ],
         "title": "DeviceType"
+      },
+      "DeviceUpdate": {
+        "properties": {
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "nullable": true,
+            "type": "string"
+          },
+          "map_ids": {
+            "maxLength": 50,
+            "nullable": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object",
+        "required": [],
+        "title": "DeviceUpdate"
       },
       "ExpandedCaptureSession": {
         "properties": {
@@ -6016,6 +7519,7 @@
       "LocalizationRequest": {
         "properties": {
           "map_ids": {
+            "nullable": true,
             "items": {
               "type": "string",
               "format": "uuid"
@@ -6023,7 +7527,13 @@
             "type": "array"
           },
           "camera_config": {
+            "nullable": true,
             "$ref": "#/components/schemas/PinholeCameraConfig"
+          },
+          "camera_profile_id": {
+            "nullable": true,
+            "type": "string",
+            "format": "uuid"
           },
           "axis_convention": {
             "$ref": "#/components/schemas/AxisConvention"
@@ -6036,6 +7546,13 @@
             "nullable": true,
             "type": "number"
           },
+          "captured_at": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "datetime with the constraint that the value must have timezone info"
+          },
           "image": {
             "type": "string",
             "format": "binary"
@@ -6044,9 +7561,7 @@
         "type": "object",
         "required": [
           "axis_convention",
-          "camera_config",
-          "image",
-          "map_ids"
+          "image"
         ],
         "title": "LocalizationRequest"
       },
@@ -6520,6 +8035,160 @@
           "updated_at"
         ],
         "title": "NodeRead"
+      },
+      "PairRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1
+          },
+          "model": {
+            "maxLength": 100,
+            "nullable": true,
+            "type": "string"
+          },
+          "hardware_id": {
+            "maxLength": 100,
+            "nullable": true,
+            "type": "string"
+          },
+          "firmware": {
+            "maxLength": 100,
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "name"
+        ],
+        "title": "PairRequest"
+      },
+      "Paired": {
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "device_secret": {
+            "type": "string"
+          },
+          "api_url": {
+            "type": "string"
+          },
+          "token_url": {
+            "type": "string"
+          },
+          "access_token": {
+            "type": "string"
+          },
+          "token_type": {
+            "type": "string"
+          },
+          "expires_in": {
+            "type": "integer"
+          },
+          "owner": {
+            "nullable": true,
+            "type": "string"
+          },
+          "map_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object",
+        "required": [
+          "access_token",
+          "api_url",
+          "device_id",
+          "device_secret",
+          "expires_in",
+          "map_ids",
+          "token_type",
+          "token_url"
+        ],
+        "title": "Paired"
+      },
+      "PairingCreate": {
+        "properties": {
+          "map_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 50
+          }
+        },
+        "type": "object",
+        "required": [],
+        "title": "PairingCreate"
+      },
+      "PairingCreated": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "code": {
+            "type": "string"
+          },
+          "qr_text": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_in": {
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "expires_at",
+          "expires_in",
+          "id",
+          "qr_text"
+        ],
+        "title": "PairingCreated"
+      },
+      "PairingState": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "device": {
+            "nullable": true,
+            "$ref": "#/components/schemas/DeviceRead"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expires_at",
+          "id",
+          "state"
+        ],
+        "title": "PairingState"
       },
       "PinholeCameraConfig": {
         "properties": {
@@ -7087,9 +8756,29 @@
         ],
         "title": "RigConfig"
       },
+      "TokenRequest": {
+        "properties": {
+          "grant_type": {
+            "nullable": true,
+            "type": "string"
+          },
+          "client_id": {
+            "nullable": true,
+            "type": "string"
+          },
+          "client_secret": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "type": "object",
+        "required": [],
+        "title": "TokenRequest"
+      },
       "TrackedLocalizationRequest": {
         "properties": {
           "map_ids": {
+            "nullable": true,
             "items": {
               "type": "string",
               "format": "uuid"
@@ -7097,7 +8786,13 @@
             "type": "array"
           },
           "camera_config": {
+            "nullable": true,
             "$ref": "#/components/schemas/PinholeCameraConfig"
+          },
+          "camera_profile_id": {
+            "nullable": true,
+            "type": "string",
+            "format": "uuid"
           },
           "session_id": {
             "type": "string"
@@ -7112,13 +8807,18 @@
           "position_hint": {
             "nullable": true,
             "$ref": "#/components/schemas/PositionHint"
+          },
+          "captured_at": {
+            "nullable": true,
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "datetime with the constraint that the value must have timezone info"
           }
         },
         "type": "object",
         "required": [
-          "camera_config",
           "image",
-          "map_ids",
           "odometry_from_camera",
           "session_id"
         ],

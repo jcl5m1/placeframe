@@ -136,6 +136,15 @@ class PlaceframeApi {
     return r.body.isEmpty ? null : jsonDecode(r.body);
   }
 
+  // The account's age category from the phone platform (age_signal.dart): 'adult', 'minor' or 'unknown'. Returns
+  // the category that the server keeps (a report of 'unknown' does not change a known one).
+  Future<String> putAgeSignal(String category, String source) async {
+    final r = await _client.put(_uri('/account/age-signal'),
+        headers: {...await _headers(), 'Content-Type': 'application/json'},
+        body: jsonEncode({'category': category, 'source': source}));
+    return (_check(r) as Map<String, dynamic>)['category'] as String;
+  }
+
   // All maps, or (with a location) the maps with a camera within [radiusMeters] of it.
   Future<List<MapInfo>> maps({double? latitude, double? longitude, double altitude = 0, double? radiusMeters}) async {
     Map<String, String>? query;
@@ -344,6 +353,21 @@ class PlaceframeApi {
         'color': 0,
         'active': true,
       }) as Map<String, dynamic>);
+
+  // One consent record for the audit (lib/consent.dart, POST /consents). The server keeps the first copy of a record
+  // id, so a record sent again is not counted twice.
+  Future<void> postConsent(Map<String, dynamic> record) async {
+    await _postJson('/consents', record);
+  }
+
+  // The contribute switch of the uploads (the account's default on the map-updater, GET {map-updater}/quota): true or
+  // false (a user who never chose uploads private recordings); null when there is no map-updater.
+  Future<bool?> contributeDefault() async {
+    if (config.mapperUrl.isEmpty) return null;
+    final r = await _client.get(Uri.parse('${config.mapperUrl}/quota'), headers: await _headers());
+    final j = _check(r) as Map<String, dynamic>;
+    return j['contribute_default'] == true;
+  }
 }
 
 class ApiException implements Exception {

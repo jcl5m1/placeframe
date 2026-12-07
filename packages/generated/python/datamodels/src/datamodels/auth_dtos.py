@@ -5,7 +5,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import inspect as sa_inspect
 
-from .auth_tables import Membership, MembershipRole, Tenant, User
+from .auth_tables import Membership, MembershipRole, Tenant, User, UserAgeSignal
 
 
 class Model(BaseModel):
@@ -52,6 +52,40 @@ class UserBatchUpdate(BaseModel):
 class UserRead(BaseModel):
     id: UUID = Field(..., title="Id")
     created_at: AwareDatetime = Field(..., title="Created At")
+
+
+class UserAgeSignalCreate(BaseModel):
+    user_id: UUID = Field(..., title="User Id")
+    recorded_at: AwareDatetime | None = Field(None, title="Recorded At")
+    category: str = Field(..., title="Category")
+    source: str = Field(..., title="Source")
+
+
+class UserAgeSignalBatchCreate(BaseModel):
+    user_id: UUID = Field(..., title="User Id")
+    recorded_at: AwareDatetime | None = Field(None, title="Recorded At")
+    category: str = Field(..., title="Category")
+    source: str = Field(..., title="Source")
+
+
+class UserAgeSignalUpdate(BaseModel):
+    recorded_at: AwareDatetime | None = Field(None, title="Recorded At")
+    category: str | None = Field(None, title="Category")
+    source: str | None = Field(None, title="Source")
+
+
+class UserAgeSignalBatchUpdate(BaseModel):
+    user_id: UUID = Field(..., title="User Id")
+    recorded_at: AwareDatetime | None = Field(None, title="Recorded At")
+    category: str | None = Field(None, title="Category")
+    source: str | None = Field(None, title="Source")
+
+
+class UserAgeSignalRead(BaseModel):
+    user_id: UUID = Field(..., title="User Id")
+    recorded_at: AwareDatetime = Field(..., title="Recorded At")
+    category: str = Field(..., title="Category")
+    source: str = Field(..., title="Source")
 
 
 class MembershipCreate(BaseModel):
@@ -182,6 +216,40 @@ def user_apply_dto(instance: User, update: UserUpdate) -> User:
 
 
 def user_apply_batch_update_dto(instance: User, update: UserBatchUpdate) -> User:
+    for field, value in update.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
+def user_age_signal_from_dto(create: UserAgeSignalCreate) -> UserAgeSignal:
+    data = create.model_dump(exclude_unset=True, mode="json")
+    return UserAgeSignal(**data)
+
+
+def user_age_signal_from_batch_create_dto(create: UserAgeSignalBatchCreate) -> UserAgeSignal:
+    data = create.model_dump(exclude_unset=True, mode="json")
+    return UserAgeSignal(**data)
+
+
+def user_age_signal_from_dto_overwrite(instance: UserAgeSignal, create: UserAgeSignalCreate) -> UserAgeSignal:
+    for field, value in create.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
+def user_age_signal_to_dto(instance: UserAgeSignal) -> UserAgeSignalRead:
+    column_keys = tuple(attr.key for attr in sa_inspect(UserAgeSignal).mapper.column_attrs)
+    data = {k: getattr(instance, k) for k in column_keys}
+    return UserAgeSignalRead.model_validate(data)
+
+
+def user_age_signal_apply_dto(instance: UserAgeSignal, update: UserAgeSignalUpdate) -> UserAgeSignal:
+    for field, value in update.model_dump(exclude_unset=True, mode="json").items():
+        setattr(instance, field, value)
+    return instance
+
+
+def user_age_signal_apply_batch_update_dto(instance: UserAgeSignal, update: UserAgeSignalBatchUpdate) -> UserAgeSignal:
     for field, value in update.model_dump(exclude_unset=True, mode="json").items():
         setattr(instance, field, value)
     return instance

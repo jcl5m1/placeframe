@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'consent.dart';
 import 'import_queue.dart';
 import 'import_speech.dart';
 import 'sim.dart';
@@ -305,6 +306,8 @@ class ImportEnv {
     this.sourceOptions = const {},
     this.testCamera = false,
     this.announce = announceToReader,
+    this.confirmUpload,
+    this.contributeDefault,
     DateTime Function()? now,
   }) : now = now ?? DateTime.now;
 
@@ -319,6 +322,12 @@ class ImportEnv {
   final Map<String, Map<String, dynamic>> sourceOptions; // options for connect, by source id
   final bool testCamera; // use the fake camera of the tests (debug builds list it as the source "fake")
   final Announce announce; // TalkBack
+  // The daily upload consent (lib/consent.dart, ConsentGate.upload): false = do not start. [wifiOnly]: the upload
+  // waits for Wi-Fi.
+  final Future<bool> Function(BuildContext context, {required bool wifiOnly})? confirmUpload;
+  // The contribute switch of the uploads (the account's default, GET {map-updater}/quota): true, false, or null when
+  // not known. The list step shows it, also when the upload consent is not asked (Always accept).
+  final Future<bool?> Function()? contributeDefault;
   final DateTime Function() now;
 }
 
@@ -350,6 +359,8 @@ class _ImportScreenState extends State<ImportScreen> {
   bool _busy = false;
   List<int> _batch = const []; // the row ids of the copy that this screen started or continues
   bool _open = true;
+  bool? _contribute; // the contribute switch of the uploads; null: not known
+  bool _contributeKnown = false;
 
   ImportEnv get _env => widget.env;
   CameraImport get _cam => _env.camera;
@@ -393,6 +404,12 @@ class _ImportScreenState extends State<ImportScreen> {
   Future<void> _start() async {
     try {
       _sources = [for (final s in await _cam.sources()) if (s.id != 'fake' || _env.testCamera) s];
+      if (_env.contributeDefault != null) {
+        unawaited(_env.contributeDefault!().then((v) => _set(() {
+              _contribute = v;
+              _contributeKnown = true;
+            })).catchError((Object _) => _set(() => _contributeKnown = true)));
+      }
       // The notification permission: the progress of the copy and of the upload are notifications.
       if (await _env.notificationsNeeded?.call() ?? false) {
         await _env.sayAndWait(ImportText.dialog('notifications'), 'import');
@@ -574,6 +591,13 @@ class _ImportScreenState extends State<ImportScreen> {
     final chosen = _chosen;
     if (chosen.isEmpty) return _refuse(ImportText.nothingSelected);
     if (_env.user().isEmpty) return _refuse(ImportText.signIn);
+    // Uploads use Wi-Fi only (#601): the consent says so.
+    final confirm = _env.confirmUpload;
+    if (confirm != null && !await confirm(context, wifiOnly: true)) {
+      _event('refused', {'text': 'upload consent cancelled'});
+      return;
+    }
+    if (!mounted) return;
     _set(() {
       _busy = true;
       _error = null;
@@ -721,6 +745,14 @@ class _ImportScreenState extends State<ImportScreen> {
       const SizedBox(height: 8),
       const Text(uploadsOnWifiLine),
       const SizedBox(height: 8),
+      if (_env.contributeDefault != null) ...[
+        Semantics(
+            key: const Key('contribute-state'),
+            container: true,
+            child: Text(_contributeKnown ? ConsentText.contribute(_contribute) : 'Contribute switch: checking.',
+                style: theme.textTheme.titleMedium)),
+        const SizedBox(height: 8),
+      ],
       _switch('Keep the copies on this phone after the upload', 'Off: each copy is deleted when the server has the recording.',
           _options.keepCopies, (v) => _options.keepCopies = v),
       const SizedBox(height: 16),

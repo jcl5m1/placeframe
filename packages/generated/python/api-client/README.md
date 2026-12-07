@@ -67,19 +67,13 @@ configuration = placeframe_api_client.Configuration(
 async with placeframe_api_client.ApiClient(configuration) as api_client:
     # Create an instance of the API class
     api_instance = placeframe_api_client.DefaultApi(api_client)
-    device_type = placeframe_api_client.DeviceType() # DeviceType | 
-    data = None # bytes | 
-    id = UUID('38400000-8cf0-11bd-b23e-10b96e4ef00d') # UUID |  (optional)
-    name = 'name_example' # str |  (optional)
-    recorded_at = '2013-10-20T19:20:30+01:00' # datetime | datetime with the constraint that the value must have timezone info (optional)
+    id = UUID('38400000-8cf0-11bd-b23e-10b96e4ef00d') # UUID | 
 
     try:
-        # CreateCaptureSession
-        api_response = await api_instance.create_capture_session(device_type, data, id=id, name=name, recorded_at=recorded_at)
-        print("The response of DefaultApi->create_capture_session:\n")
-        pprint(api_response)
+        # CancelPairing
+        await api_instance.cancel_pairing(id)
     except ApiException as e:
-        print("Exception when calling DefaultApi->create_capture_session: %s\n" % e)
+        print("Exception when calling DefaultApi->cancel_pairing: %s\n" % e)
 
 ```
 
@@ -89,8 +83,11 @@ All URIs are relative to *http://localhost:8000*
 
 Class | Method | HTTP request | Description
 ------------ | ------------- | ------------- | -------------
+*DefaultApi* | [**cancel_pairing**](docs/DefaultApi.md#cancel_pairing) | **DELETE** /devices/pairings/{id} | CancelPairing
+*DefaultApi* | [**create_camera_profile**](docs/DefaultApi.md#create_camera_profile) | **POST** /camera-profiles | CreateCameraProfile
 *DefaultApi* | [**create_capture_session**](docs/DefaultApi.md#create_capture_session) | **POST** /capture_sessions | CreateCaptureSession
 *DefaultApi* | [**create_capture_sessions**](docs/DefaultApi.md#create_capture_sessions) | **POST** /capture_sessions/bulk | CreateCaptureSessions
+*DefaultApi* | [**create_consent**](docs/DefaultApi.md#create_consent) | **POST** /consents | CreateConsent
 *DefaultApi* | [**create_graph**](docs/DefaultApi.md#create_graph) | **POST** /graph | CreateGraph
 *DefaultApi* | [**create_group**](docs/DefaultApi.md#create_group) | **POST** /groups | CreateGroup
 *DefaultApi* | [**create_groups_batch**](docs/DefaultApi.md#create_groups_batch) | **POST** /groups/batch | CreateGroupsBatch
@@ -98,16 +95,24 @@ Class | Method | HTTP request | Description
 *DefaultApi* | [**create_localization_map**](docs/DefaultApi.md#create_localization_map) | **POST** /localization-maps | CreateLocalizationMap
 *DefaultApi* | [**create_node**](docs/DefaultApi.md#create_node) | **POST** /nodes | CreateNode
 *DefaultApi* | [**create_nodes_batch**](docs/DefaultApi.md#create_nodes_batch) | **POST** /nodes/batch | CreateNodesBatch
+*DefaultApi* | [**create_pairing**](docs/DefaultApi.md#create_pairing) | **POST** /devices/pairings | CreatePairing
 *DefaultApi* | [**create_reconstruction**](docs/DefaultApi.md#create_reconstruction) | **POST** /reconstructions | CreateReconstruction
+*DefaultApi* | [**delete_camera_profile**](docs/DefaultApi.md#delete_camera_profile) | **DELETE** /camera-profiles/{id} | DeleteCameraProfile
 *DefaultApi* | [**delete_capture_session**](docs/DefaultApi.md#delete_capture_session) | **DELETE** /capture_sessions/{id} | DeleteCaptureSession
+*DefaultApi* | [**delete_device**](docs/DefaultApi.md#delete_device) | **DELETE** /devices/{id} | DeleteDevice
+*DefaultApi* | [**delete_device_self**](docs/DefaultApi.md#delete_device_self) | **DELETE** /devices/self | DeleteDeviceSelf
 *DefaultApi* | [**delete_groups**](docs/DefaultApi.md#delete_groups) | **DELETE** /groups | DeleteGroups
 *DefaultApi* | [**delete_layers**](docs/DefaultApi.md#delete_layers) | **DELETE** /layers | DeleteLayers
 *DefaultApi* | [**delete_localization_map**](docs/DefaultApi.md#delete_localization_map) | **DELETE** /localization-maps/{id} | DeleteLocalizationMap
 *DefaultApi* | [**delete_localization_maps**](docs/DefaultApi.md#delete_localization_maps) | **DELETE** /localization-maps | DeleteLocalizationMaps
 *DefaultApi* | [**delete_nodes**](docs/DefaultApi.md#delete_nodes) | **DELETE** /nodes | DeleteNodes
 *DefaultApi* | [**delete_reconstruction**](docs/DefaultApi.md#delete_reconstruction) | **DELETE** /reconstructions/{id} | DeleteReconstruction
+*DefaultApi* | [**device_token**](docs/DefaultApi.md#device_token) | **POST** /devices/token | DeviceToken
 *DefaultApi* | [**download_capture_session_tar**](docs/DefaultApi.md#download_capture_session_tar) | **GET** /capture_sessions/{id}/tar | DownloadCaptureSessionTar
 *DefaultApi* | [**fail_lease**](docs/DefaultApi.md#fail_lease) | **PUT** /internal/leases/{id}/fail | FailLease
+*DefaultApi* | [**get_age_signal**](docs/DefaultApi.md#get_age_signal) | **GET** /account/age-signal | GetAgeSignal
+*DefaultApi* | [**get_camera_profile**](docs/DefaultApi.md#get_camera_profile) | **GET** /camera-profiles/{id} | GetCameraProfile
+*DefaultApi* | [**get_camera_profiles**](docs/DefaultApi.md#get_camera_profiles) | **GET** /camera-profiles | GetCameraProfiles
 *DefaultApi* | [**get_capture_session**](docs/DefaultApi.md#get_capture_session) | **GET** /capture_sessions/{id} | GetCaptureSession
 *DefaultApi* | [**get_capture_session_frames_csv**](docs/DefaultApi.md#get_capture_session_frames_csv) | **GET** /capture_sessions/{id}/frames.csv | GetCaptureSessionFramesCsv
 *DefaultApi* | [**get_capture_session_image**](docs/DefaultApi.md#get_capture_session_image) | **GET** /capture_sessions/{id}/images/{frame_timestamp} | GetCaptureSessionImage
@@ -116,6 +121,9 @@ Class | Method | HTTP request | Description
 *DefaultApi* | [**get_capture_session_rig_config**](docs/DefaultApi.md#get_capture_session_rig_config) | **GET** /capture_sessions/{id}/rig_config | GetCaptureSessionRigConfig
 *DefaultApi* | [**get_capture_sessions**](docs/DefaultApi.md#get_capture_sessions) | **GET** /capture_sessions | GetCaptureSessions
 *DefaultApi* | [**get_capture_sessions_expanded**](docs/DefaultApi.md#get_capture_sessions_expanded) | **GET** /capture_sessions/expanded | GetCaptureSessionsExpanded
+*DefaultApi* | [**get_consents**](docs/DefaultApi.md#get_consents) | **GET** /consents | GetConsents
+*DefaultApi* | [**get_device_self**](docs/DefaultApi.md#get_device_self) | **GET** /devices/self | GetDeviceSelf
+*DefaultApi* | [**get_devices**](docs/DefaultApi.md#get_devices) | **GET** /devices | GetDevices
 *DefaultApi* | [**get_groups**](docs/DefaultApi.md#get_groups) | **GET** /groups | GetGroups
 *DefaultApi* | [**get_layers**](docs/DefaultApi.md#get_layers) | **GET** /layers | GetLayers
 *DefaultApi* | [**get_localization_map**](docs/DefaultApi.md#get_localization_map) | **GET** /localization-maps/{id} | GetLocalizationMap
@@ -126,6 +134,7 @@ Class | Method | HTTP request | Description
 *DefaultApi* | [**get_map_group_cells_near**](docs/DefaultApi.md#get_map_group_cells_near) | **GET** /map-groups/{group}/cells/near | GetMapGroupCellsNear
 *DefaultApi* | [**get_map_groups**](docs/DefaultApi.md#get_map_groups) | **GET** /map-groups | GetMapGroups
 *DefaultApi* | [**get_nodes**](docs/DefaultApi.md#get_nodes) | **GET** /nodes | GetNodes
+*DefaultApi* | [**get_pairing**](docs/DefaultApi.md#get_pairing) | **GET** /devices/pairings/{id} | GetPairing
 *DefaultApi* | [**get_reconstruction**](docs/DefaultApi.md#get_reconstruction) | **GET** /reconstructions/{id} | GetReconstruction
 *DefaultApi* | [**get_reconstruction_frame_poses**](docs/DefaultApi.md#get_reconstruction_frame_poses) | **GET** /reconstructions/{id}/frame_poses | GetReconstructionFramePoses
 *DefaultApi* | [**get_reconstruction_localization_map**](docs/DefaultApi.md#get_reconstruction_localization_map) | **GET** /reconstructions/{id}/localization_map | GetReconstructionLocalizationMap
@@ -136,11 +145,14 @@ Class | Method | HTTP request | Description
 *DefaultApi* | [**localize_image**](docs/DefaultApi.md#localize_image) | **POST** /localize | LocalizeImage
 *DefaultApi* | [**localize_tracked**](docs/DefaultApi.md#localize_tracked) | **POST** /localize/track | LocalizeTracked
 *DefaultApi* | [**push_zed_box_logs**](docs/DefaultApi.md#push_zed_box_logs) | **POST** /zed-boxes/logs | PushZedBoxLogs
+*DefaultApi* | [**put_age_signal**](docs/DefaultApi.md#put_age_signal) | **PUT** /account/age-signal | PutAgeSignal
+*DefaultApi* | [**redeem_pairing**](docs/DefaultApi.md#redeem_pairing) | **POST** /devices/pair | RedeemPairing
 *DefaultApi* | [**request_lease**](docs/DefaultApi.md#request_lease) | **POST** /internal/leases/request | RequestLease
 *DefaultApi* | [**retry_reconstruction**](docs/DefaultApi.md#retry_reconstruction) | **PUT** /reconstructions/{id}/retry | RetryReconstruction
 *DefaultApi* | [**succeed_lease**](docs/DefaultApi.md#succeed_lease) | **PUT** /internal/leases/{id}/succeed | SucceedLease
 *DefaultApi* | [**update_capture_session**](docs/DefaultApi.md#update_capture_session) | **PATCH** /capture_sessions/{id} | UpdateCaptureSession
 *DefaultApi* | [**update_capture_sessions**](docs/DefaultApi.md#update_capture_sessions) | **PATCH** /capture_sessions | UpdateCaptureSessions
+*DefaultApi* | [**update_device**](docs/DefaultApi.md#update_device) | **PATCH** /devices/{id} | UpdateDevice
 *DefaultApi* | [**update_groups**](docs/DefaultApi.md#update_groups) | **PATCH** /groups | UpdateGroups
 *DefaultApi* | [**update_layers**](docs/DefaultApi.md#update_layers) | **PATCH** /layers | UpdateLayers
 *DefaultApi* | [**update_localization_map**](docs/DefaultApi.md#update_localization_map) | **PATCH** /localization-maps/{id} | UpdateLocalizationMap
@@ -152,16 +164,25 @@ Class | Method | HTTP request | Description
 
 ## Documentation For Models
 
+ - [AgeSignalRead](docs/AgeSignalRead.md)
+ - [AgeSignalReport](docs/AgeSignalReport.md)
  - [AxisConvention](docs/AxisConvention.md)
+ - [CameraProfileCreate](docs/CameraProfileCreate.md)
+ - [CameraProfileRead](docs/CameraProfileRead.md)
  - [CaptureSessionBatchUpdate](docs/CaptureSessionBatchUpdate.md)
  - [CaptureSessionCreate](docs/CaptureSessionCreate.md)
  - [CaptureSessionManifest](docs/CaptureSessionManifest.md)
  - [CaptureSessionRead](docs/CaptureSessionRead.md)
  - [CaptureSessionUpdate](docs/CaptureSessionUpdate.md)
  - [CaptureSessionsExpanded](docs/CaptureSessionsExpanded.md)
+ - [ConsentCreate](docs/ConsentCreate.md)
+ - [ConsentRead](docs/ConsentRead.md)
  - [CreateGraphRequest](docs/CreateGraphRequest.md)
  - [CreateGraphResponse](docs/CreateGraphResponse.md)
+ - [DeviceRead](docs/DeviceRead.md)
+ - [DeviceSelf](docs/DeviceSelf.md)
  - [DeviceType](docs/DeviceType.md)
+ - [DeviceUpdate](docs/DeviceUpdate.md)
  - [ExpandedCaptureSession](docs/ExpandedCaptureSession.md)
  - [ExpandedReconstruction](docs/ExpandedReconstruction.md)
  - [Float3](docs/Float3.md)
@@ -191,6 +212,11 @@ Class | Method | HTTP request | Description
  - [NodeBatchUpdate](docs/NodeBatchUpdate.md)
  - [NodeCreate](docs/NodeCreate.md)
  - [NodeRead](docs/NodeRead.md)
+ - [PairRequest](docs/PairRequest.md)
+ - [Paired](docs/Paired.md)
+ - [PairingCreate](docs/PairingCreate.md)
+ - [PairingCreated](docs/PairingCreated.md)
+ - [PairingState](docs/PairingState.md)
  - [PinholeCameraConfig](docs/PinholeCameraConfig.md)
  - [PositionHint](docs/PositionHint.md)
  - [ProgressUpdate](docs/ProgressUpdate.md)
