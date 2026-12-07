@@ -171,6 +171,7 @@ class NoGpsSheet extends StatefulWidget {
 
 class _NoGpsSheetState extends State<NoGpsSheet> {
   late final _fields = [for (final r in widget.rows) TextEditingController(text: r.locationNote ?? '')];
+  late final _focus = [for (final _ in widget.rows) FocusNode()];
   late int _left = widget.seconds;
   late bool _stopped = !widget.auto;
   Timer? _tick;
@@ -178,6 +179,13 @@ class _NoGpsSheetState extends State<NoGpsSheet> {
   @override
   void initState() {
     super.initState();
+    // The focus stops the timer, before the first character: TalkBack's double tap focuses the field with no onTap,
+    // and a rebuild while the keyboard handles the first key can type that character two times.
+    for (final f in _focus) {
+      f.addListener(() {
+        if (f.hasFocus) _stop();
+      });
+    }
     if (widget.auto) {
       _tick = Timer.periodic(const Duration(seconds: 1), (_) => _second());
       WidgetsBinding.instance.addPostFrameCallback((_) => widget.announce(NoGpsText.limit));
@@ -189,6 +197,9 @@ class _NoGpsSheetState extends State<NoGpsSheet> {
     _tick?.cancel();
     for (final c in _fields) {
       c.dispose();
+    }
+    for (final f in _focus) {
+      f.dispose();
     }
     super.dispose();
   }
@@ -253,6 +264,7 @@ class _NoGpsSheetState extends State<NoGpsSheet> {
                     child: TextField(
                         key: ValueKey('note-${r.id}'),
                         controller: _fields[i],
+                        focusNode: _focus[i],
                         maxLength: 500,
                         onTap: _stop,
                         onChanged: (_) => _stop(),

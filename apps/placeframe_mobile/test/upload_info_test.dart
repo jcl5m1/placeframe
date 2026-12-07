@@ -240,6 +240,22 @@ void main() {
       await tester.pumpAndSettle();
     });
 
+    testWidgets('the focus stops the timer before the first character (TalkBack\'s double tap has no onTap)', (tester) async {
+      t.add(1, 'processing')['match_gps'] = 'none';
+      await open(tester);
+      await tester.pump();
+      expect(find.text('Closes in 30 s'), findsOneWidget);
+      final field = find.descendant(of: find.byKey(const ValueKey('note-1')), matching: find.byType(EditableText));
+      tester.state<EditableTextState>(field).widget.focusNode.requestFocus();
+      await tester.pump();
+      expect(find.textContaining('Closes in'), findsNothing);
+      expect(announced.last, NoGpsText.stopped);
+      await tester.pump(const Duration(seconds: 45));
+      expect(find.text('Where was this recording made?'), findsOneWidget);
+      await tester.tap(find.text('Skip'));
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('the first character stops the timer and the field keeps the focus for the next characters', (tester) async {
       t.add(1, 'processing')['match_gps'] = 'none';
       await open(tester);
