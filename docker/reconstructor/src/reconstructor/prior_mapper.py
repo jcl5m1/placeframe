@@ -70,7 +70,9 @@ def prior_pose_mapping(
         _set_tolerances(pipeline_options, strict if last else (max_reprojection_px, max_angle_deg))
         t = perf_counter()
         stage(f"mapper_triangulate_{round_index}")
-        reconstruction = _triangulate(reconstruction, database_path, image_path, work, True, pipeline_options)
+        reconstruction = _triangulate(
+            reconstruction, database_path, image_path, work, True, pipeline_options, colors=False
+        )
         log(
             f"[prior-mapper] round {round_index}: triangulated {reconstruction.num_points3D()} points at "
             f"{max_reprojection_px:.0f}px/{max_angle_deg:.0f}deg ({perf_counter() - t:.0f}s)"
@@ -92,7 +94,9 @@ def prior_pose_mapping(
     reanchored = _reanchor_dropped_frames(reconstruction, frame_keys, world_from_frame) if reanchor_dropped else 0
     if reanchored:
         t = perf_counter()
-        reconstruction = _triangulate(reconstruction, database_path, image_path, work, False, pipeline_options)
+        reconstruction = _triangulate(
+            reconstruction, database_path, image_path, work, False, pipeline_options, colors=False
+        )
         _pose_prior_bundle_adjustment(reconstruction, pose_priors, pipeline_options)
         _filter(reconstruction, strict[0])
         dropped = _drop_unsupported_frames(reconstruction)
@@ -217,13 +221,22 @@ def _triangulate(
     work: Path,
     clear_points: bool,
     pipeline_options: IncrementalPipelineOptions,
+    colors: bool = True,
 ) -> Reconstruction:
     # COLMAP logs one INFO line per image while triangulating (hundreds of thousands per map): keep warnings.
+    # Each triangulation ends by reading every image to colour the points; only the last pass's colours are kept (it
+    # colours every point again), and on a 16,000-image map the reads took 4-14 minutes per pass. Without colours
+    # COLMAP gets a folder with no images and skips each image with a warning, so warnings are off for that call.
     level = logging.minloglevel
-    logging.minloglevel = 1
+    logging.minloglevel = 1 if colors else 2
+    if colors:
+        images = image_path
+    else:
+        images = work / "no_images"
+        images.mkdir(parents=True, exist_ok=True)
     try:
         return triangulate_points(
-            reconstruction, str(database_path), str(image_path), str(work), clear_points, pipeline_options, False
+            reconstruction, str(database_path), str(images), str(work), clear_points, pipeline_options, False
         )
     finally:
         logging.minloglevel = level
