@@ -67,7 +67,9 @@ VIEWER = HOME / "pf_x5" / "viewer" / "maps"
 LAKEHOUSE = "913aee92-baec-4cf5-9ce0-2f2a075a858c"
 FAIRHILLS = "a981e274-5f05-42c2-9bef-8a41480a021d"
 DEFINES = {"PF_SIM": "true", "PF_SERVER": "http://10.0.2.2:8170", "PF_USER": "sim",
-           "PF_MAPPER_URL": "http://10.0.2.2:8170/mapper/api", "PF_DEFAULT_MAP": "lakehouse"}
+           "PF_MAPPER_URL": "http://10.0.2.2:8170/mapper/api", "PF_DEFAULT_MAP": "lakehouse",
+           # Import from camera is hidden in phone builds until the cable transfer works (#719); the tests keep it.
+           "PF_CAMERA_IMPORT": "true"}
 # Test points of interest: the object of this label with the highest confidence (the first of equals), named as a
 # user would. Map -> [(object label, level, POI name)].
 TEST_POIS = {

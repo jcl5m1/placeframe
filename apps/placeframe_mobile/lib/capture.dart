@@ -120,7 +120,7 @@ class CaptureSession {
   static Future<void> delete(String id) async {
     final root = (await CaptureSession.root()).path;
     for (final e in [Directory('$root/$id'), File('$root/$id.tar'), File('$root/$id.json')]) {
-      if (await e.exists()) await e.delete(recursive: true);
+      if (e.existsSync()) e.deleteSync(recursive: true); // at once: the capture list polls every second
     }
   }
 }

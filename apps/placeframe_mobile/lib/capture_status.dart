@@ -3,14 +3,17 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 // The status of a capture on the device, in two bars like the web upload page (mapper/static/upload.html): the
-// upload (bytes of the tar sent) and the processing on the server (a reconstruction for a new map, or a map-updater
-// merge job). The capture screen gets the server status every second while it is shown (StatusPoller).
+// upload (bytes of the tar sent) and the processing on the server (check, build or merge, publish, serve), from the
+// map-updater's upload status (GET {mapper}/uploads?ids=..., #728). The capture screen asks for it every second
+// while it is shown (StatusPoller). A capture is "safe to delete" on the phone only when its map is built and served
+// for localization.
 
-// One upload in progress: bytes sent and the size of the tar. [startedAt] gives the speed and the time left.
+// One upload in progress: bytes the server has and the size of the tar. [startedAt] gives the speed and the time left.
 class UploadProgress {
   UploadProgress(this.total, {DateTime? startedAt}) : startedAt = startedAt ?? DateTime.now();
   int sent = 0;
   int total;
+  int? sentAtStart; // the server's offset when this upload started (a resumed upload): not counted in the speed
   final DateTime startedAt;
 }
 
@@ -29,45 +32,78 @@ class CaptureProgressState {
   final BarState processing;
 }
 
-// Reconstruction states at their end: the screen stops asking for their status.
-const _recEnd = {'succeeded', 'failed', 'cancelled'};
-const _jobEnd = {'succeeded', 'failed'};
+// The fields of the upload status that the capture keeps in its JSON file ('up').
+const uploadStatusFields = [
+  'offset', 'size', 'state', 'complete', 'error', 'job_id', 'job_state', 'stages', 'done', 'current', 'progress',
+  'build_progress', 'waiting_for', 'queue_position', 'map_id', 'map_name', 'new_map', 'served',
+];
 
-// The capture needs its server status: it is uploaded and its processing has not ended.
-bool needsPoll(Map<String, dynamic> c) {
-  if (c['merge_job'] != null) {
-    final job = c['job'] as Map<String, dynamic>?;
-    return job == null ? !_legacyEnded(c) : !_jobEnd.contains(job['state']);
-  }
-  if (c['reconstruction_id'] == null) return false;
-  final rec = c['rec'] as Map<String, dynamic>?;
-  return rec == null ? !_legacyEnded(c) : !_recEnd.contains(rec['status']);
+// The map is built and served for localization: the server status says job_state "succeeded" and served.edge true.
+// Never on the upload alone, nor on a failed or partial build.
+bool isServed(Map<String, dynamic>? up) {
+  if (up == null || up['job_state'] != 'succeeded') return false;
+  final served = up['served'];
+  return served is Map && served['edge'] == true;
 }
 
-// A capture saved before the two bars has only its status text.
-bool _legacyEnded(Map<String, dynamic> c) {
-  final s = (c['status'] as String?) ?? '';
-  return s.startsWith('succeeded') || s.startsWith('failed') || s.startsWith('cancelled') || s == 'map created' ||
-      s.contains(': succeeded') || s.contains(': failed');
+// Takes the server status [u] of the capture [c] (GET /uploads?ids=): keeps its fields and sets the mark
+// "safe_to_delete" when the map is served. The mark stays once set. Returns true when the capture changed.
+bool applyUploadStatus(Map<String, dynamic> c, Map<String, dynamic> u, {Object? held}) {
+  final before = c.toString();
+  c['up'] = {for (final k in uploadStatusFields) if (u.containsKey(k)) k: u[k]};
+  c['held'] = held is String && held.isNotEmpty ? held : null;
+  if (isServed(u)) {
+    c['safe_to_delete'] = true;
+    c['map_id'] = u['map_id'];
+  }
+  c['status'] = _statusText(c);
+  return c.toString() != before;
+}
+
+// A short status text (the capture's 'status' field): the processing bar's label.
+String _statusText(Map<String, dynamic> c) => captureProgress(c, null).processing.label;
+
+// The capture needs its server status: it has an upload id, and its map is not served and its processing has not
+// failed. Captures of the old upload path (reconstruction_id, merge_job) are not asked for: the app no longer calls
+// that API.
+bool needsPoll(Map<String, dynamic> c) {
+  if (c['upload_id'] == null || c['safe_to_delete'] == true) return false;
+  final up = c['up'] as Map<String, dynamic>?;
+  if (up == null) return true;
+  return up['job_state'] != 'failed' && up['state'] != 'corrupt';
 }
 
 // The two bars of a capture. [up]: its upload in progress in this app, else null.
 CaptureProgressState captureProgress(Map<String, dynamic> c, UploadProgress? up, {DateTime? now}) {
+  if (c['upload_id'] == null && (c['reconstruction_id'] != null || c['merge_job'] != null) && up == null) {
+    return _legacy(c);
+  }
   return CaptureProgressState(_uploadBar(c, up, now ?? DateTime.now()), _processingBar(c));
 }
 
 BarState _uploadBar(Map<String, dynamic> c, UploadProgress? up, DateTime now) {
-  if (c['capture_session_id'] != null) return const BarState(1, 'Uploaded', done: true);
+  final u = c['up'] as Map<String, dynamic>?;
   if (up != null) {
     if (up.total > 0 && up.sent >= up.total) return const BarState(1, 'Uploading (waiting for the server)');
     return BarState(up.total > 0 ? up.sent / up.total : 0, 'Uploading: ${uploadText(up, now)}');
   }
+  if (u != null) {
+    final state = u['state'];
+    if (state == 'corrupt') return const BarState(1, 'The file arrived damaged. Upload it again.', failed: true);
+    if (state == 'verifying') return const BarState(1, 'Checking the file');
+    if (u['complete'] == true || state == 'uploaded') return const BarState(1, 'Uploaded', done: true);
+  }
   final status = (c['status'] as String?) ?? '';
+  final offset = (u?['offset'] as num?)?.toInt() ?? 0, size = (u?['size'] as num?)?.toInt() ?? 0;
+  final part = size > 0 ? offset / size : 0.0;
   if (status.startsWith('upload failed')) {
-    return BarState(0, 'Upload stopped: ${status.substring('upload failed'.length).replaceFirst(RegExp(r'^:\s*'), '')}',
+    return BarState(part,
+        'Upload stopped: ${status.substring('upload failed'.length).replaceFirst(RegExp(r'^:\s*'), '')} (menu: continue)',
         failed: true);
   }
-  if (status == 'uploading') return const BarState(0, 'Upload stopped: upload it again (menu)', failed: true);
+  if (c['upload_id'] != null) {
+    return BarState(part, 'Upload paused${size > 0 ? ': ${_mb(offset)} / ${_mb(size)}' : ''} (menu: continue)');
+  }
   return const BarState(0, 'Not uploaded yet');
 }
 
@@ -75,7 +111,7 @@ BarState _uploadBar(Map<String, dynamic> c, UploadProgress? up, DateTime now) {
 String uploadText(UploadProgress up, DateTime now) {
   final pct = up.total > 0 ? 100 * up.sent / up.total : 0.0;
   final secs = now.difference(up.startedAt).inMilliseconds / 1000;
-  final rate = secs > 1 ? up.sent / secs : 0.0;
+  final rate = secs > 1 ? (up.sent - (up.sentAtStart ?? 0)) / secs : 0.0;
   final left = rate > 0 ? (up.total - up.sent) / rate : 0.0;
   return '${_mb(up.sent)} / ${_mb(up.total)} (${pct.toStringAsFixed(1)}%'
       '${rate > 0 ? ' · ${_mb(rate)}/s · ${_time(left)} left' : ''})';
@@ -85,72 +121,63 @@ String _mb(num bytes) => '${(bytes / 1e6).toStringAsFixed(1)} MB';
 String _time(double s) => s < 60 ? '${s.round()} s' : '${(s / 60).floor()} min ${(s % 60).round().toString().padLeft(2, '0')} s';
 
 BarState _processingBar(Map<String, dynamic> c) {
-  if (c['capture_session_id'] == null) return const BarState(0, 'Processing starts after the upload');
-  if (c['merge_job'] != null) return _jobBar(c);
-  final rec = c['rec'] as Map<String, dynamic>?;
-  if (rec == null) {
-    // Before the first status from the server (or a capture saved before the two bars): its status text.
-    final s = (c['status'] as String?) ?? '';
-    if (c['reconstruction_id'] == null) return BarState(0, s.isEmpty ? 'Waiting to start' : s);
-    return BarState(_legacyEnded(c) && !s.startsWith('failed') ? 1 : 0, s.isEmpty ? 'Waiting to start' : s,
-        failed: s.startsWith('failed'), done: s.startsWith('succeeded') || s == 'map created');
+  final u = c['up'] as Map<String, dynamic>?;
+  final uploaded = u != null && (u['complete'] == true || u['state'] == 'uploaded' || u['state'] == 'verifying');
+  if (!uploaded) return const BarState(0, 'Processing starts after the upload');
+  final stages = (u['stages'] as List?)?.cast<String>() ?? const <String>[];
+  final done = (u['done'] as List?)?.cast<String>() ?? const <String>[];
+  final current = u['current'] as String?;
+  final job = u['job_state'] as String?;
+  final name = u['map_name'] as String?;
+  final wf = u['waiting_for'] is String && (u['waiting_for'] as String).isNotEmpty ? u['waiting_for'] as String : null;
+  if (job == 'failed') return BarState(_fraction(stages, done, null), 'Processing failed${_detail(u['error'])}', failed: true);
+  if (isServed(u)) {
+    return BarState(1, 'Map ready${name != null ? ': ${u['new_map'] == false ? 'merged into ' : ''}“$name”' : ''}',
+        done: true);
   }
-  final status = rec['status'] as String? ?? '';
-  switch (status) {
-    case 'succeeded':
-      return BarState(1, c['map_id'] != null ? 'Map ready' : 'Processing done: create the map (menu)', done: true);
-    case 'failed':
-      return BarState(_fraction(rec) ?? 0, 'Processing failed${_detail(rec['error'])}', failed: true);
-    case 'cancelled':
-      return BarState(_fraction(rec) ?? 0, 'Processing cancelled', failed: true);
-    case 'queued':
-      return BarState(0, _waiting(rec['waiting_for'], rec['queue_position']));
+  if (job == null || job == 'queued') {
+    if (c['held'] is String) return const BarState(0, 'Waiting to start: the processing is paused for now');
+    if (wf != null) return BarState(_fraction(stages, done, null), 'Waiting to start: $wf');
+    final pos = u['queue_position'];
+    if (pos is num) {
+      return BarState(_fraction(stages, done, null),
+          'Waiting to start: ${pos == 0 ? 'next in the queue' : '$pos ${pos == 1 ? 'job' : 'jobs'} ahead'}');
+    }
+    return BarState(_fraction(stages, done, null), 'Waiting to start');
   }
-  final f = _fraction(rec);
-  final cur = rec['progress_current'], tot = rec['progress_total'];
-  return BarState(f, 'Processing: ${stageName(status)}'
-      '${cur != null && tot != null ? ' $cur/$tot${f != null ? ' (${(100 * f).toStringAsFixed(0)}%)' : ''}' : ''}');
+  // Running, or built and not yet served.
+  final bp = u['build_progress'];
+  double? inner;
+  if (bp is Map && bp['current'] is num && bp['total'] is num && (bp['total'] as num) > 0) {
+    inner = ((bp['current'] as num) / (bp['total'] as num)).clamp(0, 1).toDouble();
+  }
+  final f = _fraction(stages, done, current != null ? (inner ?? 0) : null);
+  final step = current != null && stages.isNotEmpty ? ' (step ${stages.indexOf(current) + 1} of ${stages.length})' : '';
+  final progress = u['progress'] is String && (u['progress'] as String).isNotEmpty ? ' · ${u['progress']}' : '';
+  if (job == 'succeeded') return BarState(f, 'Map built; waiting to be served for localization$step$progress');
+  return BarState(f, 'Processing: ${current != null ? stageName(current) : wf ?? 'started'}$step$progress'
+      '${wf != null && current != null ? ' · $wf' : ''}');
 }
 
-BarState _jobBar(Map<String, dynamic> c) {
-  final job = c['job'] as Map<String, dynamic>?;
-  final into = c['target_map_name'] as String?;
-  if (job == null) return BarState(0, (c['status'] as String?) ?? 'Waiting to start');
-  final stages = (job['stages'] as List?)?.cast<String>() ?? const <String>[];
-  final done = (job['done'] as List?)?.length ?? 0;
-  final f = stages.isEmpty ? null : done / stages.length;
-  switch (job['state']) {
-    case 'succeeded':
-      return BarState(1, into == null ? 'Map ready' : 'Map ready: merged into $into', done: true);
-    case 'failed':
-      return BarState(f ?? 0, 'Processing failed${_detail(job['error'])}', failed: true);
-    case 'queued':
-      return BarState(0, job['held'] is String ? 'Waiting to start: the processing is paused for now'
-          : _waiting(job['waiting_for'], null));
-  }
-  final current = job['current'] as String?;
-  final wf = job['waiting_for'] as String?;
-  return BarState(f, 'Processing${current != null ? ': ${stageName(current)}' : ''}'
-      '${stages.isNotEmpty ? ' (${done + (current != null ? 1 : 0)} of ${stages.length})' : ''}'
-      '${wf != null && wf.isNotEmpty ? ' · $wf' : ''}');
+// The stages done of all stages, plus the part of the running one; null when the server sends no stage list.
+double? _fraction(List<String> stages, List<String> done, double? inner) {
+  if (stages.isEmpty) return null;
+  final n = stages.where(done.contains).length;
+  return ((n + (inner ?? 0)) / stages.length).clamp(0, 1).toDouble();
 }
 
-String _waiting(Object? waitingFor, Object? position) {
-  final wf = waitingFor is String && waitingFor.isNotEmpty ? waitingFor : null;
-  if (wf != null) return 'Waiting to start: $wf';
-  if (position is num) return 'Waiting to start: number $position in the queue';
-  return 'Waiting to start';
+// A capture uploaded by an older app version (/capture_sessions, /reconstructions): its last status text.
+CaptureProgressState _legacy(Map<String, dynamic> c) {
+  final s = (c['status'] as String?) ?? '';
+  final ok = s.startsWith('succeeded') || s == 'map created' || s.contains(': succeeded');
+  final failed = s.startsWith('failed') || s.contains(': failed');
+  return CaptureProgressState(const BarState(1, 'Uploaded (older app version)', done: true),
+      BarState(ok ? 1 : 0, s.isEmpty ? 'Status not known' : '$s (not updated: older upload)', failed: failed, done: ok));
 }
 
 String _detail(Object? error) => error is String && error.isNotEmpty ? ': $error' : '';
 
-double? _fraction(Map<String, dynamic> rec) {
-  final cur = rec['progress_current'], tot = rec['progress_total'];
-  if (cur is! num || tot is! num || tot <= 0) return null;
-  return (cur / tot).clamp(0, 1).toDouble();
-}
-
-// "extracting_features" -> "extracting features".
+// "reconstruct" -> "reconstruct"; "extracting_features" -> "extracting features".
 String stageName(String s) => s.replaceAll('_', ' ');
 
 // The two bars with their labels.

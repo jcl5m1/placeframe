@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -241,32 +240,61 @@ class PlaceframeApi {
     }).toList();
   }
 
-  // Uploads a capture tar; returns the capture session id. [onProgress] gets the bytes of the tar sent and its size
-  // (the upload bar of the capture screen, #718): the file is read only as fast as the request sends it.
-  Future<String> uploadCapture(File tar, String name, DateTime recordedAt,
-      {void Function(int sent, int total)? onProgress}) async {
-    final total = await tar.length();
-    var sent = 0;
-    final data = tar.openRead().map((chunk) {
-      sent += chunk.length;
-      onProgress?.call(sent, total);
-      return chunk;
-    });
-    final req = http.MultipartRequest('POST', _uri('/capture_sessions'))
-      ..headers.addAll(await _headers())
-      ..fields['device_type'] = 'ARFoundation'
-      ..fields['name'] = name
-      ..fields['recorded_at'] = recordedAt.toUtc().toIso8601String()
-      ..files.add(http.MultipartFile('data', data, total, filename: 'capture.tar'));
-    final r = await http.Response.fromStream(await _client.send(req));
-    return (_check(r) as Map<String, dynamic>)['id'] as String;
+  // The map-updater's upload API (Config.mapperUrl), the same as the web upload page uses (#728): a phone capture
+  // goes up as a tar, then the server checks it, builds a new map or merges it into the user's map nearest to its GPS,
+  // publishes the map and serves it for localization. lib/capture_upload.dart sends the pieces.
+  //   POST {mapper}/uploads             start or resume: {id, offset, size, resumed, r2: {url, grant, exp}}
+  //   PATCH r2.url                      one piece (X-Upload-Grant, Upload-Offset, X-Chunk-SHA256)
+  //   GET  {mapper}/uploads?ids=a,b     the status of uploads and of their jobs: {uploads: [...], held}
+  Future<Map<String, dynamic>> startUpload(Map<String, dynamic> body) async {
+    final r = await _client
+        .post(_mapperUri('/uploads'), headers: {...await _headers(), 'Content-Type': 'application/json'}, body: jsonEncode(body))
+        .timeout(const Duration(seconds: 60));
+    return _check(r) as Map<String, dynamic>;
   }
 
-  Future<Map<String, dynamic>> createReconstruction(String captureId, Map<String, dynamic> options) async =>
-      await _postJson('/reconstructions', {
-        'create': {'capture_session_id': captureId},
-        'options': options,
-      }) as Map<String, dynamic>;
+  // One piece of an upload to the storage URL of startUpload. The grant is the sign-in for this URL: no token is sent
+  // there. Returns the status code and the JSON answer (409 and 422 are answers, not errors, for the caller).
+  Future<(int, Map<String, dynamic>)> uploadPiece(String url, String grant, int offset, List<int> bytes, String sha256) async {
+    final r = await _client
+        .patch(Uri.parse(url),
+            headers: {
+              'X-Upload-Grant': grant,
+              'Upload-Offset': '$offset',
+              'X-Chunk-SHA256': sha256,
+              'Content-Type': 'application/offset+octet-stream',
+            },
+            body: bytes)
+        .timeout(Duration(seconds: 60 + bytes.length ~/ 50000));
+    Map<String, dynamic> json = const {};
+    try {
+      final j = jsonDecode(r.body);
+      if (j is Map<String, dynamic>) json = j;
+    } catch (_) {}
+    return (r.statusCode, json);
+  }
+
+  // The status of the user's uploads ({uploads: [...], held}).
+  Future<Map<String, dynamic>> uploadStatus(Iterable<String> ids) async {
+    final r = await _client
+        .get(_mapperUri('/uploads', {'ids': ids.join(',')}), headers: await _headers())
+        .timeout(const Duration(seconds: 20));
+    return _check(r) as Map<String, dynamic>;
+  }
+
+  // Changes the notes of an upload (the web upload page shows them): POST {mapper}/uploads/{id}/info. "" removes them.
+  Future<Map<String, dynamic>> uploadInfo(String id, Map<String, dynamic> body) async {
+    final r = await _client
+        .post(_mapperUri('/uploads/${Uri.encodeComponent(id)}/info'),
+            headers: {...await _headers(), 'Content-Type': 'application/json'}, body: jsonEncode(body))
+        .timeout(const Duration(seconds: 20));
+    return _check(r) as Map<String, dynamic>;
+  }
+
+  Uri _mapperUri(String path, [Map<String, String>? query]) {
+    if (config.mapperUrl.isEmpty) throw ApiException(0, 'No map server is set in Settings.');
+    return Uri.parse('${config.mapperUrl}$path').replace(queryParameters: query);
+  }
 
   // Top-down slices of a map from the map-updater (Config.mapperUrl): grayscale histogram images of its points every
   // `step` metres of height (see the map-updater's mapper/slices.py). Null without a map-updater.
@@ -334,35 +362,6 @@ class PlaceframeApi {
     final r = await _client.get(Uri.parse('${config.mapperUrl}/maps/$mapId/slices/$k.png'), headers: await _headers());
     return r.statusCode == 200 ? r.bodyBytes : null;
   }
-
-  // Asks the map-updater (Config.mapperUrl) to merge an uploaded capture into an existing map; returns its job id.
-  Future<String> mergeIntoMap(String captureId, String mapId, String label) async {
-    final r = await _client.post(Uri.parse('${config.mapperUrl}/phone-merges'),
-        headers: {...await _headers(), 'Content-Type': 'application/json'},
-        body: jsonEncode({'capture_session_id': captureId, 'map_id': mapId, 'name': label}));
-    return (_check(r) as Map<String, dynamic>)['job_id'] as String;
-  }
-
-  // A map-updater job: state ("queued", "running", "succeeded", "failed"), stage, and the new map when done.
-  Future<Map<String, dynamic>?> mergeJob(String jobId) async {
-    final r = await _client.get(Uri.parse('${config.mapperUrl}/jobs'), headers: await _headers());
-    final jobs = (_check(r) as List<dynamic>).cast<Map<String, dynamic>>();
-    return jobs.where((j) => j['id'] == jobId || j['job_id'] == jobId).firstOrNull;
-  }
-
-  Future<Map<String, dynamic>> reconstruction(String id) async =>
-      await _get('/reconstructions/$id') as Map<String, dynamic>;
-
-  // Creates a map from a finished reconstruction. No placement is sent: the server places it from the capture's
-  // location.json when the capture carried one.
-  Future<MapInfo> createMap(String reconstructionId, String name) async => MapInfo(await _postJson('/localization-maps', {
-        'reconstruction_id': reconstructionId,
-        'name': name,
-        'position_x': 0.0, 'position_y': 0.0, 'position_z': 0.0,
-        'rotation_x': 0.0, 'rotation_y': 0.0, 'rotation_z': 0.0, 'rotation_w': 1.0,
-        'color': 0,
-        'active': true,
-      }) as Map<String, dynamic>);
 
   // One consent record for the audit (lib/consent.dart, POST /consents). The server keeps the first copy of a record
   // id, so a record sent again is not counted twice.
