@@ -47,7 +47,21 @@ from core.reconstruction_options import ReconstructionOptions
 from core.model_wrappers import RetrievalDim
 from core.tensor_types import TT
 from neural_networks.models import load_aliked, load_DIR, load_lightglue
-from numpy import asarray, ascontiguousarray, bool_, cumsum, float16, float32, intp, random, stack, vstack, where
+from numpy import (
+    array,
+    asarray,
+    ascontiguousarray,
+    bool_,
+    cumsum,
+    float16,
+    float32,
+    float64,
+    intp,
+    random,
+    stack,
+    vstack,
+    where,
+)
 from numpy.typing import NDArray  # noqa: TID251 — Phase T piece 3 follow-up migration
 from placeframe_api_client import ReconstructionStatus
 from pycolmap._core import set_random_seed  # noqa: PLC2701 — no public API
@@ -72,6 +86,19 @@ CAPTURE_SESSION_DIRECTORY = WORK_DIR / "capture_session"
 LOCATION_FILE = "location.json"
 PERSON_MASK_SUFFIX = ".mask.png"
 WORK_DIR_OWNER = ".reconstruction_id"
+# The camera of the image turned upright (camera_config orientation) from the sensor camera, per orientation: a
+# rotation about the optical axis (OpenCV camera axes). A phone capture holds the sensor images and the poses of the
+# sensor camera (frames.csv: world from sensor camera, as ARCore and ARKit give them), and its camera_config names the
+# turn. Features, intrinsics (canonicalize_intrinsics) and the map use the turned image, so the frame poses must be
+# turned too: world_from_upright = world_from_sensor @ upright_from_sensor.T. Without the turn every prior is 90
+# degrees off in roll for a phone held in portrait (RIGHT_TOP); the pose-prior mapper then bent the map to fit the
+# wrong rotations (task #798: map 816d007a at scale 0.70 of the AR poses, frames up to 5.5 m from their priors).
+# The mirror orientations (TOP_RIGHT, BOTTOM_LEFT, LEFT_TOP, RIGHT_BOTTOM) are not rotations; no app writes them.
+UPRIGHT_FROM_SENSOR: dict[str, NDArray[float64]] = {
+    "RIGHT_TOP": array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]),
+    "LEFT_BOTTOM": array([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]),
+    "BOTTOM_RIGHT": array([[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]]),
+}
 
 global_descriptor_extractor: Callable[[Tensor], TT[RetrievalDim]]
 local_feature_extractor: Callable[[Tensor], LocalFeatureOutput]
@@ -163,6 +190,10 @@ def _run_reconstruction(
         )
         for rig in capture_session_manifest.rigs
     }
+    for rig_id, rig in rigs.items():
+        turned = turn_priors_upright(rig)
+        if turned:
+            print(f"[rig] {rig_id}: {turned}")
 
     options = OptionsBuilder(reconstruction_options)
     metrics = MetricsBuilder()
@@ -699,6 +730,23 @@ def _download_dir(s3_client: Any, bucket: str, prefix: str, names: tuple[str, ..
         else:
             with path.open("wb") as f:
                 copyfileobj(s3_client.get_object(Bucket=bucket, Key=key)["Body"], f, 16 * 2**20)
+
+
+# Turns the frame poses of a one-camera rig whose images are turned upright (UPRIGHT_FROM_SENSOR): the poses then
+# belong to the camera of the turned image. A rig with more cameras is not turned: the rig frame is the reference
+# camera, so the other cameras' cam_from_rig would need the turn too (no capture has that). Returns what was done, or
+# None (nothing to turn).
+def turn_priors_upright(rig: Rig) -> str | None:
+    reference = next(camera for camera, _ in rig.cameras.values() if camera.ref_sensor)
+    orientation = reference.camera_config.orientation
+    turn = UPRIGHT_FROM_SENSOR.get(orientation)
+    if turn is None:
+        return None
+    if len(rig.cameras) > 1:
+        return f"reference camera {orientation} in a rig of {len(rig.cameras)} cameras: frame poses NOT turned"
+    for transform in rig.frame_poses.values():
+        transform.rotation = transform.rotation @ turn.T
+    return f"{len(rig.frame_poses)} frame poses turned upright ({orientation}: sensor camera to the turned image)"
 
 
 def _working_rigs(rigs: dict[str, Rig], new_rigs: frozenset[str], ring: set[tuple[str, str]]) -> dict[str, Rig]:
