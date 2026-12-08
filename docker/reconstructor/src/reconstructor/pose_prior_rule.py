@@ -103,7 +103,7 @@ def decide(kind: str, rigs: int = 1, sigma_m: float | None = None) -> Decision:
         return Decision(INCREMENTAL, False, None,
                         "the recording has no 6-DoF poses and no IMU poses: incremental mapper, no pose prior")
     sigma = sigma_m if sigma_m else SIGMA_M[kind]
-    what = ("the device's 6-DoF poses" if kind == DEVICE_6DOF else "the OpenVIO poses from the IMU data")
+    what = ("the capture's 6-DoF poses" if kind == DEVICE_6DOF else "the OpenVIO poses from the IMU data")
     if rigs > 1:
         what = "the base map's poses and " + what
     return Decision(PRIOR_POSES, True, sigma, f"pose prior from {what} (sigma {sigma:g} m): prior_poses mapper")
@@ -114,8 +114,8 @@ def kind_of_request(use_prior_position: bool | None, pose_source: str | None = N
     wins. Else use_prior_position False: the client says that the poses are not a prior (no metric scale). Else (True,
     or None: no option in the request): a Placeframe capture always carries 6-DoF poses per frame (frames.csv), as the
     phone app writes them from ARCore or ARKit."""
-    if pose_source:
-        return kind_of_pose_source(pose_source)
+    if pose_source:  # the request's use_prior_position stands for the metric flag of conversion.json
+        return kind_of_pose_source(pose_source, metric=use_prior_position is not False)
     if use_prior_position is False:
         return NO_POSES
     return DEVICE_6DOF
