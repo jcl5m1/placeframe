@@ -577,7 +577,6 @@ void main() {
                   sayAndWait: (text, key) async => said.add(text),
                   server: () => 'https://pf.test/mapper/api',
                   user: () => 'ann',
-                  maps: () async => [],
                   now: () => now))));
       // The screen's progress circle turns behind the dialog: pump, not pumpAndSettle.
       for (var i = 0; i < 10; i++) {
