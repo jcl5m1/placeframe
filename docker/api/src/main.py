@@ -48,9 +48,8 @@ else:
                 r"^/$",
                 r"^/health/?$",
                 r"^/schema(?:/.*)?$",
-                r"^/pair/[^/]+/?$",
-                r"^/devices/pair/?$",
-                r"^/devices/token/?$",
+                # The dev site (#682) is for admins only: no open pairing paths (they write device rows).
+                *([] if settings.is_dev_site() else [r"^/pair/[^/]+/?$", r"^/devices/pair/?$", r"^/devices/token/?$"]),
             ],
         ),
     ]

@@ -14,6 +14,14 @@ class Settings(BaseSettings):
     # More accepted token issuers, comma-separated, for a host name move (the core host on a VPS, #125 step 7): tokens
     # of the old Keycloak name stay valid until they expire. Same Keycloak keys and audience; empty: only AUTH_ISSUER_URL.
     auth_extra_issuer_urls: str = ""
+    # More accepted token audiences, comma-separated (user tokens only; device tokens keep AUTH_AUDIENCE). The dev
+    # site (#682) accepts its own page client's audience (placeframe-api-dev) and the prod one (agents, map updater).
+    auth_extra_audiences: str = ""
+    # The site of this API (#682): "prod" (default) or "dev". On dev, a user token passes only with the realm role
+    # DEV_ADMIN_ROLE or from a client of DEV_SERVICE_CLIENTS; device tokens are refused (403).
+    pf_site: str = "prod"
+    dev_admin_role: str = "placeframe-admin"
+    dev_service_clients: str = "placeframe-agents"
     auth_url: AnyHttpUrl = Field()
     auth_token_url: AnyHttpUrl = Field()
     auth_certs_url: AnyHttpUrl = Field()
@@ -63,6 +71,24 @@ class Settings(BaseSettings):
             if url and url not in out:
                 out.append(url)
         return out
+
+    # AUTH_AUDIENCE first, then AUTH_EXTRA_AUDIENCES; no duplicates.
+    def accepted_audiences(self) -> list[str]:
+        out: list[str] = []
+        for aud in [getattr(self, "auth_audience", ""), *getattr(self, "auth_extra_audiences", "").split(",")]:
+            aud = aud.strip()
+            if aud and aud not in out:
+                out.append(aud)
+        return out
+
+    def is_dev_site(self) -> bool:
+        return getattr(self, "pf_site", "prod") == "dev"
+
+    @model_validator(mode="after")
+    def check_site(self):
+        if self.pf_site not in ("prod", "dev"):
+            raise ValueError(f"PF_SITE={self.pf_site!r}: must be prod or dev")
+        return self
 
     @model_validator(mode="after")
     def check_storage_config(self):

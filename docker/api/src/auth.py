@@ -9,7 +9,7 @@ from httpx import AsyncClient
 from jwt import PyJWK, decode, get_unverified_header
 from jwt.exceptions import ExpiredSignatureError, InvalidTokenError
 from litestar.connection import ASGIConnection
-from litestar.exceptions import NotAuthorizedException
+from litestar.exceptions import NotAuthorizedException, PermissionDeniedException
 from litestar.middleware import AbstractAuthenticationMiddleware, AuthenticationResult
 from litestar.types import ASGIApp, Receive, Scope, Send
 from pydantic import BaseModel, ConfigDict
@@ -24,6 +24,22 @@ ALGORITHM = "RS256"
 # The accepted token issuers (AUTH_ISSUER_URL and AUTH_EXTRA_ISSUER_URLS): PyJWT accepts the token if its "iss" is one
 # of them.
 ISSUERS = settings.accepted_issuers()
+# The accepted audiences of user tokens (AUTH_AUDIENCE and AUTH_EXTRA_AUDIENCES): one of them must be in "aud".
+AUDIENCES = settings.accepted_audiences()
+
+
+def dev_site_check(claims: dict[str, Any]) -> None:
+    """The dev site (#682, PF_SITE=dev) is for admins only: the realm role DEV_ADMIN_ROLE, or a token of a client in
+    DEV_SERVICE_CLIENTS (the agents). Cloudflare Access is in front of the dev host; this is the second guard. Nothing
+    on prod."""
+    if not settings.is_dev_site():
+        return
+    realm_access: dict[str, Any] = claims.get("realm_access") or {}
+    roles: list[str] = realm_access.get("roles") or []
+    clients = {c.strip() for c in settings.dev_service_clients.split(",") if c.strip()}
+    if settings.dev_admin_role in roles or claims.get("azp") in clients:
+        return
+    raise PermissionDeniedException("dev site: admins only")
 
 
 class JsonWebKey(BaseModel):
@@ -66,6 +82,8 @@ class AuthMiddleware(AbstractAuthenticationMiddleware):
 
         # A device token (issuer <public_url>/devices) is signed by this API, not by Keycloak.
         if is_device_token(token):
+            if settings.is_dev_site():
+                raise PermissionDeniedException("dev site: admins only (no device tokens)")
             return await authenticate_device(connection, token)
 
         try:
@@ -96,7 +114,7 @@ class AuthMiddleware(AbstractAuthenticationMiddleware):
                 token,
                 public_key,
                 algorithms=[ALGORITHM],
-                audience=settings.auth_audience,
+                audience=AUDIENCES,
                 issuer=ISSUERS,
                 leeway=self._leeway,
                 options={"require": ["exp", "iat", "sub"]},
@@ -108,6 +126,7 @@ class AuthMiddleware(AbstractAuthenticationMiddleware):
         except InvalidTokenError as exception:
             raise NotAuthorizedException(f"Invalid token: {exception}")
 
+        dev_site_check(claims)
         return AuthenticationResult(user=claims["sub"], auth=claims)
 
     async def _refresh_in_background(self) -> None:
