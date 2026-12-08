@@ -34,16 +34,24 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..database import get_session
+from .. import lease_lanes
+from ..database import get_session, orchestration_session
 from ..object_reads import bytes_response, object_stream, read_object
 from ..settings import get_settings
 from ..stores import create_store_client
+from .leases import open_jobs
 
 settings = get_settings()
 BUCKET = "dev-reconstructions"
 
 
 s3_client = create_store_client()
+
+
+# A queued reconstruction also tells why it waits: queue_position (1 = the next job of its lane) and waiting_for.
+class ReconstructionQueueRead(ReconstructionRead):
+    queue_position: Optional[int] = Field(default=None, description="Place in the queue of its lane; 1 is next.")
+    waiting_for: Optional[str] = Field(default=None, description="Why a queued reconstruction waits, in words.")
 
 
 class ReconstructionCreateWithOptions(BaseModel):
@@ -152,13 +160,21 @@ async def get_reconstructions(
 
 
 @get("/{id:uuid}")
-async def get_reconstruction(session: AsyncSession, id: UUID) -> ReconstructionRead:
+async def get_reconstruction(session: AsyncSession, id: UUID) -> ReconstructionQueueRead:
     row = await session.get(Reconstruction, id)
 
     if not row:
         raise NotFoundException(f"Reconstruction with id {id} not found")
 
-    return reconstruction_to_dto(row)
+    read = ReconstructionQueueRead.model_validate(reconstruction_to_dto(row).model_dump())
+    if row.status != ReconstructionStatus.QUEUED:
+        return read
+    async with orchestration_session() as orchestration:
+        queued, running = await open_jobs(orchestration)
+    job = next((j for j in queued if j.id == row.id), None)
+    if job is None:
+        return read
+    return read.model_copy(update=lease_lanes.queue_info(job, queued, running, lease_lanes.STATE.small_active()))
 
 
 async def fetch_reconstruction_status(session: AsyncSession, id: UUID) -> ReconstructionStatus:

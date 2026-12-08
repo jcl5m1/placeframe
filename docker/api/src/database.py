@@ -24,6 +24,9 @@ if os.environ.get("CODEGEN"):
     def auth_session() -> AsyncSession:
         return AsyncSession()
 
+    def orchestration_session() -> AsyncSession:
+        return AsyncSession()
+
 else:
     settings = get_settings()
 
@@ -64,6 +67,11 @@ else:
     # auth.device_* of database/51_devices.sql).
     def auth_session() -> AsyncSession:
         return AuthSessionLocal()
+
+    # A session of the orchestration role (all tenants), for the queue position of a queued reconstruction: the jobs
+    # ahead of it and the builds that hold the workers belong to any tenant. Only counts and progress leave it.
+    def orchestration_session() -> AsyncSession:
+        return OrchestrationSessionLocal()
 
     async def get_session(request: Request[str, dict[str, Any], Any]) -> AsyncGenerator[AsyncSession]:
         claims = request.auth

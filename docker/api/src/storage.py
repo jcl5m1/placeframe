@@ -23,6 +23,12 @@ class Storage:
     def get_object(self, bucket: str, key: str):
         return self._s3.get_object(Bucket=bucket, Key=key)
 
+    def object_size(self, bucket: str, key: str) -> int | None:
+        try:
+            return int(self._s3.head_object(Bucket=bucket, Key=key)["ContentLength"])
+        except Exception:
+            return None
+
 
 @lru_cache(maxsize=1)
 def _build_storage() -> Storage:
