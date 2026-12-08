@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import lease_lanes
+from .. import queue_info
 from ..database import get_session, orchestration_session
 from ..object_reads import bytes_response, object_stream, read_object
 from ..settings import get_settings
@@ -48,9 +48,9 @@ BUCKET = "dev-reconstructions"
 s3_client = create_store_client()
 
 
-# A queued reconstruction also tells why it waits: queue_position (1 = the next job of its lane) and waiting_for.
+# A queued reconstruction also tells why it waits: queue_position (1 = the next job of the queue) and waiting_for.
 class ReconstructionQueueRead(ReconstructionRead):
-    queue_position: Optional[int] = Field(default=None, description="Place in the queue of its lane; 1 is next.")
+    queue_position: Optional[int] = Field(default=None, description="Place in the queue; 1 is next.")
     waiting_for: Optional[str] = Field(default=None, description="Why a queued reconstruction waits, in words.")
 
 
@@ -174,7 +174,7 @@ async def get_reconstruction(session: AsyncSession, id: UUID) -> ReconstructionQ
     job = next((j for j in queued if j.id == row.id), None)
     if job is None:
         return read
-    return read.model_copy(update=lease_lanes.queue_info(job, queued, running, lease_lanes.STATE.small_active()))
+    return read.model_copy(update=queue_info.queue_info(job, queued, running))
 
 
 async def fetch_reconstruction_status(session: AsyncSession, id: UUID) -> ReconstructionStatus:

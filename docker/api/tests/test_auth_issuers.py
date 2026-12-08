@@ -122,3 +122,84 @@ def test_issuer_prefix_or_substring_fails(middleware: Any):
 def test_audience_still_checked_for_old_issuer(middleware: Any):
     with pytest.raises(NotAuthorizedException):
         _authenticate(middleware, _token(OLD, aud="other-client"))
+
+
+# Accepted audiences (AUTH_EXTRA_AUDIENCES) and the dev site's admin check (PF_SITE=dev, #682).
+def _settings_env(**env: str):
+    settings_module = importlib.import_module("src.settings")
+    full = _ENV | env
+    old = {k: os.environ.get(k) for k in full}
+    os.environ.update(full)
+    try:
+        return settings_module.Settings.model_validate({})
+    finally:
+        for k, v in old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def test_accepted_audiences_default_is_the_one_audience():
+    assert _settings_env(AUTH_EXTRA_AUDIENCES="").accepted_audiences() == [AUDIENCE]
+
+
+def test_accepted_audiences_list():
+    s = _settings_env(AUTH_EXTRA_AUDIENCES=" placeframe-api-dev ,placeframe-api,,")
+    assert s.accepted_audiences() == [AUDIENCE, "placeframe-api-dev"]
+
+
+def test_site_default_prod_and_bad_value_refused():
+    assert not _settings_env().is_dev_site()
+    assert _settings_env(PF_SITE="dev").is_dev_site()
+    with pytest.raises(ValueError, match="PF_SITE"):
+        _settings_env(PF_SITE="staging")
+
+
+def test_other_audience_fails_without_extra(middleware: Any):
+    with pytest.raises(NotAuthorizedException):
+        _authenticate(middleware, _token(NEW, aud="placeframe-api-dev"))
+
+
+def test_extra_audience_passes(middleware: Any, monkeypatch: pytest.MonkeyPatch):
+    auth = importlib.import_module("src.auth")
+    monkeypatch.setattr(auth, "AUDIENCES", [AUDIENCE, "placeframe-api-dev"])
+    assert _authenticate(middleware, _token(NEW, aud="placeframe-api-dev")).user == "user-1"
+    assert _authenticate(middleware, _token(NEW, aud=["account", "placeframe-api-dev"])).user == "user-1"
+    with pytest.raises(NotAuthorizedException):
+        _authenticate(middleware, _token(NEW, aud="other-client"))
+
+
+def test_prod_site_needs_no_admin_role(middleware: Any):
+    assert _authenticate(middleware, _token(NEW, realm_access={"roles": ["user"]})).user == "user-1"
+
+
+def test_dev_site_admins_and_agents_only(middleware: Any, monkeypatch: pytest.MonkeyPatch):
+    from litestar.exceptions import PermissionDeniedException
+
+    auth = importlib.import_module("src.auth")
+    monkeypatch.setattr(auth, "settings", _settings_env(PF_SITE="dev"))
+    admin = _token(NEW, realm_access={"roles": ["placeframe-admin", "user"]}, azp="placeframe-web-dev")
+    assert _authenticate(middleware, admin).user == "user-1"
+    assert _authenticate(middleware, _token(NEW, azp="placeframe-agents")).user == "user-1"
+    for token in (
+        _token(NEW, realm_access={"roles": ["user"]}, azp="placeframe-web-dev"),
+        _token(NEW),
+        _token(NEW, azp="placeframe-web", realm_access={"roles": ["placeframe-developer"]}),
+    ):
+        with pytest.raises(PermissionDeniedException, match="admins only"):
+            _authenticate(middleware, token)
+
+
+def test_dev_site_refuses_device_tokens(middleware: Any, monkeypatch: pytest.MonkeyPatch):
+    from litestar.exceptions import PermissionDeniedException
+
+    auth = importlib.import_module("src.auth")
+    monkeypatch.setattr(auth, "settings", _settings_env(PF_SITE="dev"))
+
+    def always(_t: str) -> bool:
+        return True
+
+    monkeypatch.setattr(auth, "is_device_token", always)
+    with pytest.raises(PermissionDeniedException, match="device"):
+        _authenticate(middleware, _token(NEW))

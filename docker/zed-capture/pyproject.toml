@@ -16,7 +16,7 @@ dependencies = [
     "uvicorn>=0.35.0",
     "litestar>=2.19.0",
     "numpy>=2.4.0",
-    "pillow>=12.1.0",
+    "pillow>=13.0.0",
     "pydantic>=2.0.0",
     "python-json-logger>=3.2.0",
 ]

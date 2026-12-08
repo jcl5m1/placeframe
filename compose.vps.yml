@@ -67,6 +67,9 @@ services:
     depends_on: !override
       postgres:
         condition: service_healthy
+    # The repo copy of the entrypoint (./ is mounted at /app): the image's copy writes the owner password to the
+    # container log (#765).
+    entrypoint: ["bash", "/app/docker/database-migrator/entrypoint.sh"]
 
   keycloak:
     restart: unless-stopped

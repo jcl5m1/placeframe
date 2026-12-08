@@ -1,4 +1,4 @@
-"""Task #446: the "auto" mapper mode, and a capture's request for a mapper (mapper_request.json)."""
+"""Tasks #446, #747: the "auto" mapper mode follows the pose prior rule; a capture's request (mapper_request.json)."""
 
 from __future__ import annotations
 
@@ -7,21 +7,43 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from reconstructor.colmap import MAPPER_REQUEST_FILE, _requested_mode, auto_mode
+from core.reconstruction_options import ReconstructionOptions
+from reconstructor import pose_prior_rule
+from reconstructor.colmap import MAPPER_REQUEST_FILE, _requested_mode, auto_mode, pose_prior_decision
+from reconstructor.options_builder import OptionsBuilder
+
+
+def _decision(options: dict, manifest: dict | None = None, rigs: int = 1) -> pose_prior_rule.Decision:
+    with tempfile.TemporaryDirectory() as d:
+        if manifest is not None:
+            (Path(d) / "manifest.json").write_text(json.dumps(manifest))
+        return pose_prior_decision(OptionsBuilder(ReconstructionOptions(**options)), Path(d), rigs)
 
 
 class AutoModeTest(unittest.TestCase):
-    def test_rules_without_request(self) -> None:
-        self.assertEqual(auto_mode(2, True, 1.0), "prior_poses")  # a merge
-        self.assertEqual(auto_mode(1, True, 0.5), "prior_poses")  # a tight trusted prior
-        self.assertEqual(auto_mode(1, True, 1.0), "incremental")  # one recording, VIO priors
-        self.assertEqual(auto_mode(1, False, None), "incremental")
+    def test_device_6dof_poses(self) -> None:
+        # The phone app: ARCore poses in the manifest, no prior options in the request.
+        d = _decision({}, {"pose_source": "ARCore", "rigs": []})
+        self.assertEqual(auto_mode(d), "prior_poses")
+        self.assertEqual(d.sigma_m, 2.0)
+        # An older app version without pose_source and with its toggle off ({}): a Placeframe capture has poses.
+        self.assertEqual(auto_mode(_decision({}, {"rigs": []})), "prior_poses")
+        self.assertEqual(auto_mode(_decision({"use_prior_position": True, "pose_prior_position_sigma_m": 2.0})),
+                         "prior_poses")
 
-    def test_request(self) -> None:
-        self.assertEqual(auto_mode(1, True, 1.0, "prior_poses"), "prior_poses")
-        self.assertEqual(auto_mode(1, False, 1.0, "prior_poses"), "incremental")  # no priors: nothing to start from
-        self.assertEqual(auto_mode(2, True, 1.0, "incremental"), "prior_poses")  # a merge stays prior_poses
-        self.assertEqual(auto_mode(1, True, 1.0, "incremental"), "incremental")
+    def test_openvio_poses_any_sigma(self) -> None:
+        # Before #747 a sigma above 0.5 m (OpenVIO 1.0 m) fell back to incremental.
+        d = _decision({"use_prior_position": True, "pose_prior_position_sigma_m": 1.0})
+        self.assertEqual(auto_mode(d), "prior_poses")
+        self.assertEqual(d.sigma_m, 1.0)
+
+    def test_no_poses(self) -> None:
+        d = _decision({"use_prior_position": False})
+        self.assertEqual(auto_mode(d), "incremental")
+        self.assertFalse(d.use_prior_position)
+
+    def test_merge(self) -> None:
+        self.assertEqual(auto_mode(_decision({"use_prior_position": False}, rigs=2)), "prior_poses")
 
 
 class RequestedModeTest(unittest.TestCase):

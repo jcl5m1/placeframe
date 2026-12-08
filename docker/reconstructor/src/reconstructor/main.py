@@ -28,9 +28,6 @@ TOKEN_REFRESH_INTERVAL_SECONDS = 30.0
 # several GB from every reconstruction (8 GB after a 7,242-image build), so a later large build started short of
 # memory, swapped for an hour and was killed. Set RECONSTRUCTOR_RECYCLE_AFTER_JOB=0 to keep one process.
 RECYCLE_AFTER_JOB = os.environ.get("RECONSTRUCTOR_RECYCLE_AFTER_JOB", "1") == "1"
-# RECONSTRUCTOR_LANE=small: a small-job worker; the API leases it only small captures, and the other workers leave
-# small captures to it while it polls.
-LANE_HEADERS = {"X-Placeframe-Lane": lane} if (lane := os.environ.get("RECONSTRUCTOR_LANE", "")) else None
 
 settings = get_settings()
 
@@ -55,7 +52,7 @@ async def worker_loop() -> bool:
                 cast(dict[Any, Any], api_client.default_headers)["Authorization"] = f"Bearer {token}"
 
                 try:
-                    lease = await api.request_lease(_headers=LANE_HEADERS)
+                    lease = await api.request_lease()
                 except ApiException as e:
                     status = cast(int | None, e.status)
                     if status == 404:

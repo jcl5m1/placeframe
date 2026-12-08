@@ -81,6 +81,9 @@ class CaptureSession {
     await File('${dir.path}/manifest.json').writeAsString(jsonEncode({
       'axis_convention': 'OPENCV',
       'device': device.toJson(), // make, model and OS version only (no ids): for the map's capture device list
+      // The frames' 6-DoF poses come from the AR session: the reconstructor's pose prior rule (task #747) uses them
+      // as the prior (pose_prior_rule.py: a source with its own 6-DoF poses, no OpenVIO).
+      'pose_source': Platform.isIOS ? 'ARKit' : 'ARCore',
       'capture_interval_seconds': intervalSeconds,
       'rigs': [
         {

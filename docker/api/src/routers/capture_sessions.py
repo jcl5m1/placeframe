@@ -1,6 +1,7 @@
 import csv
 import io
 import tarfile
+from pathlib import PurePosixPath
 from typing import IO, Annotated, Any, BinaryIO, cast
 from uuid import UUID
 
@@ -29,7 +30,13 @@ from litestar.enums import RequestEncodingType
 from litestar.exceptions import HTTPException, InternalServerException, NotFoundException
 from litestar.params import Body, Parameter
 from litestar.response import Stream
-from litestar.status_codes import HTTP_409_CONFLICT, HTTP_422_UNPROCESSABLE_ENTITY, HTTP_504_GATEWAY_TIMEOUT
+from litestar.status_codes import (
+    HTTP_409_CONFLICT,
+    HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+    HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+    HTTP_422_UNPROCESSABLE_ENTITY,
+    HTTP_504_GATEWAY_TIMEOUT,
+)
 from pydantic import AwareDatetime, BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,6 +48,31 @@ from ..storage import get_storage
 
 BUCKET = "dev-captures"
 MIN_TEMPORAL_COVERAGE = 0.5
+# A capture tar comes from any signed-in user, and the reconstructor unpacks it to disk. The largest capture so far is
+# 2.4 GB with 19,974 images. Larger counts or sizes are refused while the tar is read. Only a plain (uncompressed) tar
+# is accepted (#697, user decision 12-08): a small compressed upload cannot unpack to a huge size, and the API never
+# decompresses an upload. All clients (the phone app's TarFileEncoder, the converters) send plain tars.
+MAX_CAPTURE_MEMBERS = 200_000
+MAX_CAPTURE_BYTES = 32 * 1024**3
+MAX_SMALL_MEMBER_BYTES = 64 * 1024**2  # manifest.json and rig0/frames.csv are read into memory
+# The first bytes of the compressed formats that tarfile (and other tools) can open. They are refused before any read.
+COMPRESSED_MAGIC = {
+    b"\x1f\x8b": "gzip",
+    b"\xfd7zXZ\x00": "xz",
+    b"\x28\xb5\x2f\xfd": "zstd",
+    b"\x04\x22\x4d\x18": "lz4",
+    b"\x1f\x9d": "compress (.Z)",
+    **{b"BZh" + bytes([level]): "bzip2" for level in b"123456789"},
+}
+PLAIN_TAR_REQUIRED = "compressed tar not accepted; send a plain .tar"
+
+
+def _refuse_compressed(head: bytes) -> None:
+    for magic, kind in COMPRESSED_MAGIC.items():
+        if head.startswith(magic):
+            raise HTTPException(
+                status_code=HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=f"{PLAIN_TAR_REQUIRED} (this file is {kind})"
+            )
 
 
 def _validate_temporal_coverage(tf: tarfile.TarFile, capture_interval_seconds: float) -> None:
@@ -51,6 +83,8 @@ def _validate_temporal_coverage(tf: tarfile.TarFile, capture_interval_seconds: f
         return
     if frames_file is None:
         return
+    if frames_member.size > MAX_SMALL_MEMBER_BYTES:
+        raise HTTPException(status_code=HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="rig0/frames.csv is too large")
 
     reader = csv.reader(io.TextIOWrapper(frames_file, encoding="utf-8"))
     next(reader, None)
@@ -277,7 +311,10 @@ async def update_capture_sessions(
 def _validate_capture_session_tar(fileobj: IO[bytes], name: str | None = None, roles: list[str] | None = None) -> None:
     try:
         fileobj.seek(0)
-        with tarfile.open(fileobj=fileobj, mode="r:*") as tf:
+        _refuse_compressed(fileobj.read(8))
+        fileobj.seek(0)
+        with tarfile.open(fileobj=fileobj, mode="r:") as tf:
+            _refuse_unsafe_members(tf)
             try:
                 member = tf.getmember("manifest.json")
             except KeyError:
@@ -290,6 +327,8 @@ def _validate_capture_session_tar(fileobj: IO[bytes], name: str | None = None, r
                 raise HTTPException(
                     status_code=HTTP_422_UNPROCESSABLE_ENTITY, detail="manifest.json is not a regular file"
                 )
+            if member.size > MAX_SMALL_MEMBER_BYTES:
+                raise HTTPException(status_code=HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="manifest.json is too large")
 
             manifest_file = tf.extractfile(member)
             if manifest_file is None:
@@ -312,6 +351,36 @@ def _validate_capture_session_tar(fileobj: IO[bytes], name: str | None = None, r
         fileobj.seek(0)
     except tarfile.ReadError as e:
         raise HTTPException(status_code=HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Invalid tar file: {e}") from e
+
+
+# Regular files and folders only, with relative names and no "..": the reconstructor's "data" extraction filter
+# refuses the rest too, but only after the tar is stored and a build has started. Reading the members stops at the
+# first limit that is passed.
+def _refuse_unsafe_members(tf: tarfile.TarFile) -> None:
+    total = 0
+    for count, member in enumerate(tf, 1):
+        if count > MAX_CAPTURE_MEMBERS:
+            raise HTTPException(
+                status_code=HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"Capture session tar has more than {MAX_CAPTURE_MEMBERS} members",
+            )
+        path = PurePosixPath(member.name)
+        if not member.name or path.is_absolute() or ".." in path.parts or "\x00" in member.name:
+            raise HTTPException(
+                status_code=HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Capture session tar has an unsafe member name: {member.name[:100]!r}",
+            )
+        if not (member.isfile() or member.isdir()):
+            raise HTTPException(
+                status_code=HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Capture session tar member {member.name[:100]!r} is not a regular file or folder",
+            )
+        total += member.size
+        if total > MAX_CAPTURE_BYTES:
+            raise HTTPException(
+                status_code=HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"Capture session tar unpacks to more than {MAX_CAPTURE_BYTES // 1024**3} GB",
+            )
 
 
 # A capture recorded in a blocked area (its location.json) is refused with 451, before it is stored.
@@ -395,8 +464,8 @@ async def get_capture_session_image(session: AsyncSession, id: UUID, frame_times
 
 
 def _extract_member_bytes(capture_id: UUID, member_name: str) -> bytes:
-    # Stream-mode tar (`r|*`) avoids loading the full capture tar into memory; fit-calibration
-    # calls /images/{ts} ~100x per capture and tars run 500MB–2GB. We still read sequentially
+    # Stream-mode tar (`r|`: plain only, as the upload check, #697) avoids loading the full capture tar into memory;
+    # fit-calibration calls /images/{ts} ~100x per capture and tars run 500MB–2GB. We still read sequentially
     # to find the member, so worst case is one full pass per call. A future optimization could
     # store frames.csv + images as separate MinIO objects to make these endpoints O(1).
     try:
@@ -408,7 +477,7 @@ def _extract_member_bytes(capture_id: UUID, member_name: str) -> bytes:
         raise InternalServerException("Download failed") from e
 
     try:
-        with tarfile.open(fileobj=cast(BinaryIO, body), mode="r|*") as tf:
+        with tarfile.open(fileobj=cast(BinaryIO, body), mode="r|") as tf:
             for member in tf:
                 if member.name != member_name:
                     continue

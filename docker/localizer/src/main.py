@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import struct
 from asyncio import get_running_loop
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
@@ -391,6 +392,9 @@ def check_query_image(image: bytes) -> None:
 
     if len(image) > QUERY_MAX_BYTES:
         raise refuse(HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"larger than {QUERY_MAX_BYTES >> 20} MB")
+    png_problem = _png_header_problem(image)
+    if png_problem is not None:
+        raise refuse(*png_problem)
     try:
         with PILImage.open(BytesIO(image), formats=sorted(QUERY_FORMATS)) as img:  # reads the header only
             w, h = img.size
@@ -402,6 +406,25 @@ def check_query_image(image: bytes) -> None:
             HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             f"{w} x {h} is larger than {QUERY_MAX_SIDE} pixels a side or {QUERY_MAX_PIXELS // 10**6} MP",
         )
+
+
+# A PNG's size and animation from its chunks, before Pillow opens it: Pillow before 13.0 allocated an animated PNG's
+# whole canvas in open() (126 bytes could cost 2 GB), ahead of its own size check. Phones send still pictures.
+def _png_header_problem(image: bytes) -> tuple[int, str] | None:
+    if image[:8] != b"\x89PNG\r\n\x1a\n" or image[12:16] != b"IHDR" or len(image) < 24:
+        return None
+    width, height = struct.unpack(">II", image[16:24])
+    if max(width, height) > QUERY_MAX_SIDE or width * height > QUERY_MAX_PIXELS:
+        return HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"{width} x {height} is larger than the query image limit"
+    position = 8
+    while position + 8 <= len(image):
+        length, kind = struct.unpack(">I4s", image[position : position + 8])
+        if kind == b"acTL":
+            return HTTP_415_UNSUPPORTED_MEDIA_TYPE, "animated PNG"
+        if kind == b"IDAT":
+            return None
+        position += 12 + length
+    return None
 
 
 # The query as a pinhole image (rectify.py): 400 when the image does not fit the camera's calibration.

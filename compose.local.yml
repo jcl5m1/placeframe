@@ -140,6 +140,9 @@ services:
       #  merge_new.py — merge only the new recording into a fixed map (task #269; colmap.py and run_reconstruction.py
       #              import it, so it must be mounted with them). Chosen per job by reuse.json "mapper_mode".
       - ./docker/reconstructor/src/reconstructor/merge_new.py:/opt/uv/venv/lib/python3.13/site-packages/reconstructor/merge_new.py:ro
+      #  pose_prior_rule.py — the pose prior rule (task #747): every capture with 6-DoF or OpenVIO poses gets a prior and
+      #              the prior-pose mapper (colmap.py imports it). Generated from placeframe-insta360 pose_prior_rule.py.
+      - ./docker/reconstructor/src/reconstructor/pose_prior_rule.py:/opt/uv/venv/lib/python3.13/site-packages/reconstructor/pose_prior_rule.py:ro
       # core: progress output limited to every 5% (encoding, LightGlue matching).
       - ./packages/python/core/src/core/opq.py:/opt/uv/venv/lib/python3.13/site-packages/core/opq.py:ro
       - ./packages/python/core/src/core/lightglue.py:/opt/uv/venv/lib/python3.13/site-packages/core/lightglue.py:ro
@@ -168,9 +171,9 @@ services:
       # as many inliers). On 2,040 Union Station 360 views (two maps): wrong poses on the map 134 -> 49 and 10% of
       # the right poses lost (they fit two places); queries from places not on the map accepted 9.2% -> 5.2%.
       # Lakehouse phone frames, 7-Scenes, phone_walk: 1-4% of the fixes lost. "strict": see pose_gate.py.
-      # 12-05 (placeframe@, with #530): "default" until the user chooses; the #530 watch then shows the 2-process change
-      # alone. The #468 code and pose_signals.py are deployed; "tight" turns its gate on.
-      LOCALIZER_POSE_GATE: "default"
+      # 12-07 (#468): the user chose "tight". Rollback: set "default" and recreate localizer-cuda
+      # (ops/compose_same.sh up -d --no-deps localizer-cuda).
+      LOCALIZER_POSE_GATE: "tight"
       # Loaded maps per process (map_cache.py, task #295): least recently used maps are dropped above this, and a map
       # unused for LOCALIZER_MAP_IDLE_H (default 6) hours. Measured: 0.3-0.9 GiB for the 5,000-10,000-image maps of the
       # recordings, 1.4 GiB for the 20,000-image lakehouse, 0.4-0.55 GiB for an 8,000-image tile. 2 GiB holds the two
