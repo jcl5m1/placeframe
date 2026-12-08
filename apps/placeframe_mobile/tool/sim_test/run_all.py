@@ -1406,6 +1406,13 @@ def t_upload_queue(rn: Runner):
     def row(name: str) -> dict:
         return next((r for r in queue_rows(rn.out / "upload_queue_db") if r["name"] == name), {})
 
+    def waiting_row(name: str, timeout: float = 30) -> dict:
+        """The row after it left the state 'uploading' (or after [timeout]). The upload connection can end some
+        seconds before Android stops the upload job for the lost network; only then the app marks the row as waiting
+        (run of 12-08 on msi-gt72s: the last piece at the command, the job stop 8 s later, the row read at that time)."""
+        wait_for(lambda: row(name).get("state") != "uploading", timeout)
+        return row(name)
+
     def stopped_at(name: str, quiet: float = 8, timeout: float = 45) -> tuple[int, int, float]:
         """Waits until the server's offset of the upload did not change for [quiet] seconds. Returns the offset at the
         start and at the end of the quiet time (equal when the upload stopped; not equal after [timeout]) and the
@@ -1521,7 +1528,7 @@ def t_upload_queue(rn: Runner):
     wait_for(lambda: upload("VID_sim_3.insv").get("offset", 0) >= 16 * mb, 90)
     adb("shell", "cmd", "connectivity", "airplane-mode", "enable")
     off_a, off_b, cut3 = stopped_at("VID_sim_3.insv")
-    r3 = row("VID_sim_3.insv")
+    r3 = waiting_row("VID_sim_3.insv")
     adb("shell", "cmd", "connectivity", "airplane-mode", "disable")
     done3 = wait_for(lambda: upload("VID_sim_3.insv").get("complete"), 300, 2)
     u3 = upload("VID_sim_3.insv")
@@ -1546,7 +1553,7 @@ def t_upload_queue(rn: Runner):
     wait_for(lambda: upload("VID_sim_4.insv").get("offset", 0) >= 16 * mb, 90)
     metered = set_wifi(False)
     off_a, off_b, _ = stopped_at("VID_sim_4.insv")
-    r4 = row("VID_sim_4.insv")
+    r4 = waiting_row("VID_sim_4.insv")
     job = adb("shell", "dumpsys", "jobscheduler", PACKAGE)
     (rn.out / "upload_queue_jobscheduler_mobile_data.txt").write_text(job)
     checks.append(("Wi-Fi goes away in the middle of an upload (mobile data only): the row waits for Wi-Fi, with no retry count",
