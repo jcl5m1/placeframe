@@ -295,7 +295,8 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
 - **Import from camera** (work item #514, part 3 of the Insta360 import): the screens and the copy from a camera
   to the phone. This version has a fake camera only; the cable source (#515) and the Insta360 SDK source (#516)
   are new implementations of one interface.
-  - **Open**: the button **Import from camera** on the Capture tab, or the voice command "import from camera".
+  - **Open**: the button **Import from camera** on the Capture tab, or the voice command "import from camera"
+    (both off in phone builds until the cable transfer works, #719: `PF_CAMERA_IMPORT`).
     The voice command "import status" opens the list of Settings > Uploads.
   - **Connect**: the app says "Turn the camera on and keep it near the phone. Searching for the camera.", then
     "Found: X5. Connecting.", then "Connected to the X5. Battery 80 percent. 5 recordings, 3 are new. 3 selected,
@@ -446,9 +447,29 @@ Unlike `apps/CaptureTool` (Unity, which captures with the ZED box), it needs onl
   - **Emulator tests.** Builds with `PF_SIM` leave the confirmations out; `--dart-define=PF_SIM_CONSENT=true` keeps
     them in.
   - **Tests**: `test/consent_test.dart`, `test/consent_import_test.dart`.
-- **Capture**: record frames + AR poses + the best GPS fix while walking, then upload (`POST /capture_sessions`),
-  build (`POST /reconstructions`), follow the build status and create a map when it succeeds. The capture includes
-  `location.json`, so Placeframe places the new map on the globe and **Nearby** finds it.
+- **Capture** (#718, #719, #721, #728): record frames + AR poses + the best GPS fix while walking. The capture
+  includes `location.json`. After **Stop recording** the upload starts by itself (daily upload consent, Wi-Fi only)
+  through the same pipeline as the web upload page: `POST {mapper}/uploads` (`source: phone`, `store: r2`,
+  `map_id: gps`, the tar's SHA-256, the notes as `location_note`), then pieces of 8 MiB to `r2.url` with
+  `X-Upload-Grant` (`lib/capture_upload.dart`). The server checks the tar, merges it into the user's nearest map
+  (500 m) or makes a new map, publishes it and serves it for localization. There is no map choice, no AR priors
+  switch (the server always uses them) and no Create map step.
+  - **Two bars** on each capture: upload (MB sent, speed, time left; paused; checking) and processing (stages done
+    and the build counter, "Waiting to start: <waiting_for>" or the queue position, failed, "Map ready" with
+    **Open map**). The tab asks `GET {mapper}/uploads?ids=...` every second while it is shown and the app is in
+    the foreground (`StatusPoller` in `lib/capture_status.dart`); there is no refresh button.
+  - **Safe to delete**: only when the status says `job_state: succeeded` and `served.edge: true`; saved in the
+    capture's JSON. The checkbox **Auto-delete after the map is served** (off by default, app settings) deletes
+    the capture's files then, and says so on the screen.
+  - **Notes**: an optional field before recording, and **Notes…** on each capture (also later); sent with the
+    upload, or with `POST {mapper}/uploads/{id}/info` after it.
+  - An interrupted upload starts again by itself (the same start body resumes at the server's offset).
+  - The live top-down view zooms to the box of 90 % of the points (5th to 95th percentile per axis), so a few far
+    points do not zoom it out; zoom changes are smoothed (time constant 0.8 s).
+  - **Import from camera** is hidden until the cable transfer works (#719); the emulator tests build with
+    `--dart-define=PF_CAMERA_IMPORT=true`.
+  - Captures uploaded by an older app version (`/capture_sessions`) show their last status only.
+  - **Tests**: `test/capture_status_test.dart`, `test/capture_upload_test.dart`.
 
 ## Layout
 
