@@ -78,3 +78,39 @@ def test_minio_down_outputs_in_r2(tmp_path: Path):
 def test_r2_down_write_fails():
     with pytest.raises(EndpointConnectionError):
         R2FirstStore(Store(down=True), Store(), BUCKETS).put_object(Bucket="dev-reconstructions", Key="r/x", Body=b"")
+
+
+class CopyStore(Store):
+    def copy(self, source: dict[str, str], bucket: str, key: str) -> None:
+        self.check("copy", bucket, key)
+        if (source["Bucket"], source["Key"]) not in self.objects:
+            raise ClientError({"Error": {"Code": "404"}}, "HeadObject")
+        self.objects[(bucket, key)] = self.objects[(source["Bucket"], source["Key"])]
+
+
+def test_copy_in_r2_then_minio():
+    r2 = CopyStore({("pf-maps", "a/checkpoints/features.npz"): b"f"})
+    minio = CopyStore({("dev-reconstructions", "a/checkpoints/features.npz"): b"f"})
+    store = R2FirstStore(r2, minio, BUCKETS)
+    store.copy({"Bucket": "dev-reconstructions", "Key": "a/checkpoints/features.npz"}, "dev-reconstructions",
+               "b/checkpoints/features.npz")
+    assert r2.objects[("pf-maps", "b/checkpoints/features.npz")] == b"f"
+    assert minio.objects[("dev-reconstructions", "b/checkpoints/features.npz")] == b"f"
+
+
+def test_copy_missing_in_r2_raises_and_minio_mirror_error_is_logged():
+    r2, minio = CopyStore(), CopyStore()
+    store = R2FirstStore(r2, minio, BUCKETS)
+    with pytest.raises(ClientError):
+        store.copy({"Bucket": "dev-reconstructions", "Key": "a/x"}, "dev-reconstructions", "b/x")
+    r2.objects[("pf-maps", "a/x")] = b"x"
+    store.copy({"Bucket": "dev-reconstructions", "Key": "a/x"}, "dev-reconstructions", "b/x")
+    assert ("pf-maps", "b/x") in r2.objects
+    assert ("dev-reconstructions", "b/x") not in minio.objects
+
+
+def test_copy_minio_only():
+    minio = CopyStore({("dev-reconstructions", "a/x"): b"x"})
+    R2FirstStore(CopyStore(), minio, {}).copy({"Bucket": "dev-reconstructions", "Key": "a/x"}, "dev-reconstructions",
+                                              "b/x")
+    assert minio.objects[("dev-reconstructions", "b/x")] == b"x"

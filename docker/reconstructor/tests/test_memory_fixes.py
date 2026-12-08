@@ -104,6 +104,18 @@ class BytesStorage:
         return {"Body": io.BytesIO(self.objects[Key])}
 
 
+class CopyStorage(FileStorage):
+    def __init__(self, root: Path) -> None:
+        super().__init__(root)
+        self.copied: list[str] = []
+
+    def copy(self, CopySource, Bucket, Key):  # noqa: N803
+        target = self.root / Key
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((self.root / CopySource["Key"]).read_bytes())
+        self.copied.append(Key)
+
+
 class Checkpoints(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -159,6 +171,42 @@ class Checkpoints(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 checkpoints.save_matches(storage, "b", "r1", self.matches)
         self.assertEqual(list(checkpoints.LOCAL_DIR.iterdir()), [])
+
+    def test_copy_takes_the_base_checkpoint(self):
+        storage = CopyStorage(Path(self.tmp.name) / "s3")
+        checkpoints.save_features(storage, "b", "base", self.keypoints, self.descriptors, self.globals, self.sizes)
+        self.assertTrue(checkpoints.copy_checkpoint(storage, "b", "base", "r2", "features"))
+        self.assertEqual(storage.copied, ["r2/checkpoints/features.npz"])
+        features = checkpoints.load_features(storage, "b", "r2", names=set(self.names[:3]))
+        self.assertIsNotNone(features)
+        np.testing.assert_array_equal(features[0][self.names[0]], self.keypoints[self.names[0]])
+
+    def test_copy_without_client_support_or_base(self):
+        self.assertFalse(checkpoints.copy_checkpoint(FileStorage(Path(self.tmp.name) / "s3"), "b", "base", "r2",
+                                                     "features"))
+        storage = mock.Mock(spec=["copy"])
+        storage.copy.side_effect = RuntimeError("NoSuchKey")
+        self.assertFalse(checkpoints.copy_checkpoint(storage, "b", "base", "r2", "matches"))
+
+    def test_off_copies_nothing(self):
+        storage = mock.Mock(spec=["copy"])
+        with mock.patch.object(checkpoints, "ENABLED", False), mock.patch.object(checkpoints, "KEEP", False):
+            self.assertTrue(checkpoints.copy_checkpoint(storage, "b", "base", "r2", "features"))
+        storage.copy.assert_not_called()
+
+    def test_reused_matches_whole_base(self):
+        storage = FileStorage(Path(self.tmp.name) / "s3")
+        checkpoints.save_matches(storage, "b", "base", self.matches)
+        pairs = list(self.matches)
+        reused, whole = rr._reused_matches(storage, "b", "base", pairs)
+        self.assertEqual((set(reused), whole), (set(pairs), True))
+        reused, whole = rr._reused_matches(storage, "b", "base", pairs[:-1])  # base has one more
+        self.assertEqual((len(reused), whole), (len(pairs) - 1, False))
+        flipped = [(b, a) for a, b in pairs]  # same pairs, other order of images: the arrays are swapped
+        reused, whole = rr._reused_matches(storage, "b", "base", flipped)
+        self.assertEqual((len(reused), whole), (len(pairs), False))
+        self.assertEqual(rr._reused_matches(storage, "b", None, pairs), ({}, False))
+        self.assertEqual(rr._reused_matches(storage, "b", "none", pairs), ({}, False))
 
 
 class Unpack(unittest.TestCase):

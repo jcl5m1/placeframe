@@ -90,6 +90,26 @@ def save_matches(
     _put(s3_client, bucket, reconstruction_id, "matches", arrays)
 
 
+# A build whose features (or matches) all came unchanged from another build's checkpoint takes that checkpoint as its
+# own by a copy inside the object store instead of writing and uploading the same arrays again (a 16,422-image build:
+# 21 min for 5.2 GB of features, 7 min for 1.55 GB of matches). boto3's managed copy does it in parts, so no part is
+# over R2's 5 GB limit. False: the client has no copy (the fleet worker's storage) or the copy failed; the caller then
+# writes the checkpoint itself.
+def copy_checkpoint(s3_client: Any, bucket: str, base_id: object, reconstruction_id: object, name: str) -> bool:
+    if not (ENABLED or KEEP):
+        return True
+    if not hasattr(s3_client, "copy"):
+        return False
+    source = {"Bucket": bucket, "Key": f"{base_id}/{PREFIX}/{name}.npz"}
+    try:
+        s3_client.copy(source, bucket, f"{reconstruction_id}/{PREFIX}/{name}.npz")
+    except Exception as error:
+        print(f"[checkpoint] copy of the {name} checkpoint of {base_id} failed ({error!r:.200}); writing it")
+        return False
+    print(f"[checkpoint] {name} checkpoint copied from {base_id} (all {name} of this build are its own, unchanged)")
+    return True
+
+
 # Task #269 (merge only the new recording): this build's checkpoint is the base map's checkpoint with the new images
 # (features) or the new pairs (matches) added, so that a later merge into the new map finds every image and pair. The
 # base map's members are copied from file to file, one at a time; only the new arrays are in memory.

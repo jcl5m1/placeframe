@@ -76,6 +76,15 @@ class R2FirstStore:
         self._r2.upload_file(filename, r2_bucket, key)
         self._mirror("upload_file", bucket, key, lambda: self._minio.upload_file(filename, bucket, key))
 
+    def copy(self, source: dict[str, str], bucket: str, key: str) -> None:
+        r2_bucket = self._buckets.get(bucket)
+        if not r2_bucket:
+            self._minio.copy(source, bucket, key)
+            return
+        r2_source = source | {"Bucket": self._buckets.get(source["Bucket"], source["Bucket"])}
+        self._r2.copy(r2_source, r2_bucket, key)
+        self._mirror("copy", bucket, key, lambda: self._minio.copy(source, bucket, key))
+
     def _mirror(self, method: str, bucket: str, key: str, call: Any) -> None:
         try:
             call()

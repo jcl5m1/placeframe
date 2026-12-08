@@ -211,6 +211,7 @@ def _run_reconstruction(
         keypoints, descriptors = KeypointsArrays(keypoints), DescriptorsArrays(descriptors)
     del loaded
     reuse_from = _reuse_base()
+    features_from_base = 0
     if not resumed and reuse_from is not None:
         # A merge into an existing map: the map's images are the same files, so their features are taken from the
         # base map's build; only the new recording's images are extracted.
@@ -221,6 +222,7 @@ def _run_reconstruction(
             for name in wanted & set(base[0]):
                 keypoints[name], descriptors[name] = base[0][name], base[1][name]
                 global_descriptors[name], sizes[name] = base[2][name], base[3][name]
+            features_from_base = len(keypoints)
             print(f"[reuse] features of {len(keypoints)}/{len(image_list)} images from {reuse_from}")
         del base  # also the base map's images that this build does not use
     if merge is not None:
@@ -293,15 +295,24 @@ def _run_reconstruction(
         )
     elif not resumed:
         memory.mark("features_checkpoint")
-        checkpoints.save_features(
-            s3_client,
-            settings.reconstructions_bucket,
-            reconstruction_id,
-            keypoints,
-            descriptors,
-            global_descriptors,
-            sizes,
-        )
+        # The base's checkpoint can hold more images than this build: every load names the images it wants, so the
+        # extra ones are never read.
+        unchanged = reuse_from is not None and features_from_base == len(image_list) and not renumbered
+        if not (
+            unchanged
+            and checkpoints.copy_checkpoint(
+                s3_client, settings.reconstructions_bucket, reuse_from, reconstruction_id, "features"
+            )
+        ):
+            checkpoints.save_features(
+                s3_client,
+                settings.reconstructions_bucket,
+                reconstruction_id,
+                keypoints,
+                descriptors,
+                global_descriptors,
+                sizes,
+            )
 
     # Update metrics
     metrics.metrics.average_keypoints_per_image = float(
@@ -331,10 +342,10 @@ def _run_reconstruction(
         match_indices = _renumber_matches(match_indices, renumbered)
     if match_indices is None:
         # A merge of only the new recording has no map-map pairs: nothing to reuse.
-        reused = _renumber_matches(
-            _reused_matches(s3_client, settings.reconstructions_bucket, None if merge else reuse_from, pairs),
-            renumbered,
+        reused, whole_base = _reused_matches(
+            s3_client, settings.reconstructions_bucket, None if merge else reuse_from, pairs
         )
+        reused = _renumber_matches(reused, renumbered)
         todo = [pair for pair in pairs if pair not in reused]
         match_indices = (
             local_feature_matcher(
@@ -357,7 +368,14 @@ def _run_reconstruction(
             checkpoints.extend_matches(
                 s3_client, settings.reconstructions_bucket, merge.base_id, reconstruction_id, match_indices
             )
-        else:
+        elif not (
+            whole_base
+            and not todo
+            and not renumbered
+            and checkpoints.copy_checkpoint(
+                s3_client, settings.reconstructions_bucket, reuse_from, reconstruction_id, "matches"
+            )
+        ):
             checkpoints.save_matches(s3_client, settings.reconstructions_bucket, reconstruction_id, match_indices)
     print(f"matching_features wall_time={perf_counter() - matching_t0:.2f}s pairs={len(pairs)}")
     # No later stage reads the local descriptors (the map keeps the PQ codes in features.h5).
@@ -565,15 +583,16 @@ def _reuse_base() -> str | None:
 
 
 # Matches of this build's pairs that the base map's build already computed (between two of the map's images, in
-# either order: indices are swapped for a reversed pair).
+# either order: indices are swapped for a reversed pair). The flag: the base's checkpoint holds exactly these pairs in
+# the same order of images, so it is this build's matches checkpoint as it is.
 def _reused_matches(
     s3_client: Any, bucket: str, base_id: str | None, pairs: list[tuple[str, str]]
-) -> dict[tuple[str, str], tuple[Any, Any]]:
+) -> tuple[dict[tuple[str, str], tuple[Any, Any]], bool]:
     if base_id is None:
-        return {}
+        return {}, False
     base = checkpoints.load_matches(s3_client, bucket, base_id, reuse=True)
     if base is None:
-        return {}
+        return {}, False
     reused: dict[tuple[str, str], tuple[Any, Any]] = {}
     for a, b in pairs:
         if (a, b) in base:
@@ -581,7 +600,8 @@ def _reused_matches(
         elif (b, a) in base:
             first, second = base[(b, a)]
             reused[(a, b)] = (second, first)
-    return reused
+    whole = len(base) == len(set(pairs)) and all(pair in base for pair in pairs)
+    return reused, whole
 
 
 def _compress(
