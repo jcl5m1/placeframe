@@ -12,7 +12,7 @@ import org.json.JSONObject
 // is the only owner of the queue state. Each state change is one transaction, so after a process kill the row's
 // state and byte counts tell where to continue.
 class TransferDb(context: Context, file: File = File(context.noBackupFilesDir, "transfer.db"), private val now: () -> Long = System::currentTimeMillis) :
-    SQLiteOpenHelper(context, file.path, null, 1) {
+    SQLiteOpenHelper(context, file.path, null, 2) {
 
     // Called after each committed change of a row (on the thread that made the change); id only for a removed row.
     @Volatile
@@ -27,16 +27,21 @@ class TransferDb(context: Context, file: File = File(context.noBackupFilesDir, "
             user TEXT NOT NULL, target_json TEXT NOT NULL, upload_id TEXT, uploaded_bytes INTEGER NOT NULL DEFAULT 0,
             job_id TEXT, job_state TEXT, job_text TEXT, state TEXT NOT NULL, error_code TEXT, error_text TEXT,
             retries INTEGER NOT NULL DEFAULT 0, next_try_ms INTEGER NOT NULL DEFAULT 0,
-            keep_copy INTEGER NOT NULL DEFAULT 0, created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL)""",
+            keep_copy INTEGER NOT NULL DEFAULT 0, created_ms INTEGER NOT NULL, updated_ms INTEGER NOT NULL,
+            server_json TEXT)""",
         )
         db.execSQL("CREATE INDEX transfer_state ON transfer (state)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    // Version 2 (#545): server_json, what GET /uploads said about the job.
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) db.execSQL("ALTER TABLE transfer ADD COLUMN server_json TEXT")
+    }
 
     // Adds a row. A recording that is in the queue already (same server, user, camera, name and size, and not
-    // cancelled or failed) is not added again: the id of that row comes back.
-    fun insert(r: Row): Long {
+    // cancelled or failed) is not added again: the id of that row comes back. [dedupe] false: a second upload of
+    // the same recording on purpose (to another user's map).
+    fun insert(r: Row, dedupe: Boolean = true): Long {
         val db = writableDatabase
         var id: Long
         db.beginTransaction()
@@ -46,7 +51,7 @@ class TransferDb(context: Context, file: File = File(context.noBackupFilesDir, "
                 "server=? AND user=? AND name=? AND size=? AND IFNULL(camera_serial,'')=? AND state NOT IN (?,?,?)",
                 arrayOf(r.server, r.user, r.name, r.size.toString(), r.cameraSerial ?: "", St.CANCELLED, St.FAILED, St.JOB_FAILED),
             )
-            if (dup != null) {
+            if (dedupe && dup != null) {
                 db.setTransactionSuccessful()
                 return dup.id
             }
@@ -106,6 +111,26 @@ class TransferDb(context: Context, file: File = File(context.noBackupFilesDir, "
         return n > 0
     }
 
+    // A new target for the row, in any state: the uploader reads it when it creates the upload.
+    fun setTarget(id: Long, t: Target): Boolean {
+        val v = ContentValues()
+        v.put("target_json", targetJson(t))
+        v.put("updated_ms", now())
+        val n = writableDatabase.update("transfer", v, "id=?", arrayOf(id.toString()))
+        if (n > 0) changed(id)
+        return n > 0
+    }
+
+    // What the server said about the row's job, in any state. Unchanged information is not written.
+    fun setServerInfo(id: Long, info: ServerInfo): Boolean {
+        if (get(id)?.serverInfo == info) return false
+        val v = ContentValues()
+        v.put("server_json", serverJson(info))
+        val n = writableDatabase.update("transfer", v, "id=?", arrayOf(id.toString()))
+        if (n > 0) changed(id)
+        return n > 0
+    }
+
     // Removes a row from the list. Only a row in a final state can go.
     fun remove(id: Long): Boolean {
         val n = writableDatabase.delete(
@@ -155,6 +180,7 @@ class TransferDb(context: Context, file: File = File(context.noBackupFilesDir, "
             v.put("error_text", text)
         }
         fun retries(n: Int) = v.put("retries", n)
+        fun serverInfo(i: ServerInfo) = v.put("server_json", serverJson(i))
         fun nextTryMs(t: Long) = v.put("next_try_ms", t)
     }
 
@@ -193,6 +219,7 @@ class TransferDb(context: Context, file: File = File(context.noBackupFilesDir, "
             put("keep_copy", if (r.keepCopy) 1 else 0)
             put("created_ms", r.createdMs)
             put("updated_ms", r.updatedMs)
+            put("server_json", serverJson(r.serverInfo))
         }
 
         fun targetJson(t: Target): String = JSONObject().apply {
@@ -202,12 +229,42 @@ class TransferDb(context: Context, file: File = File(context.noBackupFilesDir, "
             put("folder", t.folder)
             put("new_name", t.newName)
             put("replace", t.replace)
+            put("allow_shared", t.allowShared)
+            put("location_note", t.locationNote)
         }.toString()
 
         fun targetOf(json: String): Target {
             val j = JSONObject(json)
             fun text(k: String) = if (j.isNull(k)) null else j.optString(k)
-            return Target(text("map_id"), j.optBoolean("new_map"), text("group"), j.optString("folder"), j.optString("new_name"), j.optBoolean("replace"))
+            return Target(
+                text("map_id"), j.optBoolean("new_map"), text("group"), j.optString("folder"), j.optString("new_name"),
+                j.optBoolean("replace"), j.optBoolean("allow_shared"), j.optString("location_note"),
+            )
+        }
+
+        fun serverJson(i: ServerInfo): String = JSONObject().apply {
+            put("match_text", i.matchText ?: JSONObject.NULL)
+            put("match_gps", i.matchGps ?: JSONObject.NULL)
+            put("match_by", i.matchBy ?: JSONObject.NULL)
+            put("map_id", i.mapId ?: JSONObject.NULL)
+            put("map_name", i.mapName ?: JSONObject.NULL)
+            put("location_note", i.locationNote ?: JSONObject.NULL)
+            i.shared?.let {
+                put("shared", JSONObject().put("map_id", it.mapId).put("name", it.name ?: JSONObject.NULL)
+                    .put("owner", it.owner ?: JSONObject.NULL).put("distance_m", it.distanceM ?: JSONObject.NULL))
+            }
+        }.toString()
+
+        fun serverOf(json: String?): ServerInfo {
+            if (json.isNullOrEmpty()) return ServerInfo()
+            val j = JSONObject(json)
+            fun text(o: JSONObject, k: String) = if (o.isNull(k)) null else o.optString(k).ifEmpty { null }
+            val sh = j.optJSONObject("shared")
+            return ServerInfo(
+                text(j, "match_text"), text(j, "match_gps"), text(j, "match_by"), text(j, "map_id"), text(j, "map_name"),
+                text(j, "location_note"),
+                sh?.let { SharedCandidate(it.getString("map_id"), text(it, "name"), text(it, "owner"), if (it.isNull("distance_m")) null else it.optLong("distance_m")) },
+            )
         }
 
         private fun row(c: Cursor): Row {
@@ -222,6 +279,7 @@ class TransferDb(context: Context, file: File = File(context.noBackupFilesDir, "
                 jobState = s("job_state"), jobText = s("job_text"), state = s("state")!!, errorCode = s("error_code"),
                 errorText = s("error_text"), retries = l("retries").toInt(), nextTryMs = l("next_try_ms"),
                 keepCopy = l("keep_copy") != 0L, createdMs = l("created_ms"), updatedMs = l("updated_ms"),
+                serverInfo = serverOf(s("server_json")),
             )
         }
     }

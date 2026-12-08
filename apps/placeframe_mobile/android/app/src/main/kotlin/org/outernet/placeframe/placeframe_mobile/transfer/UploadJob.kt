@@ -24,9 +24,9 @@ import okhttp3.Dns
 import okhttp3.OkHttpClient
 
 // Schedules the upload job: a user-initiated data transfer job (Android 14). Android runs it when a network with
-// internet access is there that is not metered (or each network with internet access, when the user allowed
-// mobile data), also after an app restart and after a phone restart (the job is persisted: Android reads it at the
-// start of the phone and starts it when its network is there), and stops it when that network goes away.
+// internet access is there that is not metered (never mobile data, and never a metered Wi-Fi), also after an app
+// restart and after a phone restart (the job is persisted: Android reads it at the start of the phone and starts it
+// when its network is there), and stops it when that network goes away.
 //
 // The watchdog jobs. When the app's process ends in the middle of the upload job (Android stops the process for
 // memory, or the app has a failure), Android 14 makes the job ready again, but it does not always start it: the
@@ -98,7 +98,7 @@ object UploadScheduler {
     }
 
     private fun network(): NetworkRequest {
-        val need = NetworkRule.need(Transfers.allowMetered)
+        val need = NetworkRule.need
         return NetworkRequest.Builder().apply {
             if (need.internet) addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             if (need.validated) addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
@@ -109,7 +109,7 @@ object UploadScheduler {
     // True when the phone's network of now is one that the upload can use.
     private fun networkReady(context: Context): Boolean {
         val cm = context.getSystemService(ConnectivityManager::class.java)
-        return NetworkRule.allows(UploadJobService.has(cm.activeNetwork?.let(cm::getNetworkCapabilities)), Transfers.allowMetered)
+        return NetworkRule.allows(UploadJobService.has(cm.activeNetwork?.let(cm::getNetworkCapabilities)))
     }
 
     // Schedules the watchdog job [id] (again): it starts WATCH_DELAY_MS from now, when the upload's network is there.
@@ -187,7 +187,6 @@ class UploadJobService : JobService() {
         val db = Transfers.db
         val server = Transfers.mapperUrl
         val user = Transfers.tokens.user
-        val allowMetered = Transfers.allowMetered
         val cm = getSystemService(ConnectivityManager::class.java)
         fun active(): NetworkCapabilities? = cm.activeNetwork?.let(cm::getNetworkCapabilities)
         // The sockets and the name lookups use the network that met the job's rule, so the upload never goes
@@ -204,9 +203,16 @@ class UploadJobService : JobService() {
                 })
             }
         }.build()
+        // The upload's network is the job's network, or the phone's network when a VPN is on.
+        fun used(): NetworkCapabilities? = if (network != null && !vpn) cm.getNetworkCapabilities(network) else active()
+        // Without a VPN, Android's network rule of the job applies, but a job that Android has from an older build
+        // can have a rule that allowed mobile data: the upload also stops on a metered network.
         var blockedByRule = false
         val stop = {
-            if (vpn && !run.stoppedBySystem && !NetworkRule.allows(has(active()), allowMetered)) blockedByRule = true
+            if (!run.stoppedBySystem && !blockedByRule) {
+                val now = has(used())
+                if (if (vpn) !NetworkRule.allows(now) else now?.unmetered == false) blockedByRule = true
+            }
             run.stoppedBySystem || run.givesWay || blockedByRule
         }
         val waiter = object : Waiter {
@@ -233,13 +239,11 @@ class UploadJobService : JobService() {
             }
         }
         // Asked after a connection error or a stop. Android reports the loss of a network a short time after the
-        // socket error, thus the answer waits for that report. The upload's network is the job's network, or the
-        // phone's network when a VPN is on. A report that comes later than this wait: Uploader takes the retry
-        // count back (Uploader.LOSS_WINDOW_MS).
+        // socket error, thus the answer waits for that report. A report that comes later than this wait: Uploader
+        // takes the retry count back (Uploader.LOSS_WINDOW_MS).
         val online = {
             if (!run.stoppedBySystem) Thread.sleep(NETWORK_REPORT_MS)
-            val used = if (network != null && !vpn) cm.getNetworkCapabilities(network) else active()
-            NetworkRule.allows(has(used), allowMetered)
+            NetworkRule.allows(has(used()))
         }
         // While this run works, the watchdog job behind it gets a new start time again and again (UploadScheduler).
         val behind = UploadScheduler.WATCH_IDS.first { it != params.jobId }
@@ -292,7 +296,8 @@ class UploadJobService : JobService() {
                 // A row that came at the same moment as the end of the job.
                 if (db.nextUpload(server, user) != null) UploadScheduler.ensure(this, restart = true)
             }
-            // The network rule is not met on the VPN, or an error that is not expected: try again later.
+            // The network rule is not met (on the VPN, or a metered network), or an error that is not expected: try
+            // again later.
             else -> jobFinished(params, true)
         }
     }

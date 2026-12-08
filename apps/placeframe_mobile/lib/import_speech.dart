@@ -56,12 +56,11 @@ abstract final class ImportText {
       '${spokenSize(missingBytes)} are missing. Only the ${fit == 1 ? 'oldest recording is' : '$fit oldest recordings are'} '
       'copied.';
 
-  static String uploadStarts(bool allowMetered) =>
-      allowMetered ? 'The upload starts when the phone has a connection.' : 'The upload starts when the phone is on Wi-Fi.';
+  static const uploadStarts = 'The upload starts when the phone is on Wi-Fi.';
 
   // The end of the copy: all on the phone, the camera is gone, or the phone is full.
   static String copyEnd({required String reason, required int copied, required int total, int failed = 0,
-      bool cable = false, bool allowMetered = false}) {
+      bool cable = false}) {
     final part = '$copied of ${recordings(total)} ${_isAre(copied)} on the phone.';
     switch (reason) {
       case 'done':
@@ -69,7 +68,7 @@ abstract final class ImportText {
             ? (total == 1 ? 'The recording is on the phone.' : 'All $total recordings are on the phone.')
             : '$part ${failed > 0 ? '${recordings(failed)} could not be copied. Open Import status for the reason. ' : ''}'
                 .trim();
-        return '$head You can turn the camera off.${copied > 0 ? ' ${uploadStarts(allowMetered)}' : ''}';
+        return '$head You can turn the camera off.${copied > 0 ? ' $uploadStarts' : ''}';
       case 'storage_full':
         return "The phone's storage is full. $part Make space on the phone and open Import to continue.";
       default:
@@ -101,7 +100,6 @@ abstract final class ImportText {
 
   static String notInBuild(String label) => '$label is not in this build.';
   static const nothingSelected = 'No recording is selected. Select a recording first.';
-  static const chooseMap = 'Choose a map first, or choose Create a new map.';
   static const signIn = 'Sign in first.';
   static const serverUnknown = 'The server did not answer. Recordings that are on the server already can show as new.';
   static String problem(String text) => 'Import has a problem: $text';
@@ -170,8 +168,7 @@ class ImportSpeech with WidgetsBindingObserver {
             copied: (e['copied'] as num?)?.toInt() ?? 0,
             total: (e['total'] as num?)?.toInt() ?? 0,
             failed: (e['failed'] as num?)?.toInt() ?? 0,
-            cable: e['cable'] == true,
-            allowMetered: queue.allowMetered),
+            cable: e['cable'] == true),
         'import');
   }
 

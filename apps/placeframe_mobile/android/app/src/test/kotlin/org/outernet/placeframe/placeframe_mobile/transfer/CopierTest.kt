@@ -98,6 +98,22 @@ class CopierTest {
     }
 
     @Test
+    fun `the log has one speed line for each file and one line for each I-O error (#533)`() {
+        val a = MockCamera.insv(200_000)
+        select("VID_1.insv", a)
+        camera.dropAfter = 70_000
+        val lines = ArrayList<String>()
+        var t = 0L
+        val c = Copier(db, dir, space, sleep = { sleeps.add(it) }, progressBytes = 10_000, log = { lines.add(it) }, clock = { t.also { t += 1_000 } })
+        assertEquals(CopyEndReason.DONE, c.run(source, serial).reason)
+        assertEquals(2, lines.size)
+        assertTrue(lines[0], lines[0].startsWith("copy VID_1.insv (fake): I/O error at 0.1 MB, try 1: "))
+        assertEquals("copy VID_1.insv (fake): 0.2 MB in 1 s, 0.2 MB/s, 1 I/O error, 0 restarts, copied", lines[1])
+        assertEquals("copy V.insv (saf): 5.8 GB in 412 s, 14.1 MB/s, 0 I/O errors, 2 restarts, gone",
+            Copier.speedLine("V.insv", "saf", 5_800_000_000L, 412_000, 0, 2, "gone"))
+    }
+
+    @Test
     fun `a camera without Range starts the file again after a drop`() {
         val a = MockCamera.insv(200_000)
         val id = select("VID_1.insv", a)

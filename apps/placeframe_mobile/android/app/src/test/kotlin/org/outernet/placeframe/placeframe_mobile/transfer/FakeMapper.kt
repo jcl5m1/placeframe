@@ -18,6 +18,10 @@ class FakeMapper : Dispatcher() {
         var jobState = "queued"
         var error: String? = null
         var mapName: String? = null
+        var match: JSONObject? = null // {outcome, by, gps, text}
+        var shared: JSONObject? = null // {map_id, name, owner, distance_m}
+        var note: String? = if (body.has("location_note")) body.getString("location_note") else null
+        val infos = mutableListOf<JSONObject>() // the bodies of POST /uploads/{id}/info
     }
 
     val uploads = LinkedHashMap<String, Upload>()
@@ -44,6 +48,7 @@ class FakeMapper : Dispatcher() {
             method == "PATCH" -> "PATCH"
             method == "POST" && path == "/uploads" -> "POST /uploads"
             method == "POST" && path == "/uploads/check" -> "CHECK"
+            method == "POST" && path.endsWith("/info") -> "INFO"
             else -> "GET"
         }
         next[kind]?.removeFirstOrNull()?.let { return it }
@@ -77,6 +82,33 @@ class FakeMapper : Dispatcher() {
             uploads[u.id] = u
             return json(200, JSONObject().put("id", u.id).put("offset", 0).put("size", u.size).put("resumed", false))
         }
+        if (kind == "INFO") {
+            // The rules of POST /uploads/{id}/info (#541): the note always, the map fields until the job starts.
+            val u = uploads[path.removePrefix("/uploads/").removeSuffix("/info")] ?: return json(404, JSONObject().put("detail", "unknown upload"))
+            val b = JSONObject(request.body.readUtf8())
+            u.infos += b
+            val applied = org.json.JSONArray()
+            val notApplied = JSONObject()
+            if (b.has("location_note")) {
+                u.note = b.getString("location_note").ifEmpty { null }
+                applied.put("location_note")
+            }
+            val started = u.complete && u.jobState != "queued"
+            for (k in listOf("map_id", "new_map", "new_name", "folder", "replace")) {
+                if (!b.has(k)) continue
+                val name = if (k == "map_id" || k == "new_map") "map" else k
+                if (started) {
+                    notApplied.put(name, "the job of this upload has started: its map and name cannot change now")
+                } else {
+                    if (name == "map") u.body.put("map_id", b.opt("map_id") ?: JSONObject.NULL).put("new_map", b.optBoolean("new_map"))
+                    else u.body.put(k, b.get(k))
+                    if ((0 until applied.length()).none { applied.getString(it) == name }) applied.put(name)
+                }
+            }
+            return json(200, JSONObject().put("id", u.id).put("applied", applied).put("not_applied", notApplied)
+                .put("location_note", u.note ?: JSONObject.NULL).put("map_id", u.body.opt("map_id") ?: JSONObject.NULL)
+                .put("map_name", u.mapName ?: JSONObject.NULL))
+        }
         if (method == "GET" && path == "/uploads") {
             if (!hasList) return json(405, JSONObject().put("detail", "Method Not Allowed"))
             val ids = request.requestUrl!!.queryParameter("ids")?.split(",") ?: uploads.keys.toList()
@@ -87,7 +119,9 @@ class FakeMapper : Dispatcher() {
                         .put("complete", u.complete).put("state", u.state ?: if (u.complete) "uploaded" else "paused")
                         .put("job_id", if (u.complete) u.id else JSONObject.NULL).put("job_state", if (u.complete) u.jobState else JSONObject.NULL)
                         .put("current", if (u.jobState == "running") "stitch" else JSONObject.NULL)
-                        .put("error", u.error ?: JSONObject.NULL).put("map_name", u.mapName ?: JSONObject.NULL),
+                        .put("error", u.error ?: JSONObject.NULL).put("map_name", u.mapName ?: JSONObject.NULL)
+                        .put("match", u.match ?: JSONObject.NULL).put("location_note", u.note ?: JSONObject.NULL)
+                        .apply { u.shared?.let { put("shared_candidate", it) } },
                 )
             }
             return json(200, JSONObject().put("uploads", out))

@@ -33,22 +33,19 @@ class RulesTest {
     }
 
     @Test
-    fun `the network rule, Wi-Fi only by default`() {
-        assertEquals(NetworkNeed(internet = true, validated = true, unmetered = true), NetworkRule.need(allowMetered = false))
-        assertEquals(NetworkNeed(internet = true, validated = true, unmetered = false), NetworkRule.need(allowMetered = true))
+    fun `the network rule, Wi-Fi only, never mobile data`() {
+        assertEquals(NetworkNeed(internet = true, validated = true, unmetered = true), NetworkRule.need)
         val wifi = NetworkHas(internet = true, validated = true, unmetered = true)
         val mobile = NetworkHas(internet = true, validated = true, unmetered = false)
+        val hotspot = NetworkHas(internet = true, validated = true, unmetered = false) // a phone's hotspot: metered Wi-Fi
         val hotelWifi = NetworkHas(internet = true, validated = false, unmetered = true) // a sign-in page, no internet yet
         val camera = NetworkHas(internet = false, validated = false, unmetered = true) // the camera's own Wi-Fi
-        assertTrue(NetworkRule.allows(wifi, allowMetered = false))
-        assertFalse(NetworkRule.allows(mobile, allowMetered = false))
-        assertTrue(NetworkRule.allows(mobile, allowMetered = true))
-        assertTrue(NetworkRule.allows(wifi, allowMetered = true))
-        for (allow in listOf(false, true)) {
-            assertFalse(NetworkRule.allows(hotelWifi, allow))
-            assertFalse(NetworkRule.allows(camera, allow))
-            assertFalse(NetworkRule.allows(null, allow))
-        }
+        assertTrue(NetworkRule.allows(wifi))
+        assertFalse(NetworkRule.allows(mobile))
+        assertFalse(NetworkRule.allows(hotspot))
+        assertFalse(NetworkRule.allows(hotelWifi))
+        assertFalse(NetworkRule.allows(camera))
+        assertFalse(NetworkRule.allows(null))
     }
 
     @Test

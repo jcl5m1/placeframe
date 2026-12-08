@@ -47,7 +47,6 @@ void main() {
                 sayAndWait: (_, _) async {},
                 server: () => 'https://pf.test/mapper/api',
                 user: () => 'ann',
-                maps: () async => [],
                 testCamera: true,
                 confirmUpload: (context, {required wifiOnly}) => gate.upload(context, wifiOnly: wifiOnly),
                 contributeDefault: () async => contribute,

@@ -14,6 +14,25 @@ abstract final class RowState {
   static const paused = 'paused', cancelled = 'cancelled', failed = 'failed';
 }
 
+// Another user's map near the recording that takes contributions (the server's shared_candidate, #517). The server
+// does not add the recording to it without the user's consent.
+class SharedCandidate {
+  const SharedCandidate({required this.mapId, this.name, this.owner, this.distanceM});
+
+  static SharedCandidate? fromMap(Object? m) {
+    if (m is! Map || m['map_id'] is! String) return null;
+    return SharedCandidate(
+        mapId: m['map_id'] as String,
+        name: m['name'] as String?,
+        owner: m['owner'] as String?,
+        distanceM: (m['distance_m'] as num?)?.round());
+  }
+
+  final String mapId;
+  final String? name, owner;
+  final int? distanceM;
+}
+
 class QueueRow {
   const QueueRow({
     required this.id,
@@ -35,6 +54,16 @@ class QueueRow {
     this.mapId,
     this.createdMs = 0,
     this.fromCamera = false,
+    this.newName = '',
+    this.folder = '',
+    this.replace = false,
+    this.allowShared = false,
+    this.uploadId,
+    this.locationNote,
+    this.matchText,
+    this.matchGps,
+    this.serverMapName,
+    this.shared,
   });
 
   factory QueueRow.fromMap(Map<dynamic, dynamic> m) => QueueRow(
@@ -57,6 +86,16 @@ class QueueRow {
         mapId: m['map_id'] as String?,
         createdMs: (m['created_ms'] as num?)?.toInt() ?? 0,
         fromCamera: m['camera_path'] != null,
+        newName: m['new_name'] as String? ?? '',
+        folder: m['folder'] as String? ?? '',
+        replace: m['replace'] == true,
+        allowShared: m['allow_shared'] == true,
+        uploadId: m['upload_id'] as String?,
+        locationNote: m['location_note'] as String?,
+        matchText: m['match_text'] as String?,
+        matchGps: m['match_gps'] as String?,
+        serverMapName: m['server_map_name'] as String?,
+        shared: SharedCandidate.fromMap(m['shared_candidate']),
       );
 
   final int id;
@@ -72,6 +111,27 @@ class QueueRow {
   final String? mapId;
   final int createdMs;
   final bool fromCamera; // the recording comes from a camera: it has a copy phase before the upload
+  final String newName, folder; // the name and the folder that the row sends with its target
+  final bool replace, allowShared;
+  final String? uploadId; // the server's upload id, when the upload was created
+  final String? locationNote; // the user's text about the place
+  final String? matchText; // the server's sentence about the map choice (match.text)
+  final String? matchGps; // good, spotty, none: the GPS of the recording, known when the job starts
+  final String? serverMapName;
+  final SharedCandidate? shared; // another user's map near the recording
+
+  // The map is chosen by the server from the GPS (map_id "gps").
+  bool get byGps => mapId == gpsMapId;
+
+  // The server's job started: the map and the name cannot change any more (POST /uploads/{id}/info).
+  bool get jobStarted =>
+      const {RowState.done, RowState.jobFailed}.contains(state) ||
+      const {'running', 'succeeded', 'failed'}.contains(jobState);
+
+  // Change… of the map: until the job starts, and not for a row that ended.
+  bool get canChangeMap => !jobStarted && !isFinal;
+
+  bool get noGps => matchGps == 'none';
 
   bool get waitsForSignIn => state == RowState.uploadWaiting && errorCode == 'sign_in';
   bool get isFinal => const {RowState.done, RowState.jobFailed, RowState.cancelled, RowState.failed}.contains(state);
@@ -90,6 +150,9 @@ class QueueRow {
   int get copyPercent => size <= 0 ? 0 : (copiedBytes * 100 ~/ size).clamp(0, 100);
 }
 
+// The map_id of "Pick the map by GPS": the server picks the user's own map nearest to the recording's GPS.
+const gpsMapId = 'gps';
+
 // "6.2 GB", "340 MB".
 String shownSize(int bytes) => bytes >= 1 << 30
     ? '${(bytes / (1 << 30)).toStringAsFixed(1)} GB'
@@ -104,8 +167,11 @@ String spokenSize(int bytes) => bytes >= 1 << 30
         ? '${(bytes / (1 << 20)).round()} megabytes'
         : '${(bytes / 1024).ceil()} kilobytes';
 
+// Uploads use only a network that is not metered: never mobile data, never a phone's hotspot. There is no setting.
+const waitingForWifi = 'Waiting for Wi-Fi';
+
 // The state of a row as one short text. A wait for the network or the server is a normal state, not an error.
-String rowStatus(QueueRow r, {required bool allowMetered}) {
+String rowStatus(QueueRow r) {
   switch (r.state) {
     case RowState.selected:
       return 'Waits for its copy from the camera';
@@ -116,7 +182,7 @@ String rowStatus(QueueRow r, {required bool allowMetered}) {
           ? 'Waits for space on the phone, ${r.copyPercent} percent copied'
           : 'Waits for the camera, ${r.copyPercent} percent copied';
     case RowState.copied:
-      return allowMetered ? 'Waits for the network' : 'Waits for Wi-Fi';
+      return waitingForWifi;
     case RowState.uploading:
       return 'Uploading, ${r.percent} percent';
     case RowState.uploadWaiting:
@@ -125,7 +191,7 @@ String rowStatus(QueueRow r, {required bool allowMetered}) {
         return 'Waits for the server: ${r.errorText ?? ''}'.trim();
       }
       if (r.errorCode == 'no_network') {
-        return '${allowMetered ? 'Waits for the network' : 'Waits for Wi-Fi'}, ${r.percent} percent uploaded';
+        return '$waitingForWifi, ${r.percent} percent uploaded';
       }
       return 'Waits for the connection, ${r.percent} percent uploaded';
     case RowState.uploaded:
@@ -151,9 +217,9 @@ String rowStatus(QueueRow r, {required bool allowMetered}) {
   return r.state;
 }
 
-// A row as one sentence for TalkBack: "VID_1.insv, 6.2 gigabytes. Uploading, 64 percent."
-String rowLabel(QueueRow r, {required bool allowMetered}) =>
-    '${r.name}, ${spokenSize(r.size)}. ${rowStatus(r, allowMetered: allowMetered)}.';
+// A row as one sentence for TalkBack: "VID_1.insv, 6.2 gigabytes. Uploading, 64 percent. Map: ..."
+String rowLabel(QueueRow r, {String? mapText}) =>
+    '${r.name}, ${spokenSize(r.size)}. ${rowStatus(r)}.${mapText == null ? '' : ' $mapText'}';
 
 // What the app's voice says for a change of a row, with the cue key (lib/speech_level.dart), or null for no speech.
 // A wait for Wi-Fi, for the server or for a retry is normal and is not said. The sign-in line has its own path
@@ -272,6 +338,14 @@ String uploadedLine(int uploaded, int total) => total <= 1
 
 String mapReadyLine(String? name) => name == null ? 'Map ready.' : 'Map ready: $name.';
 
+// The answer of setInfo: the fields that were stored, and the ones that the server did not take with its reason.
+class InfoResult {
+  const InfoResult({this.applied = const [], this.notApplied = const {}, this.sent = false});
+  final List<String> applied;
+  final Map<String, String> notApplied;
+  final bool sent; // the server has it; false: the row keeps it for its upload
+}
+
 class QueueChange {
   const QueueChange(this.id, this.row);
   final int id;
@@ -311,7 +385,6 @@ class ImportQueue {
   late final UploadSpeech _uploads;
   final _camera = StreamController<Map<dynamic, dynamic>>.broadcast();
   StreamSubscription<dynamic>? _sub;
-  bool allowMetered = false;
 
   // All rows, oldest first.
   List<QueueRow> get rows => _rows.values.toList()..sort((a, b) => a.id.compareTo(b.id));
@@ -351,8 +424,6 @@ class ImportQueue {
 
   Future<void> reload() async {
     final list = await _call(() => _channel.invokeListMethod<dynamic>('queue'));
-    final s = await _call(() => _channel.invokeMapMethod<String, dynamic>('settings'));
-    allowMetered = s?['allow_metered'] == true;
     _rows
       ..clear()
       ..addEntries((list ?? const []).map((m) => QueueRow.fromMap(m as Map)).map((r) => MapEntry(r.id, r)));
@@ -384,9 +455,10 @@ class ImportQueue {
   }
 
   // Adds recordings that are on the phone. The queue owns the files from now on: it deletes each file when the
-  // server has it (unless [keepCopy]). [mapId] is an existing map; without it the recordings make a new map.
+  // server has it (unless [keepCopy]). [mapId] is an existing map or "gps" (the default: the server picks the map);
+  // null makes a new map.
   Future<List<int>> enqueue(List<PickedFile> files,
-      {required String server, required String user, String? mapId, String folder = '', String newName = '', bool replace = false, bool keepCopy = false}) async {
+      {required String server, required String user, String? mapId = gpsMapId, String folder = '', String newName = '', bool replace = false, bool keepCopy = false}) async {
     final ids = await _call(() => _channel.invokeListMethod<dynamic>('enqueue', {
           'files': [
             for (final f in files) {'path': f.path, 'name': f.name, 'size': f.size, 'modified_ms': f.modifiedMs}
@@ -401,6 +473,28 @@ class ImportQueue {
     return [for (final i in ids ?? const []) (i as num).toInt()];
   }
 
+  // Late information for a row (POST /uploads/{id}/info, #545): [fields] has map_id or new_map, new_name, folder,
+  // replace, location_note. The row keeps it; when the upload has an id, the server gets it now.
+  Future<InfoResult> setInfo(int id, Map<String, Object?> fields) async {
+    final m = await _call(() => _channel.invokeMapMethod<String, dynamic>('info', {'id': id, 'fields': fields}));
+    return InfoResult(
+        applied: [for (final a in (m?['applied'] as List? ?? const [])) a as String],
+        notApplied: {
+          for (final e in ((m?['not_applied'] as Map?) ?? const {}).entries) e.key as String: e.value as String
+        },
+        sent: m?['sent'] == true);
+  }
+
+  // The recording goes to another user's map too, with allow_shared: only after the user agreed. True: the new
+  // row waits for the camera, because the copy on the phone is deleted.
+  Future<bool> addToShared(int id, String mapId) async {
+    final m = await _call(() => _channel.invokeMapMethod<String, dynamic>('addToShared', {'id': id, 'map_id': mapId}));
+    return m?['waits_for_camera'] == true;
+  }
+
+  // The rows that the window for recordings without GPS asked already, in this run of the app.
+  final noGpsAsked = <int>{};
+
   Future<void> pause(int id) => _call(() => _channel.invokeMethod<void>('pause', {'id': id}));
   Future<void> resume(int id) => _call(() => _channel.invokeMethod<void>('resume', {'id': id}));
   Future<void> retry(int id) => _call(() => _channel.invokeMethod<void>('retry', {'id': id}));
@@ -410,13 +504,6 @@ class ImportQueue {
 
   // Asks the server for the job states of the uploaded recordings now.
   Future<void> refresh() => _call(() => _channel.invokeMethod<void>('refresh'));
-
-  // The setting "Upload recordings on mobile data".
-  Future<void> setAllowMetered(bool v) async {
-    await _call(() => _channel.invokeMapMethod<String, dynamic>('settings', {'allow_metered': v}));
-    allowMetered = v;
-    _changes.add(const QueueChange(0, null));
-  }
 
   // True one time after the session ended while recordings wait: the app then says the sign-in line.
   Future<bool> takeSignInNotice() async {

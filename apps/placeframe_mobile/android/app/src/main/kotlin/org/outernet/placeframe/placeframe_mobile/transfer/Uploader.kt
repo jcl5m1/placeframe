@@ -102,9 +102,10 @@ class Uploader(
         var uploadId = row.uploadId
         var offset: Long
         if (uploadId == null) {
-            // Does the server have this recording already? Then no second upload.
-            val c = api.check(row.name, row.size)
-            val known = if (c.code == 200) firstItem(c.body) else null
+            // Does the server have this recording already? Then no second upload. A row for another user's map
+            // (allow_shared, #545) is a second upload on purpose: the server has the recording in another map.
+            val c = if (row.target.allowShared) null else api.check(row.name, row.size)
+            val known = if (c?.code == 200) firstItem(c.body) else null
             when (known?.optString("status")) {
                 "uploaded" -> return finish(id, known.optString("upload_id"), text(known, "job_id"))
                 "uploading" -> return hold(id, Err.OTHER_DEVICE, "Another device uploads this recording now.", 120_000)
@@ -382,6 +383,8 @@ class JobPoller(private val db: TransferDb, private val client: (server: String)
         val state = Uploader.text(item, "job_state")
         val error = Uploader.text(item, "error")
         val mapName = Uploader.text(item, "map_name")
+        // How the server chose the map, and another user's map near the recording (#545): for the screens.
+        db.setServerInfo(row.id, UploadInfo.serverInfoOf(item, row.serverInfo))
         when (state) {
             "succeeded" -> if (db.move(row.id, listOf(St.PROCESSING), St.DONE) { jobState(state, mapName) }) {
                 out += JobNotice(row.id, true, "Map ready: ${mapName ?: row.name}")

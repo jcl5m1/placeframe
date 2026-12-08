@@ -68,13 +68,33 @@ object Err {
 
 // Where the recording goes on the server (column target_json). These are the fields of POST /api/uploads.
 data class Target(
-    val mapId: String? = null, // an existing map, or null for a new map
+    val mapId: String? = null, // an existing map, "gps" (the server picks the map by the recording's GPS), or null for a new map
     val newMap: Boolean = false,
     val group: String? = null, // all recordings of one new map have the same group id
     val folder: String = "",
     val newName: String = "",
     val replace: Boolean = false,
+    val allowShared: Boolean = false, // the user agreed that the recording goes into another user's map
+    val locationNote: String = "", // the user's text about the place, a hint for the server
+) {
+    companion object {
+        const val GPS = "gps"
+    }
+}
+
+// What GET /uploads said about the row's job (column server_json): how the server chose the map, and another
+// user's map near the recording. Only the fields that the screens show.
+data class ServerInfo(
+    val matchText: String? = null,
+    val matchGps: String? = null, // good, spotty, none
+    val matchBy: String? = null, // gps, time, note, picked
+    val mapId: String? = null,
+    val mapName: String? = null,
+    val locationNote: String? = null,
+    val shared: SharedCandidate? = null,
 )
+
+data class SharedCandidate(val mapId: String, val name: String?, val owner: String?, val distanceM: Long?)
 
 data class Row(
     val id: Long = 0,
@@ -105,6 +125,7 @@ data class Row(
     val keepCopy: Boolean = false,
     val createdMs: Long = 0,
     val updatedMs: Long = 0,
+    val serverInfo: ServerInfo = ServerInfo(),
 ) {
     // The row for the Flutter side (platform channel placeframe/transfer).
     fun toMap(): Map<String, Any?> = mapOf(
@@ -115,7 +136,13 @@ data class Row(
         "replace" to target.replace, "upload_id" to uploadId, "uploaded_bytes" to uploadedBytes, "job_id" to jobId,
         "job_state" to jobState, "job_text" to jobText, "state" to state, "error_code" to errorCode,
         "error_text" to errorText, "retries" to retries, "next_try_ms" to nextTryMs, "keep_copy" to keepCopy,
-        "created_ms" to createdMs, "updated_ms" to updatedMs,
+        "created_ms" to createdMs, "updated_ms" to updatedMs, "allow_shared" to target.allowShared,
+        "location_note" to (serverInfo.locationNote ?: target.locationNote.ifEmpty { null }),
+        "match_text" to serverInfo.matchText, "match_gps" to serverInfo.matchGps, "match_by" to serverInfo.matchBy,
+        "server_map_id" to serverInfo.mapId, "server_map_name" to serverInfo.mapName,
+        "shared_candidate" to serverInfo.shared?.let {
+            mapOf("map_id" to it.mapId, "name" to it.name, "owner" to it.owner, "distance_m" to it.distanceM)
+        },
     )
 }
 
@@ -126,14 +153,14 @@ data class NetworkNeed(val internet: Boolean, val validated: Boolean, val unmete
 data class NetworkHas(val internet: Boolean, val validated: Boolean, val unmetered: Boolean)
 
 object NetworkRule {
-    // Wi-Fi (not metered) by default. With the setting "Upload recordings on mobile data", each network with
-    // internet access is good.
-    fun need(allowMetered: Boolean) = NetworkNeed(internet = true, validated = true, unmetered = !allowMetered)
+    // Always a network with validated internet access that is not metered (Wi-Fi). The upload never uses mobile
+    // data, and a metered Wi-Fi (a phone's hotspot) is mobile data too. There is no setting for it.
+    val need = NetworkNeed(internet = true, validated = true, unmetered = true)
 
     // True when the upload can use this network. A missing network is never good.
-    fun allows(has: NetworkHas?, allowMetered: Boolean): Boolean {
+    fun allows(has: NetworkHas?): Boolean {
         if (has == null) return false
-        val n = need(allowMetered)
+        val n = need
         return (!n.internet || has.internet) && (!n.validated || has.validated) && (!n.unmetered || has.unmetered)
     }
 }
