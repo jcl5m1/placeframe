@@ -30,7 +30,7 @@ class CaptureSession {
 
   static Future<Directory> root() async {
     final d = Directory('${(await getApplicationDocumentsDirectory()).path}/captures');
-    await d.create(recursive: true);
+    d.createSync(recursive: true);
     return d;
   }
 

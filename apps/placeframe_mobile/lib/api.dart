@@ -241,14 +241,23 @@ class PlaceframeApi {
     }).toList();
   }
 
-  // Uploads a capture tar; returns the capture session id.
-  Future<String> uploadCapture(File tar, String name, DateTime recordedAt) async {
+  // Uploads a capture tar; returns the capture session id. [onProgress] gets the bytes of the tar sent and its size
+  // (the upload bar of the capture screen, #718): the file is read only as fast as the request sends it.
+  Future<String> uploadCapture(File tar, String name, DateTime recordedAt,
+      {void Function(int sent, int total)? onProgress}) async {
+    final total = await tar.length();
+    var sent = 0;
+    final data = tar.openRead().map((chunk) {
+      sent += chunk.length;
+      onProgress?.call(sent, total);
+      return chunk;
+    });
     final req = http.MultipartRequest('POST', _uri('/capture_sessions'))
       ..headers.addAll(await _headers())
       ..fields['device_type'] = 'ARFoundation'
       ..fields['name'] = name
       ..fields['recorded_at'] = recordedAt.toUtc().toIso8601String()
-      ..files.add(await http.MultipartFile.fromPath('data', tar.path, filename: 'capture.tar'));
+      ..files.add(http.MultipartFile('data', data, total, filename: 'capture.tar'));
     final r = await http.Response.fromStream(await _client.send(req));
     return (_check(r) as Map<String, dynamic>)['id'] as String;
   }

@@ -29,6 +29,7 @@ import 'issue_report.dart';
 import 'localization.dart';
 import 'login_screen.dart';
 import 'camera_import.dart';
+import 'capture_status.dart';
 import 'capture_view.dart';
 import 'map_picker.dart';
 import 'navigate.dart';
@@ -557,13 +558,14 @@ class LocalCapture {
   static Future<List<LocalCapture>> all() async {
     final root = await CaptureSession.root();
     final files = root.listSync().whereType<File>().where((f) => f.path.endsWith('.json')).toList();
-    final list = [for (final f in files) LocalCapture(jsonDecode(await f.readAsString()) as Map<String, dynamic>)];
+    final list = [for (final f in files) LocalCapture(jsonDecode(f.readAsStringSync()) as Map<String, dynamic>)];
     list.sort((a, b) => (b.json['recorded_at'] as String).compareTo(a.json['recorded_at'] as String));
     return list;
   }
 
+  // A small file, written at once (the status poll saves it up to once a second).
   Future<void> save() async =>
-      File('${(await CaptureSession.root()).path}/$id.json').writeAsString(jsonEncode(json));
+      File('${(await CaptureSession.root()).path}/$id.json').writeAsStringSync(jsonEncode(json));
 }
 
 class _CaptureScreenState extends State<CaptureScreen> {
@@ -578,6 +580,8 @@ class _CaptureScreenState extends State<CaptureScreen> {
   bool _usePriors = true;
   String? _message;
   final Set<String> _busy = {};
+  final Map<String, UploadProgress> _uploads = {}; // the uploads in progress, by capture id
+  final Map<String, String> _pollError = {}; // the last status request of a capture failed
   Timer? _ticker;
   // Where the capture goes: a new map, or merged into an existing map (needs the map-updater, Config.mapperUrl).
   bool _newMap = true;
@@ -698,12 +702,28 @@ class _CaptureScreenState extends State<CaptureScreen> {
     final gate = ConsentGate.instance;
     if (gate != null && !await gate.upload(context, wifiOnly: false)) return;
     if (!mounted) return;
-    setState(() => _busy.add(c.id));
+    final up = UploadProgress((c.json['tar_bytes'] as num?)?.toInt() ?? 0);
+    setState(() {
+      _busy.add(c.id);
+      _uploads[c.id] = up;
+    });
+    var shownAt = DateTime.fromMillisecondsSinceEpoch(0);
     try {
       c.json['status'] = 'uploading';
       setState(() {});
-      final captureId = await widget.api
-          .uploadCapture(File(c.json['tar'] as String), c.name, DateTime.parse(c.json['recorded_at'] as String));
+      final captureId = await widget.api.uploadCapture(
+          File(c.json['tar'] as String), c.name, DateTime.parse(c.json['recorded_at'] as String),
+          onProgress: (sent, total) {
+        up
+          ..sent = sent
+          ..total = total;
+        // The upload bar moves 5 times a second at most.
+        final now = DateTime.now();
+        if (mounted && (sent >= total || now.difference(shownAt) > const Duration(milliseconds: 200))) {
+          shownAt = now;
+          setState(() {});
+        }
+      });
       c.json['capture_session_id'] = captureId;
       final target = c.json['target_map_id'] as String?;
       if (target != null) {
@@ -716,45 +736,63 @@ class _CaptureScreenState extends State<CaptureScreen> {
       final rec = await widget.api.createReconstruction(captureId, options);
       c.json['reconstruction_id'] = rec['id'];
       c.json['status'] = rec['status'];
+      c.json['rec'] = _recStatus(rec);
     } catch (e) {
       c.json['status'] = 'upload failed: $e';
     } finally {
       await c.save();
       _busy.remove(c.id);
+      _uploads.remove(c.id);
       await _reload();
     }
   }
 
+  // Every second while the capture list is shown (StatusPoller, #718): the server status of each capture that is
+  // uploaded and not yet done. The status text and the bars change without a tap.
+  Future<void> _pollStatus() async {
+    final pending = _captures.where((c) => !_busy.contains(c.id) && needsPoll(c.json)).toList();
+    for (final c in pending) {
+      await _refresh(c);
+    }
+  }
+
   Future<void> _refresh(LocalCapture c) async {
-    final jobId = c.json['merge_job'] as String?;
-    if (jobId != null) {
-      try {
+    final before = jsonEncode(c.json);
+    try {
+      final jobId = c.json['merge_job'] as String?;
+      if (jobId != null) {
         final j = await widget.api.mergeJob(jobId);
         if (j != null) {
           final mapId = (j['result'] as Map<String, dynamic>?)?['map_id'];
           c.json['status'] = 'merging into ${c.json['target_map_name']}: ${j['state']}'
               '${j['current'] != null ? ' (${j['current']})' : ''}${j['error'] != null ? ' — ${j['error']}' : ''}';
+          c.json['job'] = {
+            for (final k in ['state', 'current', 'stages', 'done', 'waiting_for', 'error', 'held']) k: j[k],
+          };
           if (mapId != null) c.json['map_id'] = mapId;
-          await c.save();
         }
-      } catch (e) {
-        _message = '$e';
+      } else {
+        final rid = c.json['reconstruction_id'] as String?;
+        if (rid == null) return;
+        final rec = await widget.api.reconstruction(rid);
+        final cur = rec['progress_current'], tot = rec['progress_total'];
+        c.json['status'] = '${rec['status']}${cur != null && tot != null ? ' $cur/$tot' : ''}';
+        if (rec['status'] == 'failed') c.json['status'] = 'failed: ${rec['error'] ?? ''}';
+        c.json['rec'] = _recStatus(rec);
       }
-      return _reload();
-    }
-    final rid = c.json['reconstruction_id'] as String?;
-    if (rid == null) return;
-    try {
-      final rec = await widget.api.reconstruction(rid);
-      final cur = rec['progress_current'], tot = rec['progress_total'];
-      c.json['status'] = '${rec['status']}${cur != null && tot != null ? ' $cur/$tot' : ''}';
-      if (rec['status'] == 'failed') c.json['status'] = 'failed: ${rec['error'] ?? ''}';
-      await c.save();
+      _pollError.remove(c.id);
     } catch (e) {
-      _message = '$e';
+      _pollError[c.id] = 'Status not updated: $e';
     }
-    await _reload();
+    if (jsonEncode(c.json) != before) await c.save();
+    if (mounted) setState(() {});
   }
+
+  // The fields of a reconstruction that the processing bar shows (waiting_for and queue_position: only when queued).
+  static Map<String, dynamic> _recStatus(Map<String, dynamic> rec) => {
+        for (final k in ['status', 'progress_current', 'progress_total', 'waiting_for', 'queue_position', 'error'])
+          k: rec[k],
+      };
 
   Future<void> _createMap(LocalCapture c) async {
     try {
@@ -771,7 +809,9 @@ class _CaptureScreenState extends State<CaptureScreen> {
   @override
   Widget build(BuildContext context) {
     final s = _session;
-    return ListView(padding: const EdgeInsets.all(16), children: [
+    return StatusPoller(
+        onTick: _pollStatus,
+        child: ListView(padding: const EdgeInsets.all(16), children: [
       // Recordings of an Insta360 camera (lib/camera_import.dart): copied to the phone, then uploaded on Wi-Fi.
       if (ImportQueue.instance != null && s == null) ...[
         Semantics(
@@ -862,52 +902,57 @@ class _CaptureScreenState extends State<CaptureScreen> {
       ],
       if (_message != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_message!)),
       const Divider(height: 32),
-      Row(children: [
-        Text('Captures on this device', style: Theme.of(context).textTheme.titleSmall),
-        const Spacer(),
-        IconButton(
-            onPressed: () async {
-              for (final c in _captures) {
-                await _refresh(c);
-              }
-            },
-            icon: const Icon(Icons.refresh)),
-      ]),
+      Text('Captures on this device', style: Theme.of(context).textTheme.titleSmall),
+      const SizedBox(height: 8),
       for (final c in _captures)
         Card(
-          child: ListTile(
-            title: Text(c.name),
-            subtitle: Text('${c.json['frames']} frames · ${((c.json['tar_bytes'] as num) / 1e6).toStringAsFixed(1)} MB'
-                '${c.json['has_location'] == true ? ' · GPS' : ' · no GPS'}'
-                '${c.json['target_map_name'] != null ? ' · into ${c.json['target_map_name']}' : ' · new map'}\n${c.status ?? ''}'),
-            isThreeLine: true,
-            trailing: _busy.contains(c.id)
-                ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
-                : PopupMenuButton<String>(
-                    onSelected: (a) async {
-                      if (a == 'upload') await _upload(c);
-                      if (a == 'refresh') await _refresh(c);
-                      if (a == 'map') await _createMap(c);
-                      if (a == 'delete') {
-                        await CaptureSession.delete(c.id);
-                        await _reload();
-                      }
-                    },
-                    itemBuilder: (_) => [
-                      if (c.json['capture_session_id'] == null)
-                        PopupMenuItem(
-                            value: 'upload',
-                            child: Text(c.json['target_map_id'] != null ? 'Upload and merge into the map' : 'Upload and build')),
-                      if (c.json['reconstruction_id'] != null || c.json['merge_job'] != null)
-                        const PopupMenuItem(value: 'refresh', child: Text('Refresh status')),
-                      if ((c.status ?? '').startsWith('succeeded') && c.json['map_id'] == null)
-                        const PopupMenuItem(value: 'map', child: Text('Create map')),
-                      const PopupMenuItem(value: 'delete', child: Text('Delete from device')),
-                    ],
-                  ),
+          key: Key('capture-${c.id}'),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 4, 12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Expanded(child: Text(c.name, style: Theme.of(context).textTheme.titleMedium)),
+                _busy.contains(c.id)
+                    ? const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)))
+                    : PopupMenuButton<String>(
+                        onSelected: (a) async {
+                          if (a == 'upload') await _upload(c);
+                          if (a == 'map') await _createMap(c);
+                          if (a == 'delete') {
+                            await CaptureSession.delete(c.id);
+                            await _reload();
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          if (c.json['capture_session_id'] == null)
+                            PopupMenuItem(
+                                value: 'upload',
+                                child: Text(c.json['target_map_id'] != null ? 'Upload and merge into the map' : 'Upload and build')),
+                          if ((c.json['rec'] as Map?)?['status'] == 'succeeded' ||
+                              (c.json['rec'] == null && (c.status ?? '').startsWith('succeeded')))
+                            if (c.json['map_id'] == null) const PopupMenuItem(value: 'map', child: Text('Create map')),
+                          const PopupMenuItem(value: 'delete', child: Text('Delete from device')),
+                        ],
+                      ),
+              ]),
+              Padding(
+                padding: const EdgeInsets.only(right: 12, bottom: 8),
+                child: Text(
+                    '${c.json['frames']} frames · ${((c.json['tar_bytes'] as num) / 1e6).toStringAsFixed(1)} MB'
+                    '${c.json['has_location'] == true ? ' · GPS' : ' · no GPS'}'
+                    '${c.json['target_map_name'] != null ? ' · into ${c.json['target_map_name']}' : ' · new map'}',
+                    style: Theme.of(context).textTheme.bodySmall),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: CaptureProgressBars(state: captureProgress(c.json, _uploads[c.id]), note: _pollError[c.id]),
+              ),
+            ]),
           ),
         ),
-    ]);
+    ]));
   }
 }
 
