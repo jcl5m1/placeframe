@@ -24,15 +24,12 @@ void main() {
   });
 
   test('the state text of each row state; a wait is not worded as an error', () {
-    String s(QueueRow r, {bool metered = false}) => rowStatus(r, allowMetered: metered);
-    expect(s(row('copied')), 'Waits for Wi-Fi');
-    expect(s(row('copied'), metered: true), 'Waits for the network');
+    String s(QueueRow r) => rowStatus(r);
+    expect(s(row('copied')), 'Waiting for Wi-Fi');
     expect(s(row('uploading', uploaded: 640)), 'Uploading, 64 percent');
     expect(s(row('upload_waiting', uploaded: 500, code: 'network', text: 'No connection to the server.')),
         'Waits for the connection, 50 percent uploaded');
-    expect(s(row('upload_waiting', uploaded: 500, code: 'no_network')), 'Waits for Wi-Fi, 50 percent uploaded');
-    expect(s(row('upload_waiting', uploaded: 500, code: 'no_network'), metered: true),
-        'Waits for the network, 50 percent uploaded');
+    expect(s(row('upload_waiting', uploaded: 500, code: 'no_network')), 'Waiting for Wi-Fi, 50 percent uploaded');
     expect(s(row('upload_waiting', code: 'server_busy', text: 'the server is short of disk space')),
         'Waits for the server: the server is short of disk space');
     expect(s(row('upload_waiting', code: 'sign_in')), 'Sign in again to continue the upload');
@@ -53,7 +50,7 @@ void main() {
   });
 
   test('a row is one sentence for TalkBack', () {
-    expect(rowLabel(const QueueRow(id: 1, name: 'VID_1.insv', size: 6657199308, state: 'uploading', uploadedBytes: 4294967296), allowMetered: false),
+    expect(rowLabel(const QueueRow(id: 1, name: 'VID_1.insv', size: 6657199308, state: 'uploading', uploadedBytes: 4294967296)),
         'VID_1.insv, 6.2 gigabytes. Uploading, 64 percent.');
   });
 
@@ -99,9 +96,7 @@ void main() {
     await q.remove(2);
     await pumpEventQueue();
     expect(q.rows.map((r) => r.id), [1]);
-    await q.setAllowMetered(true);
-    expect(t.allowMetered, isTrue);
-    expect(q.allowMetered, isTrue);
+    expect(t.calls, isNot(contains('settings'))); // no setting for mobile data: uploads use Wi-Fi only
     t.failNext = PlatformException(code: 'needs_android_14', message: 'Needs Android 14');
     expect(() => q.pause(1), throwsA(isA<QueueException>().having((e) => e.message, 'message', 'Needs Android 14')));
   });

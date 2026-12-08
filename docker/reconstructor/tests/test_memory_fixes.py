@@ -104,6 +104,18 @@ class BytesStorage:
         return {"Body": io.BytesIO(self.objects[Key])}
 
 
+class CopyStorage(FileStorage):
+    def __init__(self, root: Path) -> None:
+        super().__init__(root)
+        self.copied: list[str] = []
+
+    def copy(self, CopySource, Bucket, Key):  # noqa: N803
+        target = self.root / Key
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((self.root / CopySource["Key"]).read_bytes())
+        self.copied.append(Key)
+
+
 class Checkpoints(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -160,11 +172,47 @@ class Checkpoints(unittest.TestCase):
                 checkpoints.save_matches(storage, "b", "r1", self.matches)
         self.assertEqual(list(checkpoints.LOCAL_DIR.iterdir()), [])
 
+    def test_copy_takes_the_base_checkpoint(self):
+        storage = CopyStorage(Path(self.tmp.name) / "s3")
+        checkpoints.save_features(storage, "b", "base", self.keypoints, self.descriptors, self.globals, self.sizes)
+        self.assertTrue(checkpoints.copy_checkpoint(storage, "b", "base", "r2", "features"))
+        self.assertEqual(storage.copied, ["r2/checkpoints/features.npz"])
+        features = checkpoints.load_features(storage, "b", "r2", names=set(self.names[:3]))
+        self.assertIsNotNone(features)
+        np.testing.assert_array_equal(features[0][self.names[0]], self.keypoints[self.names[0]])
+
+    def test_copy_without_client_support_or_base(self):
+        self.assertFalse(checkpoints.copy_checkpoint(FileStorage(Path(self.tmp.name) / "s3"), "b", "base", "r2",
+                                                     "features"))
+        storage = mock.Mock(spec=["copy"])
+        storage.copy.side_effect = RuntimeError("NoSuchKey")
+        self.assertFalse(checkpoints.copy_checkpoint(storage, "b", "base", "r2", "matches"))
+
+    def test_off_copies_nothing(self):
+        storage = mock.Mock(spec=["copy"])
+        with mock.patch.object(checkpoints, "ENABLED", False), mock.patch.object(checkpoints, "KEEP", False):
+            self.assertTrue(checkpoints.copy_checkpoint(storage, "b", "base", "r2", "features"))
+        storage.copy.assert_not_called()
+
+    def test_reused_matches_whole_base(self):
+        storage = FileStorage(Path(self.tmp.name) / "s3")
+        checkpoints.save_matches(storage, "b", "base", self.matches)
+        pairs = list(self.matches)
+        reused, whole = rr._reused_matches(storage, "b", "base", pairs)
+        self.assertEqual((set(reused), whole), (set(pairs), True))
+        reused, whole = rr._reused_matches(storage, "b", "base", pairs[:-1])  # base has one more
+        self.assertEqual((len(reused), whole), (len(pairs) - 1, False))
+        flipped = [(b, a) for a, b in pairs]  # same pairs, other order of images: the arrays are swapped
+        reused, whole = rr._reused_matches(storage, "b", "base", flipped)
+        self.assertEqual((len(reused), whole), (len(pairs), False))
+        self.assertEqual(rr._reused_matches(storage, "b", None, pairs), ({}, False))
+        self.assertEqual(rr._reused_matches(storage, "b", "none", pairs), ({}, False))
+
 
 class Unpack(unittest.TestCase):
-    def _archive(self) -> bytes:
+    def _archive(self, mode: str = "w") -> bytes:
         buffer = io.BytesIO()
-        with tarfile.open(fileobj=buffer, mode="w") as tar:
+        with tarfile.open(fileobj=buffer, mode=mode) as tar:  # type: ignore[call-overload]
             body = json.dumps({"rigs": []}).encode()
             info = tarfile.TarInfo("manifest.json")
             info.size = len(body)
@@ -186,6 +234,60 @@ class Unpack(unittest.TestCase):
             (Path(tmp) / "s3/c.tar").write_bytes(self._archive())
             rr._download_and_unpack(files, "captures", "c.tar", work)
             self.assertFalse((work / "capture.tar").exists())
+
+    def test_capture_larger_than_the_free_disk_is_not_unpacked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "reconstruction"
+            rr.prepare_work_dir("r", work)
+            storage = BytesStorage()
+            storage.objects["c.tar"] = self._archive()
+            with mock.patch.object(rr, "disk_usage", return_value=mock.Mock(free=rr.UNPACK_FREE_RESERVE_BYTES)):
+                with self.assertRaisesRegex(RuntimeError, "unpacks to"):
+                    rr._download_and_unpack(storage, "captures", "c.tar", work)
+            self.assertFalse((work / "capture_session/manifest.json").exists())
+            self.assertFalse((work / "capture.tar").exists())
+
+    # Only plain capture tars are unpacked (#697, user decision 12-08): each compressed kind is refused from its first
+    # bytes, and nothing is decompressed or unpacked.
+    def test_compressed_capture_is_refused(self):
+        for mode in ("w:gz", "w:bz2", "w:xz"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp) / "reconstruction"
+                rr.prepare_work_dir("r", work)
+                storage = BytesStorage()
+                storage.objects["c.tar"] = self._archive(mode)
+                with mock.patch.object(rr.tarfile, "open", side_effect=AssertionError("tarfile opened the archive")):
+                    with self.assertRaisesRegex(RuntimeError, "plain .tar"):
+                        rr._download_and_unpack(storage, "captures", "c.tar", work)
+                self.assertFalse((work / "capture_session/manifest.json").exists())
+                self.assertFalse((work / "capture.tar").exists())
+
+    def test_zstd_lz4_and_bzip2_heads_are_refused(self):
+        for head in (b"\x28\xb5\x2f\xfd", b"\x04\x22\x4d\x18", b"BZh9"):
+            with self.subTest(head=head), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp) / "reconstruction"
+                rr.prepare_work_dir("r", work)
+                storage = BytesStorage()
+                storage.objects["c.tar"] = head + bytes(1024)
+                with self.assertRaisesRegex(RuntimeError, "plain .tar"):
+                    rr._download_and_unpack(storage, "captures", "c.tar", work)
+
+    def test_gzip_bomb_is_not_decompressed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "reconstruction"
+            rr.prepare_work_dir("r", work)
+            buffer = io.BytesIO()
+            with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+                info = tarfile.TarInfo("zeros")
+                info.size = 64 * 2**20
+                tar.addfile(info, io.BytesIO(bytes(info.size)))
+            self.assertLess(len(buffer.getvalue()), 2**20)
+            storage = BytesStorage()
+            storage.objects["c.tar"] = buffer.getvalue()
+            with mock.patch("zlib.decompressobj", side_effect=AssertionError("decompressed")):
+                with self.assertRaisesRegex(RuntimeError, "plain .tar"):
+                    rr._download_and_unpack(storage, "captures", "c.tar", work)
+            self.assertFalse((work / "capture_session/zeros").exists())
 
 
 class Chunks(unittest.TestCase):

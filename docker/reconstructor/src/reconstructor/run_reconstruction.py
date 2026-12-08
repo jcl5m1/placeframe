@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 import json
 import tarfile
-from shutil import copyfileobj, rmtree
+from shutil import copyfileobj, disk_usage, rmtree
 from collections.abc import Callable
 from pathlib import Path
 from time import perf_counter
@@ -47,7 +47,21 @@ from core.reconstruction_options import ReconstructionOptions
 from core.model_wrappers import RetrievalDim
 from core.tensor_types import TT
 from neural_networks.models import load_aliked, load_DIR, load_lightglue
-from numpy import asarray, ascontiguousarray, bool_, cumsum, float16, float32, intp, random, stack, vstack, where
+from numpy import (
+    array,
+    asarray,
+    ascontiguousarray,
+    bool_,
+    cumsum,
+    float16,
+    float32,
+    float64,
+    intp,
+    random,
+    stack,
+    vstack,
+    where,
+)
 from numpy.typing import NDArray  # noqa: TID251 — Phase T piece 3 follow-up migration
 from placeframe_api_client import ReconstructionStatus
 from pycolmap._core import set_random_seed  # noqa: PLC2701 — no public API
@@ -72,6 +86,19 @@ CAPTURE_SESSION_DIRECTORY = WORK_DIR / "capture_session"
 LOCATION_FILE = "location.json"
 PERSON_MASK_SUFFIX = ".mask.png"
 WORK_DIR_OWNER = ".reconstruction_id"
+# The camera of the image turned upright (camera_config orientation) from the sensor camera, per orientation: a
+# rotation about the optical axis (OpenCV camera axes). A phone capture holds the sensor images and the poses of the
+# sensor camera (frames.csv: world from sensor camera, as ARCore and ARKit give them), and its camera_config names the
+# turn. Features, intrinsics (canonicalize_intrinsics) and the map use the turned image, so the frame poses must be
+# turned too: world_from_upright = world_from_sensor @ upright_from_sensor.T. Without the turn every prior is 90
+# degrees off in roll for a phone held in portrait (RIGHT_TOP); the pose-prior mapper then bent the map to fit the
+# wrong rotations (task #798: map 816d007a at scale 0.70 of the AR poses, frames up to 5.5 m from their priors).
+# The mirror orientations (TOP_RIGHT, BOTTOM_LEFT, LEFT_TOP, RIGHT_BOTTOM) are not rotations; no app writes them.
+UPRIGHT_FROM_SENSOR: dict[str, NDArray[float64]] = {
+    "RIGHT_TOP": array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]),
+    "LEFT_BOTTOM": array([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]),
+    "BOTTOM_RIGHT": array([[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]]),
+}
 
 global_descriptor_extractor: Callable[[Tensor], TT[RetrievalDim]]
 local_feature_extractor: Callable[[Tensor], LocalFeatureOutput]
@@ -163,6 +190,10 @@ def _run_reconstruction(
         )
         for rig in capture_session_manifest.rigs
     }
+    for rig_id, rig in rigs.items():
+        turned = turn_priors_upright(rig)
+        if turned:
+            print(f"[rig] {rig_id}: {turned}")
 
     options = OptionsBuilder(reconstruction_options)
     metrics = MetricsBuilder()
@@ -211,6 +242,7 @@ def _run_reconstruction(
         keypoints, descriptors = KeypointsArrays(keypoints), DescriptorsArrays(descriptors)
     del loaded
     reuse_from = _reuse_base()
+    features_from_base = 0
     if not resumed and reuse_from is not None:
         # A merge into an existing map: the map's images are the same files, so their features are taken from the
         # base map's build; only the new recording's images are extracted.
@@ -221,6 +253,7 @@ def _run_reconstruction(
             for name in wanted & set(base[0]):
                 keypoints[name], descriptors[name] = base[0][name], base[1][name]
                 global_descriptors[name], sizes[name] = base[2][name], base[3][name]
+            features_from_base = len(keypoints)
             print(f"[reuse] features of {len(keypoints)}/{len(image_list)} images from {reuse_from}")
         del base  # also the base map's images that this build does not use
     if merge is not None:
@@ -293,15 +326,24 @@ def _run_reconstruction(
         )
     elif not resumed:
         memory.mark("features_checkpoint")
-        checkpoints.save_features(
-            s3_client,
-            settings.reconstructions_bucket,
-            reconstruction_id,
-            keypoints,
-            descriptors,
-            global_descriptors,
-            sizes,
-        )
+        # The base's checkpoint can hold more images than this build: every load names the images it wants, so the
+        # extra ones are never read.
+        unchanged = reuse_from is not None and features_from_base == len(image_list) and not renumbered
+        if not (
+            unchanged
+            and checkpoints.copy_checkpoint(
+                s3_client, settings.reconstructions_bucket, reuse_from, reconstruction_id, "features"
+            )
+        ):
+            checkpoints.save_features(
+                s3_client,
+                settings.reconstructions_bucket,
+                reconstruction_id,
+                keypoints,
+                descriptors,
+                global_descriptors,
+                sizes,
+            )
 
     # Update metrics
     metrics.metrics.average_keypoints_per_image = float(
@@ -331,10 +373,10 @@ def _run_reconstruction(
         match_indices = _renumber_matches(match_indices, renumbered)
     if match_indices is None:
         # A merge of only the new recording has no map-map pairs: nothing to reuse.
-        reused = _renumber_matches(
-            _reused_matches(s3_client, settings.reconstructions_bucket, None if merge else reuse_from, pairs),
-            renumbered,
+        reused, whole_base = _reused_matches(
+            s3_client, settings.reconstructions_bucket, None if merge else reuse_from, pairs
         )
+        reused = _renumber_matches(reused, renumbered)
         todo = [pair for pair in pairs if pair not in reused]
         match_indices = (
             local_feature_matcher(
@@ -357,7 +399,14 @@ def _run_reconstruction(
             checkpoints.extend_matches(
                 s3_client, settings.reconstructions_bucket, merge.base_id, reconstruction_id, match_indices
             )
-        else:
+        elif not (
+            whole_base
+            and not todo
+            and not renumbered
+            and checkpoints.copy_checkpoint(
+                s3_client, settings.reconstructions_bucket, reuse_from, reconstruction_id, "matches"
+            )
+        ):
             checkpoints.save_matches(s3_client, settings.reconstructions_bucket, reconstruction_id, match_indices)
     print(f"matching_features wall_time={perf_counter() - matching_t0:.2f}s pairs={len(pairs)}")
     # No later stage reads the local descriptors (the map keeps the PQ codes in features.h5).
@@ -470,6 +519,25 @@ def check_work_dir(reconstruction_id: object, work_dir: Path = WORK_DIR) -> None
         raise RuntimeError(f"work folder {work_dir} belongs to build {found}, not {reconstruction_id}")
 
 
+# Free space the capture unpack leaves on the work disk: the file system of WORK_DIR, the container's own layer (on
+# 28palomas the Docker data folder on the 12 TB disk, not the system SSD).
+UNPACK_FREE_RESERVE_BYTES = 5 * 10**9
+
+
+# Only a plain (uncompressed) capture tar is unpacked (#697, user decision 12-08); the API refuses compressed uploads
+# too. These first bytes are refused before tarfile reads the archive, so nothing is decompressed.
+COMPRESSED_MAGIC = (b"\x1f\x8b", b"\xfd7zXZ\x00", b"\x28\xb5\x2f\xfd", b"\x04\x22\x4d\x18", b"\x1f\x9d") + tuple(
+    b"BZh" + bytes([level]) for level in b"123456789"
+)
+
+
+def _refuse_compressed(archive: Path) -> None:
+    with archive.open("rb") as f:
+        head = f.read(8)
+    if head.startswith(COMPRESSED_MAGIC):
+        raise RuntimeError("compressed tar not accepted; the capture must be a plain .tar")
+
+
 # The capture archive goes to a file and is deleted after the unpack (task #291): it was one bytes object held for the
 # whole build (2.4 GB at 19,974 images). A storage client without download_file streams the body into the file.
 def _download_and_unpack(s3_client: Any, bucket: str, key: str, work_dir: Path = WORK_DIR) -> None:
@@ -483,9 +551,19 @@ def _download_and_unpack(s3_client: Any, bucket: str, key: str, work_dir: Path =
                 copyfileobj(body, f, 16 * 2**20)
             del body
         print(f"Downloaded capture session archive, size: {archive.stat().st_size} bytes")
-        with tarfile.open(archive, mode="r:*") as tar:
+        _refuse_compressed(archive)
+        with tarfile.open(archive, mode="r:") as tar:
             # A capture is uploaded by any signed-in user: the "data" filter refuses absolute paths, "..", links out
-            # of the folder and device files (Python 3.13 extracts everything by default), task #162.
+            # of the folder and device files (Python 3.13 extracts everything by default), task #162. Sparse members
+            # can declare more than the file holds: the sum of the member sizes must leave
+            # UNPACK_FREE_RESERVE_BYTES free on the work disk, else nothing is unpacked.
+            unpacked = sum(member.size for member in tar.getmembers())
+            free = disk_usage(work_dir).free
+            if unpacked > free - UNPACK_FREE_RESERVE_BYTES:
+                raise RuntimeError(
+                    f"capture unpacks to {unpacked / 1e9:.1f} GB; the work disk has {free / 1e9:.1f} GB free "
+                    f"and keeps {UNPACK_FREE_RESERVE_BYTES / 1e9:.0f} GB"
+                )
             tar.extractall(path=work_dir / CAPTURE_SESSION_DIRECTORY.name, filter="data")
     finally:
         archive.unlink(missing_ok=True)
@@ -536,15 +614,16 @@ def _reuse_base() -> str | None:
 
 
 # Matches of this build's pairs that the base map's build already computed (between two of the map's images, in
-# either order: indices are swapped for a reversed pair).
+# either order: indices are swapped for a reversed pair). The flag: the base's checkpoint holds exactly these pairs in
+# the same order of images, so it is this build's matches checkpoint as it is.
 def _reused_matches(
     s3_client: Any, bucket: str, base_id: str | None, pairs: list[tuple[str, str]]
-) -> dict[tuple[str, str], tuple[Any, Any]]:
+) -> tuple[dict[tuple[str, str], tuple[Any, Any]], bool]:
     if base_id is None:
-        return {}
+        return {}, False
     base = checkpoints.load_matches(s3_client, bucket, base_id, reuse=True)
     if base is None:
-        return {}
+        return {}, False
     reused: dict[tuple[str, str], tuple[Any, Any]] = {}
     for a, b in pairs:
         if (a, b) in base:
@@ -552,7 +631,8 @@ def _reused_matches(
         elif (b, a) in base:
             first, second = base[(b, a)]
             reused[(a, b)] = (second, first)
-    return reused
+    whole = len(base) == len(set(pairs)) and all(pair in base for pair in pairs)
+    return reused, whole
 
 
 def _compress(
@@ -650,6 +730,23 @@ def _download_dir(s3_client: Any, bucket: str, prefix: str, names: tuple[str, ..
         else:
             with path.open("wb") as f:
                 copyfileobj(s3_client.get_object(Bucket=bucket, Key=key)["Body"], f, 16 * 2**20)
+
+
+# Turns the frame poses of a one-camera rig whose images are turned upright (UPRIGHT_FROM_SENSOR): the poses then
+# belong to the camera of the turned image. A rig with more cameras is not turned: the rig frame is the reference
+# camera, so the other cameras' cam_from_rig would need the turn too (no capture has that). Returns what was done, or
+# None (nothing to turn).
+def turn_priors_upright(rig: Rig) -> str | None:
+    reference = next(camera for camera, _ in rig.cameras.values() if camera.ref_sensor)
+    orientation = reference.camera_config.orientation
+    turn = UPRIGHT_FROM_SENSOR.get(orientation)
+    if turn is None:
+        return None
+    if len(rig.cameras) > 1:
+        return f"reference camera {orientation} in a rig of {len(rig.cameras)} cameras: frame poses NOT turned"
+    for transform in rig.frame_poses.values():
+        transform.rotation = transform.rotation @ turn.T
+    return f"{len(rig.frame_poses)} frame poses turned upright ({orientation}: sensor camera to the turned image)"
 
 
 def _working_rigs(rigs: dict[str, Rig], new_rigs: frozenset[str], ring: set[tuple[str, str]]) -> dict[str, Rig]:

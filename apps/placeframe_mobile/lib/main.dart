@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:geolocator/geolocator.dart';
@@ -29,6 +28,8 @@ import 'issue_report.dart';
 import 'localization.dart';
 import 'login_screen.dart';
 import 'camera_import.dart';
+import 'capture_status.dart';
+import 'capture_upload.dart';
 import 'capture_view.dart';
 import 'map_picker.dart';
 import 'navigate.dart';
@@ -231,7 +232,15 @@ class _PlaceframeAppState extends State<PlaceframeApp> {
               appBar: AppBar(title: Text(['Localize', 'Capture', 'Settings'][_tab]), actions: const [ReportIssueButton()]),
               body: IndexedStack(index: _tab, children: [
                 LocalizeScreen(session: _session),
-                CaptureScreen(config: widget.config, api: widget.api, session: _session),
+                CaptureScreen(
+                    config: widget.config,
+                    api: widget.api,
+                    session: _session,
+                    onOpenMap: (id) async {
+                      setState(() => _tab = 0);
+                      await _session.loadMaps();
+                      await _session.select({id});
+                    }),
                 SettingsScreen(
                     config: widget.config,
                     auth: widget.auth,
@@ -552,37 +561,27 @@ class _Details extends StatelessWidget {
 // ------------------------------------------------------------------------------------------------ capture
 
 class CaptureScreen extends StatefulWidget {
-  const CaptureScreen({super.key, required this.config, required this.api, required this.session});
+  const CaptureScreen(
+      {super.key, required this.config, required this.api, required this.session, this.onOpenMap, this.sync, this.unmetered});
   final Config config;
   final PlaceframeApi api;
   final LocalizationSession session; // pauses while a capture is recorded: both need the AR session
+  // "Open map" of a capture whose map is served: localize with that map (the app selects it and shows Localize).
+  final void Function(String mapId)? onOpenMap;
+  final CaptureSync? sync; // for the tests
+  final Future<bool> Function()? unmetered; // for the tests (default: the phone's network, Wi-Fi only)
 
   @override
   State<CaptureScreen> createState() => _CaptureScreenState();
 }
 
-// A capture kept on the device, with its server-side progress (saved next to the capture as `<id>.json`).
-class LocalCapture {
-  LocalCapture(this.json);
-  final Map<String, dynamic> json;
-  String get id => json['id'] as String;
-  String get name => json['name'] as String;
-  String? get status => json['status'] as String?;
-
-  static Future<List<LocalCapture>> all() async {
-    final root = await CaptureSession.root();
-    final files = root.listSync().whereType<File>().where((f) => f.path.endsWith('.json')).toList();
-    final list = [for (final f in files) LocalCapture(jsonDecode(await f.readAsString()) as Map<String, dynamic>)];
-    list.sort((a, b) => (b.json['recorded_at'] as String).compareTo(a.json['recorded_at'] as String));
-    return list;
-  }
-
-  Future<void> save() async =>
-      File('${(await CaptureSession.root()).path}/$id.json').writeAsString(jsonEncode(json));
-}
-
+// The Capture tab (#718, #719, #728): record a capture, then it uploads by itself on Wi-Fi with the map-updater's
+// upload API (as the web upload page); the server picks the map by the capture's GPS (the user's nearest map, else a
+// new map), builds, publishes and serves it. Each capture shows two bars (upload, processing) that change by
+// themselves: the screen asks for the status every second while it is shown. No map choice, no Create map step.
 class _CaptureScreenState extends State<CaptureScreen> {
   final _name = TextEditingController();
+  final _notes = TextEditingController();
   CaptureSession? _session;
   StreamSubscription<ArFrame>? _frames;
   StreamSubscription<Position>? _gps;
@@ -590,42 +589,30 @@ class _CaptureScreenState extends State<CaptureScreen> {
   String _tracking = '-';
   DateTime? _startedAt;
   List<LocalCapture> _captures = [];
-  bool _usePriors = true;
   String? _message;
-  final Set<String> _busy = {};
+  final Set<String> _busy = {}; // captures that upload now
+  final Map<String, UploadProgress> _uploads = {}; // the uploads in progress, by capture id
+  final Map<String, DateTime> _retryAt = {}; // an upload that failed starts again by itself after this time
+  String? _pollError; // the last status request failed
   Timer? _ticker;
-  // Where the capture goes: a new map, or merged into an existing map (needs the map-updater, Config.mapperUrl).
-  bool _newMap = true;
-  final Set<String> _target = {};
-  List<MapInfo> _maps = [];
   // Live view while recording.
   CaptureTrack _track = CaptureTrack();
   StreamSubscription<ArPose>? _poseSub;
   Pose? _lastPose;
   String _trackingReason = '';
+  late final CaptureSync _sync = widget.sync ?? CaptureSync(widget.api);
 
   @override
   void initState() {
     super.initState();
     _reload();
-    _loadMaps();
   }
-
-  Future<void> _loadMaps() async {
-    try {
-      final maps = await widget.api.maps();
-      maps.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      if (mounted) setState(() => _maps = maps);
-    } catch (e) {
-      debugPrint('PF: capture: maps not loaded: $e');
-    }
-  }
-
-  MapInfo? get _targetMap => _newMap ? null : _maps.where((m) => _target.contains(m.id)).firstOrNull;
 
   @override
   void dispose() {
     _ticker?.cancel();
+    _name.dispose();
+    _notes.dispose();
     super.dispose();
   }
 
@@ -656,7 +643,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
       _lastPose = p.worldFromCamera;
       _track.addPose(p.worldFromCamera);
     });
-    debugPrint('PF: capture started ${session.id}: ${_newMap ? 'new map' : 'into ${_targetMap?.name}'}');
+    debugPrint('PF: capture started ${session.id}');
     if (await ensureLocationPermission()) {
       _gps = Geolocator.getPositionStream(locationSettings: const LocationSettings(accuracy: LocationAccuracy.best))
           .listen((p) {
@@ -683,10 +670,11 @@ class _CaptureScreenState extends State<CaptureScreen> {
     await ArFrames.stop();
     setState(() => _session = null);
     await widget.session.resume();
+    LocalCapture? saved;
     try {
       final tar = await session.finish(widget.config.captureIntervalSeconds);
       final name = _name.text.trim().isEmpty ? 'phone capture ${session.id}' : _name.text.trim();
-      await LocalCapture({
+      saved = LocalCapture({
         'id': session.id,
         'name': name,
         'recorded_at': _startedAt!.toUtc().toIso8601String(),
@@ -694,236 +682,313 @@ class _CaptureScreenState extends State<CaptureScreen> {
         'tar': tar.path,
         'tar_bytes': await tar.length(),
         'has_location': await File('${session.dir.path}/location.json').exists(),
-        if (_targetMap != null) 'target_map_id': _targetMap!.id,
-        if (_targetMap != null) 'target_map_name': _targetMap!.name,
         'distance_m': _track.distance,
+        'notes': _notes.text.trim(),
         'status': 'recorded',
-      }).save();
+      });
+      await saved.save();
       await session.dir.delete(recursive: true); // the tar holds everything
+      _notes.clear();
       _message = 'Recorded ${session.frames} frames';
     } catch (e) {
       _message = '$e';
       debugPrint('PF: capture ${session.id} not saved: $e');
     }
     await _reload();
+    // The upload starts by itself (after the daily upload consent).
+    final c = _captures.where((c) => c.id == saved?.id).firstOrNull;
+    if (c != null) await _upload(c);
   }
 
+  // Asks for the daily upload consent (Wi-Fi only), then uploads [c]. The poll starts it again by itself after an
+  // interruption (no Wi-Fi, a network error, the app closed).
   Future<void> _upload(LocalCapture c) async {
-    // The daily upload consent (lib/consent.dart). This upload goes on any network.
     final gate = ConsentGate.instance;
-    if (gate != null && !await gate.upload(context, wifiOnly: false)) return;
-    if (!mounted) return;
-    setState(() => _busy.add(c.id));
+    if (gate != null && !await gate.upload(context, wifiOnly: true)) return;
+    c.json['upload_wanted'] = true;
+    await c.save();
+    await _send(c);
+  }
+
+  Future<void> _send(LocalCapture c) async {
+    if (_busy.contains(c.id) || c.uploaded) return;
+    if (!await (widget.unmetered ?? unmeteredNetwork)()) {
+      if (c.status != 'waiting for Wi-Fi') {
+        c.json['status'] = 'waiting for Wi-Fi';
+        await c.save();
+      }
+      if (mounted) setState(() {});
+      return;
+    }
+    final up = UploadProgress((c.json['tar_bytes'] as num?)?.toInt() ?? 0);
+    setState(() {
+      _busy.add(c.id);
+      _uploads[c.id] = up;
+    });
+    var shownAt = DateTime.fromMillisecondsSinceEpoch(0);
     try {
       c.json['status'] = 'uploading';
-      setState(() {});
-      final captureId = await widget.api
-          .uploadCapture(File(c.json['tar'] as String), c.name, DateTime.parse(c.json['recorded_at'] as String));
-      c.json['capture_session_id'] = captureId;
-      final target = c.json['target_map_id'] as String?;
-      if (target != null) {
-        // Merged into the existing map by the map-updater (it registers the capture to the map and rebuilds it).
-        c.json['merge_job'] = await widget.api.mergeIntoMap(captureId, target, c.name);
-        c.json['status'] = 'merging into ${c.json['target_map_name']}: queued';
-        return;
-      }
-      final options = _usePriors ? {'use_prior_position': true, 'pose_prior_position_sigma_m': 2.0} : <String, dynamic>{};
-      final rec = await widget.api.createReconstruction(captureId, options);
-      c.json['reconstruction_id'] = rec['id'];
-      c.json['status'] = rec['status'];
+      await c.save();
+      await CaptureUploader(widget.api).upload(File(c.json['tar'] as String), c.id,
+          notes: c.notes,
+          name: c.name,
+          sha256: c.json['tar_sha256'] as String?,
+          onStart: (id, sha) {
+            c.json['upload_id'] = id;
+            c.json['tar_sha256'] = sha;
+            c.save();
+          },
+          onProgress: (sent, total) {
+            up
+              ..sentAtStart ??= sent
+              ..sent = sent
+              ..total = total;
+            // The upload bar moves 5 times a second at most.
+            final now = DateTime.now();
+            if (mounted && (sent >= total || now.difference(shownAt) > const Duration(milliseconds: 200))) {
+              shownAt = now;
+              setState(() {});
+            }
+          });
+      c.json['sent_complete'] = true; // the storage has all bytes; the server seals the upload in a few seconds
+      c.json['up'] = {...?(c.json['up'] as Map<String, dynamic>?), 'state': 'verifying', 'offset': c.json['tar_bytes'], 'size': c.json['tar_bytes']};
+      c.json['status'] = 'uploaded';
+      _retryAt.remove(c.id);
     } catch (e) {
       c.json['status'] = 'upload failed: $e';
+      _retryAt[c.id] = DateTime.now().add(const Duration(seconds: 30));
+      debugPrint('PF: capture ${c.id}: upload failed: $e');
     } finally {
       await c.save();
       _busy.remove(c.id);
-      await _reload();
+      _uploads.remove(c.id);
+      if (mounted) setState(() {});
     }
   }
 
-  Future<void> _refresh(LocalCapture c) async {
-    final jobId = c.json['merge_job'] as String?;
-    if (jobId != null) {
-      try {
-        final j = await widget.api.mergeJob(jobId);
-        if (j != null) {
-          final mapId = (j['result'] as Map<String, dynamic>?)?['map_id'];
-          c.json['status'] = 'merging into ${c.json['target_map_name']}: ${j['state']}'
-              '${j['current'] != null ? ' (${j['current']})' : ''}${j['error'] != null ? ' — ${j['error']}' : ''}';
-          if (mapId != null) c.json['map_id'] = mapId;
-          await c.save();
-        }
-      } catch (e) {
-        _message = '$e';
+  // Every second while the Capture tab is shown (StatusPoller): the status of the uploaded captures, the uploads that
+  // must start again, and the automatic delete of served captures when that setting is on.
+  Future<void> _pollStatus() async {
+    final now = DateTime.now();
+    for (final c in _captures.where((c) =>
+        c.json['upload_wanted'] == true && !c.uploaded && !_busy.contains(c.id) && !now.isBefore(_retryAt[c.id] ?? now))) {
+      unawaited(_send(c));
+    }
+    try {
+      final deleted = await _sync.poll(_captures, autoDelete: widget.config.autoDeleteServedCaptures, skip: _busy);
+      _pollError = null;
+      if (deleted.isNotEmpty) {
+        _message = 'Deleted from the phone (map served): ${deleted.join(', ')}';
+        await _reload();
       }
-      return _reload();
-    }
-    final rid = c.json['reconstruction_id'] as String?;
-    if (rid == null) return;
-    try {
-      final rec = await widget.api.reconstruction(rid);
-      final cur = rec['progress_current'], tot = rec['progress_total'];
-      c.json['status'] = '${rec['status']}${cur != null && tot != null ? ' $cur/$tot' : ''}';
-      if (rec['status'] == 'failed') c.json['status'] = 'failed: ${rec['error'] ?? ''}';
-      await c.save();
     } catch (e) {
-      _message = '$e';
+      _pollError = 'Status not updated: $e';
     }
-    await _reload();
+    if (mounted) setState(() {});
   }
 
-  Future<void> _createMap(LocalCapture c) async {
-    try {
-      final map = await widget.api.createMap(c.json['reconstruction_id'] as String, c.name);
-      c.json['map_id'] = map.id;
-      c.json['status'] = 'map created';
-      await c.save();
-    } catch (e) {
-      _message = '$e';
-    }
-    await _reload();
+  Future<void> _editNotes(LocalCapture c) async {
+    final text = await showDialog<String>(context: context, builder: (_) => NotesDialog(initial: c.notes));
+    if (text == null) return;
+    await _sync.setNotes(c, text);
+    if (mounted) setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
     final s = _session;
-    return ListView(padding: const EdgeInsets.all(16), children: [
-      // Recordings of an Insta360 camera (lib/camera_import.dart): copied to the phone, then uploaded on Wi-Fi.
-      if (ImportQueue.instance != null && s == null) ...[
-        Semantics(
-            label: 'Import from camera',
-            hint: 'Copies recordings from an Insta360 camera and uploads them',
-            button: true,
-            excludeSemantics: true,
-            onTap: () => openImportFromCamera(context, widget.session),
-            child: FilledButton.icon(
-                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(88)),
-                icon: const Icon(Icons.camera_alt_outlined),
-                label: const Text('Import from camera'),
-                onPressed: () => openImportFromCamera(context, widget.session))),
-        const SizedBox(height: 16),
-      ],
-      TextField(controller: _name, enabled: s == null, decoration: const InputDecoration(labelText: 'Capture name (optional)')),
-      const SizedBox(height: 8),
-      SegmentedButton<bool>(
-        segments: [
-          const ButtonSegment(value: true, label: Text('New map')),
-          ButtonSegment(value: false, label: const Text('Add to existing map'), enabled: widget.config.mapperUrl.isNotEmpty),
-        ],
-        selected: {_newMap},
-        onSelectionChanged: s != null ? null : (v) => setState(() => _newMap = v.first),
-      ),
-      if (widget.config.mapperUrl.isEmpty)
-        Text('Adding to an existing map needs a map-updater (Settings).', style: Theme.of(context).textTheme.bodySmall),
-      if (!_newMap) ...[
-        const SizedBox(height: 8),
-        MapPicker(
-          maps: _maps,
-          selected: _target,
-          enabled: s == null,
-          // One target map: the latest one ticked.
-          onChanged: (ids) => setState(() {
-            final added = ids.difference(_target);
-            _target
-              ..clear()
-              ..addAll(added.isNotEmpty ? {added.first} : ids.take(1));
-          }),
-        ),
-        if (_targetMap != null)
-          Text('Start and end in an area the map already covers.', style: Theme.of(context).textTheme.bodySmall),
-      ],
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        value: _usePriors,
-        onChanged: (v) => setState(() => _usePriors = v),
-        title: const Text('Use AR poses as position priors'),
-        subtitle: const Text('Guides the build with the phone’s tracking (2 m prior). Off = Placeframe defaults.'),
-      ),
-      FilledButton.icon(
-        onPressed: s != null ? _stopRecording : (!_newMap && _targetMap == null ? null : _record),
-        icon: Icon(s == null ? Icons.fiber_manual_record : Icons.stop),
-        label: Text(s == null ? 'Start recording' : 'Stop recording'),
-      ),
-      if (s != null) ...[
-        const SizedBox(height: 8),
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          // The latest frame captured, turned upright.
-          if (_track.lastFrame != null)
-            SizedBox(
-              width: 110,
-              child: RotatedBox(
-                quarterTurns: switch (_track.lastFrame!.orientation) { 'RIGHT_TOP' => 1, 'LEFT_BOTTOM' => 3, 'BOTTOM_RIGHT' => 2, _ => 0 },
-                child: Image.memory(_track.lastFrame!.jpeg, gaplessPlayback: true, fit: BoxFit.contain),
-              ),
-            ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${s.frames} frames captured (${s.received} received)'),
-              Text('${_track.distance.toStringAsFixed(1)} m walked · ${DateTime.now().difference(_startedAt!).inSeconds} s'),
-              if (_track.position != null) Text('xyz ${_track.position!.map((v) => v.toStringAsFixed(2)).join(', ')} m'),
-              Text('Tracking: $_tracking${_trackingReason.isEmpty ? '' : ' ($_trackingReason)'}',
-                  style: TextStyle(color: _tracking == 'normal' ? null : Colors.orange)),
-              Text('${_track.landmarks.length} landmarks'),
-              Text(_fix == null ? 'GPS: waiting for a fix…' : 'GPS ± ${_fix!.accuracy.round()} m'),
-            ]),
+    return StatusPoller(
+        onTick: _pollStatus,
+        child: ListView(padding: const EdgeInsets.all(16), children: [
+          // "Import from camera" is hidden until the cable transfer works (#719): showCameraImport.
+          if (showCameraImport && ImportQueue.instance != null && s == null) ...[
+            Semantics(
+                label: 'Import from camera',
+                hint: 'Copies recordings from an Insta360 camera and uploads them',
+                button: true,
+                excludeSemantics: true,
+                onTap: () => openImportFromCamera(context, widget.session),
+                child: FilledButton.icon(
+                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(88)),
+                    icon: const Icon(Icons.camera_alt_outlined),
+                    label: const Text('Import from camera'),
+                    onPressed: () => openImportFromCamera(context, widget.session))),
+            const SizedBox(height: 16),
+          ],
+          TextField(
+              controller: _name, enabled: s == null, decoration: const InputDecoration(labelText: 'Capture name (optional)')),
+          const SizedBox(height: 8),
+          TextField(
+            key: const Key('capture-notes'),
+            controller: _notes,
+            maxLength: 500,
+            minLines: 1,
+            maxLines: 3,
+            decoration: const InputDecoration(
+                labelText: 'Notes (optional)', hintText: 'For example: the place, the floor, what you walked'),
           ),
-        ]),
-        const SizedBox(height: 8),
-        AspectRatio(
-          aspectRatio: 1,
-          child: CustomPaint(painter: CaptureTopDown(_track, _lastPose, _track.path.length * 100000 + _track.landmarks.length)),
-        ),
-        const Text('Walk slowly; keep the phone steady and the scene textured.'),
-      ],
-      if (_message != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_message!)),
-      const Divider(height: 32),
-      Row(children: [
-        Text('Captures on this device', style: Theme.of(context).textTheme.titleSmall),
-        const Spacer(),
-        IconButton(
-            onPressed: () async {
-              for (final c in _captures) {
-                await _refresh(c);
-              }
-            },
-            icon: const Icon(Icons.refresh)),
-      ]),
-      for (final c in _captures)
-        Card(
-          child: ListTile(
-            title: Text(c.name),
-            subtitle: Text('${c.json['frames']} frames · ${((c.json['tar_bytes'] as num) / 1e6).toStringAsFixed(1)} MB'
-                '${c.json['has_location'] == true ? ' · GPS' : ' · no GPS'}'
-                '${c.json['target_map_name'] != null ? ' · into ${c.json['target_map_name']}' : ' · new map'}\n${c.status ?? ''}'),
-            isThreeLine: true,
-            trailing: _busy.contains(c.id)
-                ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
-                : PopupMenuButton<String>(
-                    onSelected: (a) async {
-                      if (a == 'upload') await _upload(c);
-                      if (a == 'refresh') await _refresh(c);
-                      if (a == 'map') await _createMap(c);
-                      if (a == 'delete') {
-                        await CaptureSession.delete(c.id);
-                        await _reload();
-                      }
-                    },
-                    itemBuilder: (_) => [
-                      if (c.json['capture_session_id'] == null)
-                        PopupMenuItem(
-                            value: 'upload',
-                            child: Text(c.json['target_map_id'] != null ? 'Upload and merge into the map' : 'Upload and build')),
-                      if (c.json['reconstruction_id'] != null || c.json['merge_job'] != null)
-                        const PopupMenuItem(value: 'refresh', child: Text('Refresh status')),
-                      if ((c.status ?? '').startsWith('succeeded') && c.json['map_id'] == null)
-                        const PopupMenuItem(value: 'map', child: Text('Create map')),
-                      const PopupMenuItem(value: 'delete', child: Text('Delete from device')),
-                    ],
+          Text('The map is chosen by the capture’s GPS: your nearest map, else a new map. Uploads use Wi-Fi only.',
+              style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            onPressed: s != null ? _stopRecording : _record,
+            icon: Icon(s == null ? Icons.fiber_manual_record : Icons.stop),
+            label: Text(s == null ? 'Start recording' : 'Stop recording'),
+          ),
+          if (s != null) ...[
+            const SizedBox(height: 8),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              // The latest frame captured, turned upright.
+              if (_track.lastFrame != null)
+                SizedBox(
+                  width: 110,
+                  child: RotatedBox(
+                    quarterTurns: switch (_track.lastFrame!.orientation) { 'RIGHT_TOP' => 1, 'LEFT_BOTTOM' => 3, 'BOTTOM_RIGHT' => 2, _ => 0 },
+                    child: Image.memory(_track.lastFrame!.jpeg, gaplessPlayback: true, fit: BoxFit.contain),
                   ),
+                ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${s.frames} frames captured (${s.received} received)'),
+                  Text('${_track.distance.toStringAsFixed(1)} m walked · ${DateTime.now().difference(_startedAt!).inSeconds} s'),
+                  if (_track.position != null) Text('xyz ${_track.position!.map((v) => v.toStringAsFixed(2)).join(', ')} m'),
+                  Text('Tracking: $_tracking${_trackingReason.isEmpty ? '' : ' ($_trackingReason)'}',
+                      style: TextStyle(color: _tracking == 'normal' ? null : Colors.orange)),
+                  Text('${_track.landmarks.length} landmarks'),
+                  Text(_fix == null ? 'GPS: waiting for a fix…' : 'GPS ± ${_fix!.accuracy.round()} m'),
+                ]),
+              ),
+            ]),
+            const SizedBox(height: 8),
+            AspectRatio(
+              aspectRatio: 1,
+              child: ClipRect(
+                  child: CustomPaint(
+                      painter: CaptureTopDown(_track, _lastPose, _track.path.length * 100000 + _track.landmarks.length))),
+            ),
+            const Text('Walk slowly; keep the phone steady and the scene textured.'),
+          ],
+          if (_message != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_message!)),
+          const Divider(height: 32),
+          Text('Captures on this device', style: Theme.of(context).textTheme.titleSmall),
+          CheckboxListTile(
+            key: const Key('auto-delete'),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            value: widget.config.autoDeleteServedCaptures,
+            onChanged: (v) => setState(() => widget.config.autoDeleteServedCaptures = v ?? false),
+            title: const Text('Auto-delete after the map is served'),
+            subtitle: const Text('Deletes a capture from this phone when its map is ready for localization.'),
           ),
-        ),
-    ]);
+          if (_pollError != null)
+            Text(_pollError!, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.orange)),
+          for (final c in _captures) _card(context, c),
+        ]));
   }
+
+  Widget _card(BuildContext context, LocalCapture c) {
+    final up = c.json['up'] as Map<String, dynamic>?;
+    final mapId = (up?['map_id'] ?? c.json['map_id']) as String?;
+    final served = isServed(up);
+    final small = Theme.of(context).textTheme.bodySmall;
+    return Card(
+      key: Key('capture-${c.id}'),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 4, 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Expanded(child: Text(c.name, style: Theme.of(context).textTheme.titleMedium)),
+            if (c.safeToDelete)
+              const Padding(
+                padding: EdgeInsets.only(left: 8),
+                child: Chip(
+                    key: Key('safe-to-delete'),
+                    avatar: Icon(Icons.check_circle, color: Colors.green, size: 18),
+                    label: Text('Safe to delete'),
+                    visualDensity: VisualDensity.compact),
+              ),
+            PopupMenuButton<String>(
+              onSelected: (a) async {
+                if (a == 'upload') await _upload(c);
+                if (a == 'notes') await _editNotes(c);
+                if (a == 'open' && mapId != null) widget.onOpenMap?.call(mapId);
+                if (a == 'delete') {
+                  await CaptureSession.delete(c.id);
+                  await _reload();
+                }
+              },
+              itemBuilder: (_) => [
+                if (!c.uploaded && !_busy.contains(c.id) && c.json['reconstruction_id'] == null && c.json['merge_job'] == null)
+                  PopupMenuItem(value: 'upload', child: Text(c.json['upload_id'] != null ? 'Continue the upload' : 'Upload')),
+                const PopupMenuItem(value: 'notes', child: Text('Notes…')),
+                if (served && mapId != null && widget.onOpenMap != null) const PopupMenuItem(value: 'open', child: Text('Open map')),
+                if (!_busy.contains(c.id)) const PopupMenuItem(value: 'delete', child: Text('Delete from device')),
+              ],
+            ),
+          ]),
+          Padding(
+            padding: const EdgeInsets.only(right: 12, bottom: 8),
+            child: Text(
+                '${c.json['frames']} frames · ${((c.json['tar_bytes'] as num) / 1e6).toStringAsFixed(1)} MB'
+                '${c.json['has_location'] == true ? ' · GPS' : ' · no GPS'}'
+                '${c.notes.isNotEmpty ? '\nNotes: ${c.notes}' : ''}',
+                style: small),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: CaptureProgressBars(state: captureProgress(c.json, _uploads[c.id])),
+          ),
+          if (served && mapId != null && widget.onOpenMap != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                  key: const Key('open-map'),
+                  onPressed: () => widget.onOpenMap!(mapId),
+                  icon: const Icon(Icons.map_outlined),
+                  label: const Text('Open map')),
+            ),
+        ]),
+      ),
+    );
+  }
+}
+
+// Notes of a capture, also after the capture and after the upload (they go to the upload record; the web upload page
+// shows them).
+class NotesDialog extends StatefulWidget {
+  const NotesDialog({super.key, required this.initial});
+  final String initial;
+
+  @override
+  State<NotesDialog> createState() => _NotesDialogState();
+}
+
+class _NotesDialogState extends State<NotesDialog> {
+  late final _text = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Notes'),
+        content: TextField(
+            key: const Key('notes-field'),
+            controller: _text,
+            autofocus: true,
+            maxLength: 500,
+            minLines: 2,
+            maxLines: 5,
+            decoration: const InputDecoration(hintText: 'Your comments about this recording')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, _text.text), child: const Text('Save')),
+        ],
+      );
 }
 
 // ------------------------------------------------------------------------------------------------ settings
@@ -975,19 +1040,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             label: const Text('Uploads'),
             onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
                 builder: (_) => UploadsScreen(env: uploadsEnv(widget.session!))))),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: ImportQueue.instance!.allowMetered,
-          onChanged: (v) async {
-            try {
-              await ImportQueue.instance!.setAllowMetered(v);
-            } catch (_) {}
-            if (mounted) setState(() {});
-          },
-          title: const Text('Upload recordings on mobile data'),
-          subtitle: const Text('Off: recordings upload only on Wi-Fi. On: they also upload on mobile data. A recording '
-              'is 2 to 10 gigabytes.'),
-        ),
         const SizedBox(height: 12),
       ],
       // The consent confirmations (lib/consent.dart): Always accept can be turned off here.
@@ -1104,9 +1156,16 @@ UploadsEnv uploadsEnv(LocalizationSession session) => UploadsEnv(
     say: (text, key) => _sayImport(session, text, key),
     server: () => session.config.mapperUrl,
     user: () => session.config.username,
-    mapId: () => session.selected.firstOrNull,
+    maps: () => _allMaps(session),
     debug: kDebugMode,
     askNotifications: _askNotifications);
+
+// All maps of the user, newest first: the map list of Change… in Import status.
+Future<List<MapInfo>> _allMaps(LocalizationSession session) async {
+  final maps = await session.api.maps();
+  maps.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  return maps;
+}
 
 // Import status: the recordings with the state of each one (the button, and the voice command "import status").
 void openImportStatus(BuildContext context, LocalizationSession session) {
@@ -1118,7 +1177,14 @@ void openImportStatus(BuildContext context, LocalizationSession session) {
 const _fakeCameraUrl = String.fromEnvironment('PF_FAKE_CAMERA');
 
 // Import from camera (the button on the Capture tab, and the voice command "import from camera").
+// Import from camera is hidden (the button) and refused (the voice command) until the cable transfer works (#719).
+// The emulator tests build with --dart-define=PF_CAMERA_IMPORT=true (tool/sim_test/run_all.py).
+const showCameraImport = bool.fromEnvironment('PF_CAMERA_IMPORT');
+
 void openImportFromCamera(BuildContext context, LocalizationSession session) {
+  if (!showCameraImport) {
+    return _sayImport(session, 'Import from camera is turned off for now, until the cable transfer is fixed.', 'import');
+  }
   final queue = ImportQueue.instance;
   if (queue == null) return _sayImport(session, 'Import from camera is not available on this device.', 'import');
   Sim.event({'ev': 'import', 'step': 'open'});
@@ -1133,12 +1199,6 @@ void openImportFromCamera(BuildContext context, LocalizationSession session) {
                 sp.sayAndWait(importCue(sp.now, text, key, state: key == 'import'), timeout: sayTimeout(text)),
             server: () => session.config.mapperUrl,
             user: () => session.config.username,
-            maps: () async {
-              final maps = await session.api.maps();
-              maps.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-              return maps;
-            },
-            mapInUse: () => session.selected.firstOrNull,
             notificationsNeeded: _notificationDialogComes,
             askNotifications: _askNotifications,
             openStatus: (context) => openImportStatus(context, session),

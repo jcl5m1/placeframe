@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +8,7 @@ import 'package:placeframe_mobile/camera_import.dart';
 import 'package:placeframe_mobile/import_queue.dart';
 import 'package:placeframe_mobile/import_speech.dart';
 import 'package:placeframe_mobile/speech_level.dart';
+import 'package:placeframe_mobile/upload_info.dart';
 import 'package:placeframe_mobile/voice_command.dart';
 
 import 'import_queue_fake.dart';
@@ -116,8 +116,8 @@ void main() {
     test('the end of the copy', () {
       expect(ImportText.copyEnd(reason: 'done', copied: 3, total: 3),
           'All 3 recordings are on the phone. You can turn the camera off. The upload starts when the phone is on Wi-Fi.');
-      expect(ImportText.copyEnd(reason: 'done', copied: 1, total: 1, allowMetered: true),
-          'The recording is on the phone. You can turn the camera off. The upload starts when the phone has a connection.');
+      expect(ImportText.copyEnd(reason: 'done', copied: 1, total: 1),
+          'The recording is on the phone. You can turn the camera off. The upload starts when the phone is on Wi-Fi.');
       expect(ImportText.copyEnd(reason: 'done', copied: 2, total: 3, failed: 1),
           '2 of 3 recordings are on the phone. 1 recording could not be copied. Open Import status for the reason. '
           'You can turn the camera off. The upload starts when the phone is on Wi-Fi.');
@@ -146,9 +146,9 @@ void main() {
       expect(spokenChange(r('copying', 500), r('copy_waiting', 500, code: 'camera_gone')), isNull);
       expect(spokenChange(r('copied', 1000), r('upload_waiting', 1000)), isNull);
       expect(spokenChange(r('copying', 900), r('failed', 0, code: 'bad_copy'))!.key, 'import');
-      expect(rowStatus(r('copying', 640), allowMetered: false), 'Copying from the camera, 64 percent');
-      expect(rowStatus(r('copy_waiting', 500), allowMetered: false), 'Waits for the camera, 50 percent copied');
-      expect(rowStatus(r('paused', 500), allowMetered: false), 'Paused, 50 percent copied from the camera');
+      expect(rowStatus(r('copying', 640)), 'Copying from the camera, 64 percent');
+      expect(rowStatus(r('copy_waiting', 500)), 'Waits for the camera, 50 percent copied');
+      expect(rowStatus(r('paused', 500)), 'Paused, 50 percent copied from the camera');
     });
 
     test('the voice commands', () {
@@ -171,6 +171,7 @@ void main() {
     late ImportQueue queue;
     late List<String> said; // "key|text"
     late List<String> order; // spoken lines and Android dialogs, in order
+    late List<String> announced; // TalkBack announcements
     var notificationsNeeded = false;
     var statusOpened = 0;
 
@@ -185,6 +186,7 @@ void main() {
       fake = FakeTransfer();
       said = [];
       order = [];
+      announced = [];
       notificationsNeeded = false;
       statusOpened = 0;
       fake.rec('VID_20261205_140500_00_003.insv', at(5, 14, 5), size: 6 << 30);
@@ -198,7 +200,7 @@ void main() {
       ]);
     });
 
-    ImportEnv env({String? mapInUse = 'm1'}) => ImportEnv(
+    ImportEnv env() => ImportEnv(
         camera: CameraImport(queue),
         say: (text, key) {
           said.add('$key|$text');
@@ -210,20 +212,19 @@ void main() {
         },
         server: () => 'https://pf.test/mapper/api',
         user: () => 'ann',
-        maps: () async => [],
-        mapInUse: () => mapInUse,
         notificationsNeeded: () async => notificationsNeeded,
         askNotifications: () async => order.add('dialog: notifications'),
         openStatus: (_) => statusOpened++,
         testCamera: true,
+        announce: announced.add,
         now: () => now);
 
-    Future<void> open(WidgetTester tester, {String? mapInUse = 'm1'}) async {
+    Future<void> open(WidgetTester tester) async {
       await startQueue();
       tester.view.physicalSize = const Size(1080, 12000);
       tester.view.devicePixelRatio = 2.0;
       addTearDown(tester.view.reset);
-      await tester.pumpWidget(MaterialApp(home: ImportScreen(env: env(mapInUse: mapInUse))));
+      await tester.pumpWidget(MaterialApp(home: ImportScreen(env: env())));
       await tester.pumpAndSettle();
     }
 
@@ -245,19 +246,24 @@ void main() {
       expect(find.bySemanticsLabel('3 December 09:00, 12 minutes, 2.0 gigabytes, map ready.'), findsOneWidget);
       expect(find.bySemanticsLabel('2 December 09:00, 12 minutes, 2.0 gigabytes, not supported yet.'), findsOneWidget);
       // Each control is at least 88 dp high.
-      for (final label in ['Today 14:05, 12 minutes, 6.0 gigabytes, new, selected.', 'Choose a map myself', 'Create a new map',
-        'Pick the map by GPS', 'Wi-Fi only', 'Wi-Fi and mobile data', 'Start import, 2 recordings, 10.0 gigabytes', 'Import status']) {
+      for (final label in ['Today 14:05, 12 minutes, 6.0 gigabytes, new, selected.',
+        'Start import, 2 recordings, 10.0 gigabytes', 'Import status']) {
         expect(tester.getSize(find.bySemanticsLabel(label)).height, greaterThanOrEqualTo(88), reason: label);
       }
-      for (final text in ['Make the updated map the active one', 'Keep the copies on this phone after the upload']) {
+      for (final text in ['Keep the copies on this phone after the upload']) {
         expect(tester.getSize(find.ancestor(of: find.text(text), matching: find.byType(SwitchListTile))).height, greaterThanOrEqualTo(88));
       }
-      // The map in use is the target. The GPS choice waits for the server.
-      expect(tester.getSemantics(find.bySemanticsLabel('Choose a map myself')), matchesSemantics(
-          label: 'Choose a map myself', hint: 'Adds the recordings to a map that you choose', hasCheckedState: true, isChecked: true,
-          isInMutuallyExclusiveGroup: true, hasEnabledState: true, isEnabled: true, hasTapAction: true));
-      expect(find.text('This is the map in use.'), findsOneWidget);
-      expect(tester.getSemantics(find.bySemanticsLabel('Pick the map by GPS')).getSemanticsData().hasAction(SemanticsAction.tap), isFalse);
+      // #545: no map question before the start; one line says that the server picks the map by GPS.
+      for (final gone in ['Where the recordings go', 'Choose a map myself', 'Create a new map', 'Pick the map by GPS',
+        'Name for the new map (optional)', 'Make the updated map the active one']) {
+        expect(find.text(gone), findsNothing, reason: gone);
+      }
+      expect(find.bySemanticsLabel(mapByGpsLine), findsOneWidget);
+      // Uploads use Wi-Fi only: no choice for mobile data.
+      for (final gone in ['Upload on', 'Wi-Fi only', 'Wi-Fi and mobile data']) {
+        expect(find.bySemanticsLabel(gone), findsNothing, reason: gone);
+      }
+      expect(find.text(uploadsOnWifiLine), findsOneWidget);
 
       // The user adds the short recording.
       await tester.tap(find.bySemanticsLabel('Yesterday 09:00, 20 seconds, 1.0 gigabytes, new, not selected.'));
@@ -273,8 +279,9 @@ void main() {
       await tester.pumpAndSettle();
       final a = fake.lastEnqueueCamera!;
       expect((a['paths'] as List).length, 3);
-      expect(a['target'], {'map_id': 'm1', 'new_map': false, 'folder': ''});
-      expect(a['replace'], isTrue);
+      expect(a['target'], {'map_id': 'gps', 'new_map': false, 'folder': ''});
+      expect(a['new_name'], '');
+      expect(a['replace'], isFalse);
       expect(a['keep_copy'], isFalse);
       expect(a['server'], 'https://pf.test/mapper/api');
       expect(a['user'], 'ann');
@@ -298,23 +305,41 @@ void main() {
       handle.dispose();
     });
 
-    testWidgets('the options of a new map go to the queue', (tester) async {
-      await open(tester, mapInUse: null);
-      // No map in use: a new map.
-      await tester.tap(find.bySemanticsLabel('Wi-Fi and mobile data'));
-      await tester.pump();
-      await tester.enterText(find.widgetWithText(TextField, 'Name for the new map (optional)'), ' Lakehouse ');
-      await tester.enterText(find.widgetWithText(TextField, 'Folder for the new map (optional)'), 'home/lake');
+    testWidgets('the options go to the queue, and the map is always picked by GPS', (tester) async {
+      await open(tester);
       await tester.tap(find.text('Keep the copies on this phone after the upload'));
       await tester.pump();
       await tester.tap(find.text('Start import'));
       await tester.pumpAndSettle();
       final a = fake.lastEnqueueCamera!;
-      expect(a['target'], {'map_id': null, 'new_map': true, 'folder': 'home/lake'});
-      expect(a['new_name'], 'Lakehouse');
+      expect(a['target'], {'map_id': 'gps', 'new_map': false, 'folder': ''});
       expect(a['replace'], isFalse);
       expect(a['keep_copy'], isTrue);
-      expect(fake.allowMetered, isTrue);
+      expect(a.keys, isNot(contains('allow_metered')));
+      expect(fake.calls, isNot(contains('settings')));
+    });
+
+    testWidgets('a recording of the import without GPS: the window opens on the Import screen, said and announced', (tester) async {
+      await open(tester);
+      await tester.tap(find.text('Start import'));
+      await tester.pumpAndSettle();
+      said.clear();
+      fake.change(1, {'state': 'processing', 'job_state': 'running', 'match_gps': 'none'});
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Where was this recording made?'), findsOneWidget);
+      expect(needed(), [NoGpsText.spoken(1)]);
+      expect(announced, [NoGpsText.limit]);
+      // The time limit closes it; the screen shows how to add a note later.
+      await tester.pump(const Duration(seconds: 31));
+      await tester.pumpAndSettle();
+      expect(find.text('Where was this recording made?'), findsNothing);
+      expect(find.text(NoGpsText.closed), findsOneWidget);
+      // One time for each row.
+      fake.change(1, {'job_text': 'stitch'});
+      await tester.pumpAndSettle();
+      expect(find.text('Where was this recording made?'), findsNothing);
     });
 
     testWidgets('Start import is on the screen with no scroll (a phone screen, the list is longer)', (tester) async {
@@ -485,8 +510,6 @@ void main() {
                   sayAndWait: (text, key) async => said.add(text),
                   server: () => 'https://pf.test/mapper/api',
                   user: () => 'ann',
-                  maps: () async => [],
-                  mapInUse: () => 'm1',
                   now: () => now))));
       await tester.pumpAndSettle();
     }
@@ -498,6 +521,26 @@ void main() {
       expect(ImportText.dialog('folder_picker_no_drive'), endsWith('Then choose Use this folder, then choose Allow. To stop, choose Back.'));
       expect(ImportText.cableNoDrive, contains('choose File Transfer'));
       expect(ImportText.started(2, 3 << 30, cable: true), 'Copying 2 recordings from the camera. About 3 minutes. Keep the camera on and the cable connected.');
+    });
+
+    testWidgets('with the Wi-Fi source in the build, the screen starts with the Wi-Fi search, but with the cable when '
+        'the phone sees a drive', (tester) async {
+      fake.sources = [
+        {'id': 'insta360', 'label': 'Insta360 camera over Wi-Fi', 'available': true, 'note': null},
+        {'id': 'saf', 'label': 'Use a cable or a card', 'available': true, 'note': null, 'ready': false},
+      ];
+      await open(tester);
+      expect(fake.lastConnect!['source'], 'insta360');
+      expect(said.first, ImportText.searching);
+
+      fake.sources = [
+        {'id': 'insta360', 'label': 'Insta360 camera over Wi-Fi', 'available': true, 'note': null},
+        {'id': 'saf', 'label': 'Use a cable or a card', 'available': true, 'note': null, 'ready': true},
+      ];
+      said.clear();
+      await open(tester);
+      expect(fake.lastConnect!['source'], 'saf');
+      expect(said.first, ImportText.cableSearching);
     });
 
     testWidgets('the screen says the cable step, then the picker line, then the picker opens, then the list', (tester) async {

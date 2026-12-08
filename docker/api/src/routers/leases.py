@@ -17,7 +17,20 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import func
 
+from .. import queue_info
 from ..database import get_worker_session
+
+OPEN_ACTIVE = tuple(
+    s
+    for s in ReconstructionStatus
+    if s
+    not in (
+        ReconstructionStatus.QUEUED,
+        ReconstructionStatus.SUCCEEDED,
+        ReconstructionStatus.FAILED,
+        ReconstructionStatus.CANCELLED,
+    )
+)
 
 # Local addition: LEASE_TIMEOUT_MINUTES shortens the reaper for preemptible (rented) workers, which send a
 # progress heartbeat every minute; a worker that stops heartbeating is treated as gone after this long.
@@ -80,6 +93,24 @@ async def request_lease(session: AsyncSession) -> LeaseResponse:
         capture_session_id=row.capture_session_id,
         options=manifest.options,
     )
+
+
+async def open_jobs(session: AsyncSession) -> tuple[list[queue_info.Job], list[queue_info.Job]]:
+    result = await session.execute(
+        select(Reconstruction)
+        .where(Reconstruction.status.in_((ReconstructionStatus.QUEUED, *OPEN_ACTIVE)))
+        .order_by(Reconstruction.created_at)
+    )
+    jobs = [
+        queue_info.Job(
+            id=r.id,
+            status=r.status.value,
+            progress_current=r.progress_current,
+            progress_total=r.progress_total,
+        )
+        for r in result.scalars().all()
+    ]
+    return [j for j in jobs if j.status == "queued"], [j for j in jobs if j.status != "queued"]
 
 
 async def _reap_stale_leases(session: AsyncSession) -> None:

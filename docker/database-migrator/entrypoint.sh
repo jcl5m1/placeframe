@@ -32,5 +32,6 @@ if [[ -n "${ALLOWED_HAZARDS}" ]]; then
   args+=(--allow-hazards "$ALLOWED_HAZARDS")
 fi
 
-echo "pg-schema-diff ${args[*]}"
+# The DSN holds the owner password: the log line shows it without the password.
+echo "pg-schema-diff ${args[*]//"${DB_PASSWORD}"/***}"
 exec pg-schema-diff "${args[@]}"

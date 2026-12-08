@@ -67,7 +67,9 @@ VIEWER = HOME / "pf_x5" / "viewer" / "maps"
 LAKEHOUSE = "913aee92-baec-4cf5-9ce0-2f2a075a858c"
 FAIRHILLS = "a981e274-5f05-42c2-9bef-8a41480a021d"
 DEFINES = {"PF_SIM": "true", "PF_SERVER": "http://10.0.2.2:8170", "PF_USER": "sim",
-           "PF_MAPPER_URL": "http://10.0.2.2:8170/mapper/api", "PF_DEFAULT_MAP": "lakehouse"}
+           "PF_MAPPER_URL": "http://10.0.2.2:8170/mapper/api", "PF_DEFAULT_MAP": "lakehouse",
+           # Import from camera is hidden in phone builds until the cable transfer works (#719); the tests keep it.
+           "PF_CAMERA_IMPORT": "true"}
 # Test points of interest: the object of this label with the highest confidence (the first of equals), named as a
 # user would. Map -> [(object label, level, POI name)].
 TEST_POIS = {
@@ -1351,8 +1353,9 @@ def set_wifi(on: bool) -> bool | None:
 def t_upload_queue(rn: Runner):
     """The recording upload queue: a file in the app's storage is added by the test command (no camera), uploads to
     the test server in pieces, continues after a process kill and after airplane mode, waits on a metered network
-    until the setting allows mobile data, refreshes the token after a 401, and waits for a sign-in (one
-    notification, one spoken line) when the session ended. The file is made here; nothing goes to a real server."""
+    (mobile data) with 'Waiting for Wi-Fi' until Wi-Fi is back (there is no setting for mobile data, and an old
+    allow_metered=true is ignored), refreshes the token after a 401, and waits for a sign-in (one notification, one
+    spoken line) when the session ended. The file is made here; nothing goes to a real server."""
     mb = 1 << 20
     i = rn.launch({"mode": "follow", "map_id": LAKEHOUSE, "start": {"level": 0, "p": [0.0, 0.0], "heading_deg": 0}})
     a = rn.speaker.offset()
@@ -1379,7 +1382,7 @@ def t_upload_queue(rn: Runner):
         return hashlib.sha256(blob).hexdigest()
 
     def enqueue(name: str):
-        return transfer("enqueue", {"paths": [f"{imports}/{name}"], "target": {"new_map": True}, "server": DEFINES["PF_MAPPER_URL"],
+        return transfer("enqueue", {"paths": [f"{imports}/{name}"], "target": {"map_id": "gps"}, "server": DEFINES["PF_MAPPER_URL"],
                                     "user": DEFINES["PF_USER"]})
 
     def uploads() -> dict:
@@ -1441,6 +1444,20 @@ def t_upload_queue(rn: Runner):
                    f"client={u1.get('client')} sha_ok={u1.get('sha256_ok')}"))
     checks.append(("the row is in processing and the copy on the phone is deleted",
                    r1.get("state") == "processing" and not has_copy("VID_sim_1.insv"), f"state={r1.get('state')} local_path={r1.get('local_path')}"))
+    # #545: the map by GPS, late information (POST /uploads/{id}/info), and the server's match in the row.
+    checks.append(("the upload asks the server to pick the map by GPS (map_id gps, no new map)",
+                   u1.get("map_id") == "gps" and not u1.get("new_map"), f"map_id={u1.get('map_id')} new_map={u1.get('new_map')}"))
+    info1, ierr = transfer("info", {"id": (ids or [0])[0], "fields": {"location_note": "Lake house, ground floor"}})
+    post("/sim/uploads", {"job": {"id": u1.get("id"), "state": "queued", "match": {"outcome": None, "by": "time", "gps": "none",
+                                                                              "text": "Grouped by time."},
+                                  "shared_candidate": {"map_id": "m9", "name": "Library", "owner": "bob", "distance_m": 120}}})
+    transfer("refresh")
+    time.sleep(2)
+    server_json = json.loads(row("VID_sim_1.insv").get("server_json") or "{}")
+    checks.append(("a location note after the upload goes to the server (POST /uploads/{id}/info), and the job poll keeps the match and another user's map",
+                   bool(info1 and info1.get("sent") and upload("VID_sim_1.insv").get("location_note") == "Lake house, ground floor"
+                        and server_json.get("match_gps") == "none" and (server_json.get("shared") or {}).get("map_id") == "m9"),
+                   f"answer={info1} err={ierr} server note={upload('VID_sim_1.insv').get('location_note')} row={server_json}"))
     # The short line with no file name (#529): one recording in the round.
     said_up = rn.log.wait(i, lambda e: e["ev"] == "cue" and e.get("text", "") == "Uploaded. Placeframe now builds the map.", 10)
     checks.append(("the app says 'Uploaded' (the app is open)", bool(said_up), said_up["text"] if said_up else "no cue"))
@@ -1555,9 +1572,27 @@ def t_upload_queue(rn: Runner):
     time.sleep(20)
     r4b = row("VID_sim_4b.insv")
     waits = not upload("VID_sim_4.insv").get("complete") and not upload("VID_sim_4b.insv").get("offset")
-    checks.append(("on mobile data a new recording waits (Wi-Fi only by default)",
+    checks.append(("on mobile data a new recording waits (Wi-Fi only, always)",
                    bool(metered and waits and r4b.get("state") == "copied" and r4b.get("retries") == 0),
                    f"network metered={metered} offset={upload('VID_sim_4b.insv').get('offset')} state={r4b.get('state')}"))
+    # The screens: Settings has no switch for mobile data, and Uploads says 'Waiting for Wi-Fi' for both rows.
+    nav4 = [rn.tap_retry("Settings", 5)]
+    time.sleep(1)
+    mobile_labels = rn.labels("mobile data")
+    nav4.append(rn.tap_retry("Uploads", 5, scroll=True))
+    time.sleep(2)
+    waiting_labels = rn.labels("Waiting for Wi-Fi")
+    checks.append(("Settings has no switch for uploads on mobile data",
+                   bool(nav4[0] and not mobile_labels), f"tap={nav4[0]} labels={mobile_labels}"))
+    checks.append(("on mobile data the Uploads screen says 'Waiting for Wi-Fi' for the waiting rows",
+                   bool(nav4[1] and any("VID_sim_4.insv" in x for x in waiting_labels)
+                        and any("VID_sim_4b.insv" in x for x in waiting_labels)),
+                   f"tap={nav4[1]} labels={waiting_labels}"))
+    _, serr4 = transfer("settings", {"allow_metered": True})
+    time.sleep(10)
+    checks.append(("the app has no 'settings' method for mobile data any more, and the uploads still wait",
+                   bool(serr4 and not upload("VID_sim_4.insv").get("complete") and not upload("VID_sim_4b.insv").get("offset")),
+                   f"err={serr4} offset4b={upload('VID_sim_4b.insv').get('offset')}"))
     # Wi-Fi again: the two uploads continue by themselves.
     unmetered = set_wifi(True) is False
     done4 = wait_for(lambda: upload("VID_sim_4.insv").get("complete") and upload("VID_sim_4b.insv").get("complete"), 300, 2)
@@ -1566,18 +1601,30 @@ def t_upload_queue(rn: Runner):
     checks.append(("on Wi-Fi the uploads continue by themselves, from the server's offset",
                    bool(unmetered and done4 and u4.get("sha256_now") == sha4 and len(offsets4) == len(set(offsets4)) == 10),
                    f"network metered={not unmetered} complete={bool(done4)} pieces={len(offsets4)}"))
-    # With the setting 'Upload recordings on mobile data' the upload uses mobile data.
+    # An older build stored the setting 'Upload recordings on mobile data' as allow_metered=true. The app deletes it
+    # at its start and ignores it: on mobile data the upload still waits, and continues on Wi-Fi.
+    prefs = "shared_prefs/pf_transfer.xml"
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", f"run-as {PACKAGE} sed -i 's#</map>#<boolean name=\"allow_metered\" value=\"true\" /></map>#' {prefs}")
+    stored = 'name="allow_metered" value="true"' in adb("shell", f"run-as {PACKAGE} cat {prefs}")
+    n = rn.log.line_count()
+    adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+    rn.log.wait_line("PF: auto-login ok", 40, since=n)
+    time.sleep(3)
+    dropped = "allow_metered" not in adb("shell", f"run-as {PACKAGE} cat {prefs}")
     metered = set_wifi(False)
     make("VID_sim_4c.insv", 20 * mb)
     enqueue("VID_sim_4c.insv")
-    time.sleep(15)
+    time.sleep(30)
+    r4c = row("VID_sim_4c.insv")
     held = not upload("VID_sim_4c.insv").get("offset")
-    _, serr = transfer("settings", {"allow_metered": True})
+    checks.append(("an old stored allow_metered=true is deleted and ignored: on mobile data the upload waits",
+                   bool(stored and dropped and metered and held and r4c.get("state") == "copied"),
+                   f"stored={stored} deleted at start={dropped} network metered={metered} waited={held} state={r4c.get('state')}"))
+    unmetered = set_wifi(True) is False
     done4c = wait_for(lambda: upload("VID_sim_4c.insv").get("complete"), 120, 2)
-    checks.append(("with 'Upload recordings on mobile data' it uploads on mobile data",
-                   bool(metered and held and done4c), f"network metered={metered} waited before={held} complete={done4c} err={serr}"))
-    transfer("settings", {"allow_metered": False})
-    set_wifi(True)
+    checks.append(("on Wi-Fi again that upload continues by itself", bool(unmetered and done4c),
+                   f"network metered={not unmetered} complete={done4c}"))
     time.sleep(5)
 
     # 5. The access token is not valid any more (401): one refresh, then the upload goes on.
@@ -1737,8 +1784,11 @@ def t_import_fake_camera(rn: Runner):
         checks.append(("each recording is one sentence; 3 are selected, the 20 s one is not, the pair is not supported",
                        len(selected) == 3 and len(short) == 1 and len(pair) == 1, f"rows={rows}"))
 
-        # 3. A new map, then Start. One connection drop in the middle of the first file.
-        new_map = rn.tap_retry("Create a new map", scroll=True)  # the list is longer than the screen
+        # 3. Start, with no map question (#545). One connection drop in the middle of the first file.
+        no_question = not rn.labels("Create a new map") and not rn.labels("Where the recordings go")
+        new_map = bool(rn.labels("the server picks it from the GPS"))
+        checks.append(("no map question before Start: one line says that the server picks the map by GPS", no_question and new_map,
+                       f"no question={no_question} gps line={new_map}"))
         post_url("http://127.0.0.1:8765/mock", {"drop_once": 2 * mb, "clear": True})
         j = rn.log.mark()
         start = rn.tap_retry("Start import", scroll=True)  # at the bottom of the screen, no scroll needed
@@ -1769,11 +1819,11 @@ def t_import_fake_camera(rn: Runner):
         all_up = wait_for(lambda: sum(1 for u in uploads() if u.get("complete")) == 3, 400, 2)
         ups = {u["filename"]: u for u in uploads()}
         same = all(ups.get(n, {}).get("sha256_now") == h for n, h in want.items())
-        groups = {u.get("group") for u in ups.values()}
         checks.append(("the upload continues after a process kill, and the server has the same bytes of the 3 recordings",
                        bool(began and dead and all_up and same), f"began={began} dead={dead} complete={all_up} same bytes={same}"))
-        checks.append(("the 3 recordings go to one new map", len(groups) == 1 and None not in groups and all(u.get("new_map") for u in ups.values()),
-                       f"groups={groups}"))
+        checks.append(("the 3 recordings are sent with map_id gps: the server picks the map",
+                       all(u.get("map_id") == "gps" and not u.get("new_map") and not u.get("allow_shared") for u in ups.values()),
+                       f"targets={[(u.get('map_id'), u.get('new_map')) for u in ups.values()]}"))
         left = adb("shell", f"run-as {PACKAGE} ls no_backup/imports")
         checks.append(("the copies on the phone are deleted after the upload", wait_for(lambda: ".insv" not in adb("shell", f"run-as {PACKAGE} ls no_backup/imports"), 20),
                        left.strip() or "empty"))
@@ -1784,6 +1834,45 @@ def t_import_fake_camera(rn: Runner):
         adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
         rn.log.wait_line("PF: selected", 40, since=n)
         time.sleep(3)
+
+        # 5a (#545). Import status: one recording has no GPS (the window asks for the place; typing stops its timer;
+        # Save sends the note), Change… sends a new map, and another user's map shows as information only.
+        no_gps, other, shared_one = "VID_20261205_140500_00_003.insv", "VID_20261205_100000_00_002.insv", "VID_20261203_083000_00_000.insv"
+        post("/sim/uploads", {"job": {"id": ups[no_gps]["id"], "state": "queued",
+                                      "match": {"outcome": None, "by": "time", "gps": "none", "text": "No GPS: grouped by time."}}})
+        post("/sim/uploads", {"job": {"id": ups[shared_one]["id"], "state": "queued", "shared_candidate":
+                                      {"map_id": "m9", "name": "Library", "owner": "bob", "distance_m": 120}}})
+        transfer("refresh")
+        time.sleep(2)
+        j = rn.log.mark()
+        nav = [rn.tap_retry("Settings", 5), rn.tap_retry("Uploads", 5)]
+        asked = cue("This recording has no GPS. Type where you made it", 20, j)
+        # The app says the line, then opens the window (a page transition): the first look can come before it.
+        window = wait_for(lambda: bool(rn.labels("Place of the recording")), 10)
+        field = rn.tap_retry("Place of the recording", 5)
+        time.sleep(1)
+        adb("shell", "input", "text", "Lake%shouse")
+        time.sleep(35)  # past the 30 s limit: the timer stopped at the first input
+        still = bool(rn.labels("Place of the recording"))
+        saved = rn.tap_retry("Save", 5)
+        time.sleep(3)
+        note = next((u for u in uploads() if u["filename"] == no_gps), {}).get("location_note")
+        checks.append(("a recording without GPS: Import status opens one window, the app says it, typing stops the 30 s timer, Save sends the note",
+                       bool(all(nav) and asked and window and field and still and saved and note == "Lake house"),
+                       f"nav={nav} cue={bool(asked)} window={window} open after 35 s={still} note={note}"))
+        changed = rn.tap_retry(f"Change the map of {other}", 5, scroll=True)
+        new_choice = rn.tap_retry("Create a new map", 5)
+        save2 = rn.tap_retry("Save", 5)
+        time.sleep(3)
+        info2 = (next((u for u in uploads() if u["filename"] == other), {}).get("infos") or [{}])[-1]
+        checks.append(("Change… of a row: Create a new map goes to the server (POST /uploads/{id}/info)",
+                       bool(changed and new_choice and save2 and info2.get("new_map") is True), f"info={info2}"))
+        offer = rn.labels("A map of another user is near")
+        checks.append(("another user's map is shown as information with an Add button; nothing goes there without the user",
+                       bool(offer and rn.labels("Add VID_20261203_083000_00_000.insv to the map Library of bob too"))
+                       and not any(u.get("allow_shared") for u in uploads()), f"labels={offer}"))
+        adb("shell", "input", "keyevent", "BACK")
+        time.sleep(1)
         for u in uploads():
             post("/sim/uploads", {"job": {"id": u["id"], "state": "succeeded", "map_name": "Lakehouse import"}})
         transfer("refresh")
@@ -1926,8 +2015,7 @@ def t_import_folder(rn: Runner):
         checks.append(("each row has the time of the file name and the length from the file's header; the pair is not supported",
                        len(timed) == 1 and len(exact) >= 4 and len(pair) == 1, f"rows={rows}"))
 
-        # 2. Copy and upload.
-        rn.tap_retry("Create a new map", scroll=True)  # the list is longer than the screen
+        # 2. Copy and upload, with no map question (#545).
         j = rn.log.mark()
         rn.tap_retry("Start import", scroll=True)  # at the bottom of the screen, no scroll needed
         started = cue("Copying 3 recordings from the camera", 15, j)
@@ -1942,6 +2030,33 @@ def t_import_folder(rn: Runner):
         checks.append(("the server has the same bytes of the 3 recordings", bool(all_up and same), f"complete={all_up} same bytes={same}"))
         kept = adb("shell", "ls", f"{SIM_FOLDER}/DCIM/Camera01")
         checks.append(("the recordings are still in the folder (the app does not delete)", all(n in kept for n in want), kept.strip()[-200:]))
+        checks.append(("the recordings are sent with map_id gps", all(ups.get(n, {}).get("map_id") == "gps" for n in want),
+                       f"{[ups.get(n, {}).get('map_id') for n in want]}"))
+
+        # 2b (#545). A recording without GPS, and the user enters nothing: the window closes by itself after 30 s.
+        # Import status opens first: the Import screen under it does not ask (it asks only when it is the top
+        # screen), so the window opens on Import status. The log mark is set before the server answer: the app asks
+        # as soon as the answer comes.
+        first = ups.get("VID_20261205_140500_00_003.insv", {})
+        rn.tap_retry("Import status", 5, scroll=True)
+        time.sleep(2)
+        j = rn.log.mark()
+        post("/sim/uploads", {"job": {"id": first.get("id"), "state": "running",
+                                      "match": {"outcome": None, "by": "time", "gps": "none", "text": "No GPS."}}})
+        transfer("refresh")
+        asked = cue("This recording has no GPS.", 20, j)
+        opened = wait_for(lambda: bool(rn.labels("Place of the recording")), 10)
+        time.sleep(36)
+        closed = not rn.labels("Place of the recording")
+        said_closed = cue("The location question closed by itself.", 10, j)
+        rn.tap_retry("Import status", 3, scroll=True)  # when the window opened on the Import screen
+        later = bool(rn.labels("Add a location note to VID_20261205_140500_00_003.insv"))
+        note = next((u for u in uploads() if u["filename"] == "VID_20261205_140500_00_003.insv"), {}).get("location_note")
+        checks.append(("the window for a recording without GPS closes by itself after 30 s when the user enters nothing, and the row offers a note later",
+                       bool(asked and opened and closed and said_closed and later and not note),
+                       f"cue={bool(asked)} opened={opened} closed={closed} said={bool(said_closed)} add button={later}"))
+        adb("shell", "input", "keyevent", "BACK")
+        time.sleep(1)
 
         # 3. A second connection of the same folder: the kept permission, no picker.
         j = rn.log.mark()

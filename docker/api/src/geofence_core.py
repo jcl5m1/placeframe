@@ -181,7 +181,7 @@ class Geofence:
             return None
         try:
             lat, lon = float(lat), float(lon)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):  # OverflowError: a JSON integer of hundreds of digits
             return None
         if not (math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180):
             return None
@@ -322,7 +322,7 @@ def ring_km(lon: float, lat: float, ring: Ring) -> float:
 def geodetic_from_ecef(x: float, y: float, z: float) -> tuple[float, float] | None:
     try:
         x, y, z = float(x), float(y), float(z)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     r = math.sqrt(x * x + y * y + z * z)
     if not math.isfinite(r) or not 6.2e6 < r < 6.6e6:

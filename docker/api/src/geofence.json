@@ -11,6 +11,7 @@
     "message: the user text of the HTTP 451 answer; gps_message adds the area's name for GPS refusals.",
     "TO CHANGE: edit this file, then 'python ops/geofence.py apply --dry-run', then 'python ops/geofence.py apply'",
     "(build: outlines, Worker module, API copy, app text, Terms page; tests; test Worker; Worker; WAF rule; VPS).",
+    "The red areas and the warning text of the Map Requests map (mapper/map_requests.py) read this file and its outlines.",
     "Do not copy this list into code: tests/test_geofence_central.py fails when a consumer differs from this file.",
     "IP location is not exact: a VPN or a proxy goes around the IP check; GPS checks need a GPS point."
   ],
@@ -90,11 +91,6 @@
     "SY": "US sanctions (OFAC; most were lifted in 2025: owner to decide)"
   },
   "regions": {
-    "US-IL": {
-      "name": "Illinois",
-      "reason": "BIPA (Illinois biometric privacy law)",
-      "may_revisit": true
-    },
     "UA-43": {
       "name": "Crimea",
       "reason": "US sanctions (OFAC, occupied region)"

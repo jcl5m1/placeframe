@@ -37,6 +37,10 @@ class PhoneDevice {
   // The phone of this app run, read once. Never fails: unknown values are empty.
   static Future<PhoneDevice> current() => _current ??= _read();
 
+  // Tests: a widget test runs in its own fake time; a future kept from another test would never complete there.
+  @visibleForTesting
+  static void debugReset() => _current = null;
+
   static Future<PhoneDevice> _read() async {
     try {
       final info = DeviceInfoPlugin();

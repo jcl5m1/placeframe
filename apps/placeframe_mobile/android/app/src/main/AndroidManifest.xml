@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -20,10 +21,13 @@
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-feature android:name="android.hardware.camera.ar" android:required="true" />
+    <!-- tools:replace: a library of the Insta360 SDK sets its own application label. -->
     <application
         android:label="placeframe_mobile"
+        tools:replace="android:label"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:networkSecurityConfig="@xml/network_security_config">
         <!-- No android:taskAffinity="" here: AppAuth's AuthorizationManagementActivity (singleTask, the package's
              affinity) must find the sign-in in this task when the browser redirects to
              org.outernet.placeframe:/oauth2redirect. With an empty affinity it starts a new instance that has no

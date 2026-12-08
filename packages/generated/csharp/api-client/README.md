@@ -266,6 +266,7 @@ Class | Method | HTTP request | Description
  - [Model.ReconstructionCreateWithOptions](docs/ReconstructionCreateWithOptions.md)
  - [Model.ReconstructionMetrics](docs/ReconstructionMetrics.md)
  - [Model.ReconstructionOptions](docs/ReconstructionOptions.md)
+ - [Model.ReconstructionQueueRead](docs/ReconstructionQueueRead.md)
  - [Model.ReconstructionRead](docs/ReconstructionRead.md)
  - [Model.ReconstructionStatus](docs/ReconstructionStatus.md)
  - [Model.RigCameraConfig](docs/RigCameraConfig.md)

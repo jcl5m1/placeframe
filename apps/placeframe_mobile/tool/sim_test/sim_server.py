@@ -13,7 +13,8 @@ and the map-updater; no real account or token is involved:
                                                             ("retry_after_s", 2), as the API while a map loads
   GET  /mapper/api/maps                                     no folders
   POST /mapper/api/uploads/check, POST /mapper/api/uploads, GET and PATCH /mapper/api/uploads/<id>,
-  GET  /mapper/api/uploads                                  the recording upload protocol in memory (UploadStubs)
+  GET  /mapper/api/uploads, POST /mapper/api/uploads/<id>/info
+                                                             the recording upload protocol in memory (UploadStubs)
   GET, POST /sim/uploads                                    the uploads' state, and test controls (token, failures)
   GET  /mapper/api/maps/<id>/floorplan                      the viewer's floor plan (~/pf_x5/viewer/maps/<plan id>)
   GET  /mapper/api/maps/<id>/slices                         404 (no slices: the tests do not need the picture)
@@ -264,7 +265,10 @@ class UploadStubs:
     Test controls (POST /sim/uploads): "token" sets the access token that is valid (another token gets 401, and the
     token endpoint gives the valid one), "refuse_refresh" makes the token endpoint refuse a refresh (400),
     "fail" is a list of {"method", "status", "retry_after"} for the next upload requests, "delay_ms" slows each
-    piece, "job" sets {"id", "state", "map_name", "error"} of an upload's job. GET /sim/uploads shows the uploads."""
+    piece, "job" sets {"id", "state", "map_name", "error", "match", "shared_candidate"} of an upload's job (#545: match
+    is {"outcome", "by", "gps", "text"}, shared_candidate {"map_id", "name", "owner", "distance_m"}). POST
+    /uploads/{id}/info (#541) takes location_note always and the map fields until the job runs; each request is kept
+    in the upload's "infos". GET /sim/uploads shows the uploads."""
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -290,7 +294,8 @@ class UploadStubs:
                 self.uploads.clear()
             j = b.get("job")
             if j and j.get("id") in self.uploads:
-                self.uploads[j["id"]].update(job_state=j.get("state"), map_name=j.get("map_name"), error=j.get("error"))
+                self.uploads[j["id"]].update(job_state=j.get("state"), map_name=j.get("map_name"), error=j.get("error"),
+                                             match=j.get("match"), shared_candidate=j.get("shared_candidate"))
             return self.view()
 
     def view(self) -> dict:
@@ -311,6 +316,28 @@ class UploadStubs:
         return {"id": u["id"], "offset": u["offset"], "size": u["size"], "complete": u["complete"],
                 "job_id": u["id"] if u["complete"] else None,
                 "state": "uploaded" if u["complete"] else "paused"}
+
+    def _info(self, u: dict, b: dict) -> dict:
+        """POST /uploads/{id}/info with the server's rules: the note always, the map fields until the job runs."""
+        u["infos"].append(b)
+        applied, not_applied = [], {}
+        if "location_note" in b:
+            u["location_note"] = str(b["location_note"])[:500] or None
+            applied.append("location_note")
+        started = u["complete"] and u["job_state"] not in (None, "queued")
+        for k in ("map_id", "new_map", "new_name", "folder", "replace"):
+            if k not in b:
+                continue
+            name = "map" if k in ("map_id", "new_map") else k
+            if started:
+                not_applied[name] = "the job of this upload has started: its map and name cannot change now"
+                continue
+            if name == "map":
+                u["map_id"], u["new_map"], u["group"] = b.get("map_id"), bool(b.get("new_map")), b.get("group")
+            if name not in applied:
+                applied.append(name)
+        return {"id": u["id"], "applied": applied, "not_applied": not_applied, "location_note": u["location_note"],
+                "map_id": u["map_id"], "map_name": u["map_name"], "new_map": u["new_map"], "job_state": u["job_state"]}
 
     def handle(self, method: str, path: str, headers, read_body) -> tuple[int, object, dict]:
         """(status, body, extra headers). read_body() gives the request's bytes."""
@@ -360,14 +387,22 @@ class UploadStubs:
                                      "complete": False, "hash": hashlib.sha256(), "sha256": b.get("sha256"),
                                      "client": b.get("client"), "map_id": b.get("map_id"), "new_map": bool(b.get("new_map")),
                                      "group": b.get("group"), "job_state": None, "map_name": None, "error": None,
-                                     "pieces": []}
+                                     "allow_shared": bool(b.get("allow_shared")), "location_note": b.get("location_note"),
+                                     "match": None, "shared_candidate": None, "infos": [], "pieces": []}
                 return 200, {"id": uid, "offset": 0, "size": size, "resumed": False}, {}
             if rest == "" and method == "GET":
                 return 200, {"uploads": [self._status(u) | {"filename": u["filename"], "job_state": u["job_state"],
                                                               "current": None, "error": u["error"], "map_id": u["map_id"],
                                                               "map_name": u["map_name"], "new_map": u["new_map"],
-                                                              "client": u["client"]}
+                                                              "client": u["client"], "match": u["match"],
+                                                              "location_note": u["location_note"]}
+                                         | ({"shared_candidate": u["shared_candidate"]} if u["shared_candidate"] else {})
                                          for u in reversed(self.uploads.values())]}, {}
+            if rest.endswith("/info") and method == "POST":
+                u = self.uploads.get(rest[1:-len("/info")])
+                if u is None:
+                    return 404, {"detail": "unknown upload"}, {}
+                return 200, self._info(u, json.loads(body)), {}
             u = self.uploads.get(rest.lstrip("/"))
             if u is None:
                 return 404, {"detail": "unknown upload"}, {}

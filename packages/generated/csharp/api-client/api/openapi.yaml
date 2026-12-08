@@ -698,7 +698,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ReconstructionRead"
+                $ref: "#/components/schemas/ReconstructionQueueRead"
           description: "Request fulfilled, document follows"
         "400":
           content:
@@ -1914,6 +1914,8 @@ paths:
           - upload_always
           - upload_always_off
           - cloud_voice_notice
+          - insta360_sdk
+          - insta360_sdk_off
           - null
           nullable: true
           type: string
@@ -3136,6 +3138,8 @@ components:
           - upload_always
           - upload_always_off
           - cloud_voice_notice
+          - insta360_sdk
+          - insta360_sdk_off
           type: string
         terms_version:
           maxLength: 40
@@ -5627,6 +5631,86 @@ components:
           nullable: true
           type: array
       title: ReconstructionOptions
+      type: object
+    ReconstructionQueueRead:
+      example:
+        capture_session_id: 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        queue_position: 5
+        manifest:
+          key: ""
+        created_at: 2000-01-23T04:56:07.000+00:00
+        error: error
+        waiting_for: waiting_for
+        progress_attempt: 5
+        progress_current: 6
+        updated_at: 2000-01-23T04:56:07.000+00:00
+        progress_total: 1
+        manifest_version: 0
+        id: 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        status: queued
+      properties:
+        capture_session_id:
+          format: uuid
+          title: Capture Session Id
+          type: string
+        id:
+          format: uuid
+          title: Id
+          type: string
+        created_at:
+          description: datetime with the constraint that the value must have timezone
+            info
+          format: date-time
+          title: Created At
+          type: string
+        updated_at:
+          description: datetime with the constraint that the value must have timezone
+            info
+          format: date-time
+          title: Created At
+          type: string
+        status:
+          $ref: "#/components/schemas/ReconstructionStatus"
+        manifest_version:
+          title: Manifest Version
+          type: integer
+        manifest:
+          additionalProperties: {}
+          title: Manifest
+          type: object
+        progress_current:
+          nullable: true
+          title: Progress Current
+          type: integer
+        progress_total:
+          nullable: true
+          title: Progress Total
+          type: integer
+        progress_attempt:
+          nullable: true
+          title: Progress Attempt
+          type: integer
+        error:
+          nullable: true
+          title: Error
+          type: string
+        queue_position:
+          description: Place in the queue; 1 is next.
+          nullable: true
+          type: integer
+        waiting_for:
+          description: "Why a queued reconstruction waits, in words."
+          nullable: true
+          type: string
+      required:
+      - capture_session_id
+      - created_at
+      - id
+      - manifest
+      - manifest_version
+      - status
+      - updated_at
+      title: ReconstructionQueueRead
       type: object
     ReconstructionRead:
       example:

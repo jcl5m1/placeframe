@@ -80,9 +80,13 @@ class MockCamera {
                 stallOnce = false
                 return MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)
             }
-            val from = if (range && rangeHeader != null) rangeHeader.removePrefix("bytes=").removeSuffix("-").toLong() else 0L
+            // "bytes=<from>-" or "bytes=<from>-<last>"
+            val spec = rangeHeader?.removePrefix("bytes=")
+            val ranged = range && spec != null
+            val from = if (ranged) spec!!.substringBefore('-').toLong() else 0L
+            val last = if (ranged) minOf(spec!!.substringAfter('-').toLongOrNull() ?: Long.MAX_VALUE, f.bytes.size - 1L) else f.bytes.size - 1L
             if (from >= f.bytes.size) return MockResponse().setResponseCode(416)
-            val full = f.bytes.size - from
+            val full = last - from + 1
             var send = full
             if (dropAfter >= 0) {
                 send = minOf(full, dropAfter)
@@ -90,11 +94,11 @@ class MockCamera {
             } else if (dropAlways >= 0) {
                 send = minOf(full, dropAlways)
             }
-            val r = MockResponse().setResponseCode(if (from > 0) 206 else 200)
+            val r = MockResponse().setResponseCode(if (ranged) 206 else 200)
                 .setBody(Buffer().write(f.bytes, from.toInt(), send.toInt()))
                 // The camera promised the full file: a shorter answer is a broken connection for the client.
                 .setHeader("Content-Length", full)
-            if (from > 0) r.setHeader("Content-Range", "bytes $from-${f.bytes.size - 1}/${f.bytes.size}")
+            if (ranged) r.setHeader("Content-Range", "bytes $from-$last/${f.bytes.size}")
             if (send < full) r.setSocketPolicy(SocketPolicy.DISCONNECT_AT_END)
             if (slowBytesPerSecond > 0) r.throttleBody(slowBytesPerSecond / 10, 100, TimeUnit.MILLISECONDS)
             return r

@@ -14,12 +14,15 @@ class FakeTransfer {
   final events = StreamController<dynamic>.broadcast();
   final rows = <int, Map<String, dynamic>>{};
   final calls = <String>[];
-  bool allowMetered = false;
   bool signInNotice = false;
   String? unsupported;
   Map<String, dynamic>? picked = {'path': '/data/imports/1_VID_9.insv', 'name': 'VID_9.insv', 'size': 3 << 30, 'modified_ms': 77};
   PlatformException? failNext;
   Map<String, dynamic>? lastEnqueue;
+  final infos = <Map<String, dynamic>>[]; // the 'info' calls: {id, fields}
+  Map<String, String> notApplied = {}; // the next 'info' answer's not_applied
+  final shared = <Map<String, dynamic>>[]; // the 'addToShared' calls
+  bool sharedWaitsForCamera = false;
 
   // The camera side (Import from camera).
   List<Map<String, dynamic>> sources = [
@@ -59,7 +62,7 @@ class FakeTransfer {
   Map<String, dynamic> add(int id, String state, {String name = 'VID_1.insv', int size = 1 << 30, int uploaded = 0, String? code, String? text}) {
     final r = <String, dynamic>{
       'id': id, 'name': name, 'size': size, 'state': state, 'uploaded_bytes': uploaded, 'error_code': code,
-      'error_text': text, 'user': 'ann', 'server': 'https://pf.test/mapper/api', 'has_copy': true,
+      'error_text': text, 'user': 'ann', 'server': 'https://pf.test/mapper/api', 'has_copy': true, 'map_id': 'gps',
     };
     rows[id] = r;
     return r;
@@ -85,9 +88,6 @@ class FakeTransfer {
         return unsupported;
       case 'queue':
         return rows.values.toList();
-      case 'settings':
-        if (args['allow_metered'] != null) allowMetered = args['allow_metered'] as bool;
-        return {'allow_metered': allowMetered};
       case 'pause':
         change(id!, {'state': 'paused'});
       case 'resume':
@@ -137,6 +137,26 @@ class FakeTransfer {
           ids.add(n);
         }
         return {'ids': ids, 'skipped': [for (final p in paths.skip(keep.length)) p.split('/').last], 'missing_bytes': skipLast > 0 ? 3 << 30 : 0};
+      case 'info':
+        final fields = (args['fields'] as Map).cast<String, dynamic>();
+        infos.add({'id': id, 'fields': fields});
+        final na = notApplied;
+        notApplied = {};
+        if (fields.containsKey('location_note')) change(id!, {'location_note': fields['location_note']});
+        if (na.isEmpty && (fields.containsKey('map_id') || fields.containsKey('new_map'))) {
+          change(id!, {'map_id': fields['new_map'] == true ? null : fields['map_id'], 'new_map': fields['new_map'] == true,
+            'new_name': fields['new_name'] ?? '', 'folder': fields['folder'] ?? '', 'replace': fields['replace'] == true});
+        }
+        return {'applied': [for (final k in fields.keys) if (!na.containsKey(k == 'map_id' || k == 'new_map' ? 'map' : k)) k],
+          'not_applied': na, 'sent': rows[id]?['upload_id'] != null};
+      case 'addToShared':
+        shared.add({'id': id, 'map_id': args['map_id']});
+        final n = rows.length + 1;
+        add(n, 'copied', name: rows[id]!['name'] as String, size: rows[id]!['size'] as int);
+        rows[n]!['map_id'] = args['map_id'];
+        rows[n]!['allow_shared'] = true;
+        events.add({'type': 'row', 'row': rows[n]});
+        return {'id': n, 'waits_for_camera': sharedWaitsForCamera};
       case 'pickLocalFile':
         return picked;
       case 'enqueue':

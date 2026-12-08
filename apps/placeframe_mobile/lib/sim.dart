@@ -133,7 +133,7 @@ class Sim {
               {'label': label(n), 'tap': n.getSemanticsData().hasAction(SemanticsAction.tap)}
         ]});
       case 'transfer':
-        // A method of the recording transfer channel by name (enqueue, queue, pause, settings ...), with the answer
+        // A method of the recording transfer channel by name (enqueue, queue, pause ...), with the answer
         // as an event: the tests add a file to the upload queue and read the queue this way.
         final q = ImportQueue.instance;
         if (q == null) {

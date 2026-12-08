@@ -1,6 +1,7 @@
-ARG UV_BASE_DIGEST
+ARG UV_TRIXIE_DIGEST
 
-FROM ghcr.io/astral-sh/uv${UV_BASE_DIGEST} AS base
+# Trixie (OpenSSL 3.5): TLS to R2 and Keycloak uses the hybrid key exchange X25519MLKEM768 (#634).
+FROM ghcr.io/astral-sh/uv${UV_TRIXIE_DIGEST} AS base
 
 WORKDIR /app/docker/api
 

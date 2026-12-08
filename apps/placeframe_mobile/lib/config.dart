@@ -62,6 +62,11 @@ class Config {
   double get mapRadiusMeters => _prefs.getDouble('mapRadius') ?? 100;
   set mapRadiusMeters(double v) => _prefs.setDouble('mapRadius', v);
 
+  // Captures list (#728): delete a capture's files on the phone by itself when its map is built and served for
+  // localization. Off by default: the capture then only shows "Safe to delete".
+  bool get autoDeleteServedCaptures => _prefs.getBool('autoDeleteServedCaptures') ?? false;
+  set autoDeleteServedCaptures(bool v) => _prefs.setBool('autoDeleteServedCaptures', v);
+
   double get captureIntervalSeconds => _prefs.getDouble('captureInterval') ?? 0.5;
   set captureIntervalSeconds(double v) => _prefs.setDouble('captureInterval', v);
 

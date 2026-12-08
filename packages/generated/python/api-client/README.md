@@ -224,6 +224,7 @@ Class | Method | HTTP request | Description
  - [ReconstructionCreateWithOptions](docs/ReconstructionCreateWithOptions.md)
  - [ReconstructionMetrics](docs/ReconstructionMetrics.md)
  - [ReconstructionOptions](docs/ReconstructionOptions.md)
+ - [ReconstructionQueueRead](docs/ReconstructionQueueRead.md)
  - [ReconstructionRead](docs/ReconstructionRead.md)
  - [ReconstructionStatus](docs/ReconstructionStatus.md)
  - [RigCameraConfig](docs/RigCameraConfig.md)

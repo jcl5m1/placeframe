@@ -45,6 +45,7 @@ def prior_pose_mapping(
     prior_position_sigma_m: float,
     incremental_completion: bool = False,
     reanchor_dropped: bool = False,
+    round_refinements: int | None = None,
     log: Callable[[str], None] = print,
     progress: Callable[[float], None] | None = None,
     stage: Callable[[str], None] = lambda _: None,
@@ -65,12 +66,21 @@ def prior_pose_mapping(
     work = output_path / "prior"
     work.mkdir(parents=True, exist_ok=True)
     strict = _tolerances(pipeline_options)
+    # Each triangulation ends with up to ba_global_max_refinements bundle adjustments of the points (poses fixed), on
+    # the CPU above 4000 images. In rounds 1-3 the pose-prior adjustment after it refines the points again, and the
+    # next round triangulates them anew, so round_refinements can lower that count for the rounds; the last pass
+    # (track completion) keeps the pipeline's value.
+    refinements = pipeline_options.ba_global_max_refinements
+    if round_refinements is not None:
+        pipeline_options.ba_global_max_refinements = round_refinements
     for round_index, (max_reprojection_px, max_angle_deg) in enumerate(ROUND_TOLERANCES, start=1):
         last = round_index == len(ROUND_TOLERANCES)
         _set_tolerances(pipeline_options, strict if last else (max_reprojection_px, max_angle_deg))
         t = perf_counter()
         stage(f"mapper_triangulate_{round_index}")
-        reconstruction = _triangulate(reconstruction, database_path, image_path, work, True, pipeline_options)
+        reconstruction = _triangulate(
+            reconstruction, database_path, image_path, work, True, pipeline_options, colors=False
+        )
         log(
             f"[prior-mapper] round {round_index}: triangulated {reconstruction.num_points3D()} points at "
             f"{max_reprojection_px:.0f}px/{max_angle_deg:.0f}deg ({perf_counter() - t:.0f}s)"
@@ -92,7 +102,9 @@ def prior_pose_mapping(
     reanchored = _reanchor_dropped_frames(reconstruction, frame_keys, world_from_frame) if reanchor_dropped else 0
     if reanchored:
         t = perf_counter()
-        reconstruction = _triangulate(reconstruction, database_path, image_path, work, False, pipeline_options)
+        reconstruction = _triangulate(
+            reconstruction, database_path, image_path, work, False, pipeline_options, colors=False
+        )
         _pose_prior_bundle_adjustment(reconstruction, pose_priors, pipeline_options)
         _filter(reconstruction, strict[0])
         dropped = _drop_unsupported_frames(reconstruction)
@@ -100,6 +112,7 @@ def prior_pose_mapping(
             f"[prior-mapper] re-anchored {reanchored} dropped frames on solved neighbours: "
             f"{reanchored - dropped} kept ({perf_counter() - t:.0f}s)"
         )
+    pipeline_options.ba_global_max_refinements = refinements
     t = perf_counter()
     stage("mapper_track_completion")
     # Final pass on the solved poses: extend and merge tracks across all views (each point observed by more
@@ -217,13 +230,22 @@ def _triangulate(
     work: Path,
     clear_points: bool,
     pipeline_options: IncrementalPipelineOptions,
+    colors: bool = True,
 ) -> Reconstruction:
     # COLMAP logs one INFO line per image while triangulating (hundreds of thousands per map): keep warnings.
+    # Each triangulation ends by reading every image to colour the points; only the last pass's colours are kept (it
+    # colours every point again), and on a 16,000-image map the reads took 4-14 minutes per pass. Without colours
+    # COLMAP gets a folder with no images and skips each image with a warning, so warnings are off for that call.
     level = logging.minloglevel
-    logging.minloglevel = 1
+    logging.minloglevel = 1 if colors else 2
+    if colors:
+        images = image_path
+    else:
+        images = work / "no_images"
+        images.mkdir(parents=True, exist_ok=True)
     try:
         return triangulate_points(
-            reconstruction, str(database_path), str(image_path), str(work), clear_points, pipeline_options, False
+            reconstruction, str(database_path), str(images), str(work), clear_points, pipeline_options, False
         )
     finally:
         logging.minloglevel = level

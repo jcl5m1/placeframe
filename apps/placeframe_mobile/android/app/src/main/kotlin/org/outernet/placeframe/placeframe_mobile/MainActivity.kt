@@ -1,11 +1,14 @@
 package org.outernet.placeframe.placeframe_mobile
 
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import org.outernet.placeframe.placeframe_mobile.llm.LocalLlm
+import org.outernet.placeframe.placeframe_mobile.transfer.BtAccess
 import org.outernet.placeframe.placeframe_mobile.transfer.TransferPlugin
 
 class MainActivity : FlutterActivity() {
@@ -47,6 +50,18 @@ class MainActivity : FlutterActivity() {
                 age.handle(call, result)
             } catch (e: Exception) {
                 result.success(mapOf("status" to "error", "error" to (e.message ?: e.javaClass.simpleName)))
+            }
+        }
+        // The phone capture upload (lib/capture_upload.dart) runs only on an unmetered network (Wi-Fi only, #601).
+        MethodChannel(messenger, "placeframe/network").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "unmetered" -> {
+                    val cm = getSystemService(ConnectivityManager::class.java)
+                    val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+                    result.success(caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+                }
+                else -> result.notImplemented()
             }
         }
         MethodChannel(messenger, "placeframe/voice").setMethodCallHandler { call, result ->
@@ -121,6 +136,11 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (transfer?.onActivityResult(requestCode, resultCode, data) == true) return
         if (voice?.onActivityResult(requestCode, resultCode, data) != true) super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        // The Bluetooth permission for the Insta360 camera search (transfer/CameraWifi.kt).
+        if (!BtAccess.onResult(requestCode)) super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     override fun onDestroy() {

@@ -47,8 +47,8 @@ class ConsentCreate(BaseModel):
     @field_validator('kind')
     def kind_validate_enum(cls, value):
         """Validates the enum"""
-        if value not in set(['terms', 'navigation_safety', 'navigation_safety_always', 'navigation_safety_always_off', 'upload', 'upload_always', 'upload_always_off', 'cloud_voice_notice']):
-            raise ValueError("must be one of enum values ('terms', 'navigation_safety', 'navigation_safety_always', 'navigation_safety_always_off', 'upload', 'upload_always', 'upload_always_off', 'cloud_voice_notice')")
+        if value not in set(['terms', 'navigation_safety', 'navigation_safety_always', 'navigation_safety_always_off', 'upload', 'upload_always', 'upload_always_off', 'cloud_voice_notice', 'insta360_sdk', 'insta360_sdk_off']):
+            raise ValueError("must be one of enum values ('terms', 'navigation_safety', 'navigation_safety_always', 'navigation_safety_always_off', 'upload', 'upload_always', 'upload_always_off', 'cloud_voice_notice', 'insta360_sdk', 'insta360_sdk_off')")
         return value
 
     @field_validator('source')

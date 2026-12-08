@@ -30,7 +30,7 @@ class CaptureSession {
 
   static Future<Directory> root() async {
     final d = Directory('${(await getApplicationDocumentsDirectory()).path}/captures');
-    await d.create(recursive: true);
+    d.createSync(recursive: true);
     return d;
   }
 
@@ -81,6 +81,9 @@ class CaptureSession {
     await File('${dir.path}/manifest.json').writeAsString(jsonEncode({
       'axis_convention': 'OPENCV',
       'device': device.toJson(), // make, model and OS version only (no ids): for the map's capture device list
+      // The frames' 6-DoF poses come from the AR session: the reconstructor's pose prior rule (task #747) uses them
+      // as the prior (pose_prior_rule.py: a source with its own 6-DoF poses, no OpenVIO).
+      'pose_source': Platform.isIOS ? 'ARKit' : 'ARCore',
       'capture_interval_seconds': intervalSeconds,
       'rigs': [
         {
@@ -120,7 +123,7 @@ class CaptureSession {
   static Future<void> delete(String id) async {
     final root = (await CaptureSession.root()).path;
     for (final e in [Directory('$root/$id'), File('$root/$id.tar'), File('$root/$id.json')]) {
-      if (await e.exists()) await e.delete(recursive: true);
+      if (e.existsSync()) e.deleteSync(recursive: true); // at once: the capture list polls every second
     }
   }
 }

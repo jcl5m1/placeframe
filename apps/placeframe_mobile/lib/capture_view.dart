@@ -12,6 +12,7 @@ class CaptureTrack {
   final List<List<double>> landmarks = []; // x, y, z
   double distance = 0; // metres walked (sum of steps along the path)
   ArFrame? lastFrame;
+  final zoom = ZoomSmoother(); // the top-down view's zoom, smoothed (#721)
 
   static const _maxLandmarks = 30000, _minStep = 0.02;
 
@@ -38,6 +39,58 @@ class CaptureTrack {
   List<double>? get position => path.isEmpty ? null : path.last;
 }
 
+// The part of the x/z plane that the top-down view shows: its centre and its size (metres across).
+class CaptureViewBox {
+  const CaptureViewBox(this.cx, this.cz, this.span);
+  final double cx, cz, span;
+}
+
+// The view that keeps 90 % of the points (#721): per axis from the 5th to the 95th percentile, so a few far points
+// (outliers of the AR landmarks) do not zoom the view out. The phone's position [me] is always in the view; a margin
+// of 10 %, and at least [minSpan] metres across. Large point sets are sampled (at most about 4000 points per axis).
+CaptureViewBox robustView(List<double> xs, List<double> zs, List<double> me, {double keep = 0.9, double minSpan = 4}) {
+  final lo = (1 - keep) / 2;
+  (double, double) range(List<double> v, double m) {
+    final step = math.max(1, v.length ~/ 4000);
+    final s = [for (var i = 0; i < v.length; i += step) v[i]]..sort();
+    if (s.isEmpty) return (m, m);
+    final a = s[(lo * (s.length - 1)).round()], b = s[((1 - lo) * (s.length - 1)).round()];
+    return (math.min(a, m), math.max(b, m));
+  }
+
+  final (x0, x1) = range(xs, me[0]);
+  final (z0, z1) = range(zs, me[1]);
+  final span = math.max(minSpan, math.max(x1 - x0, z1 - z0) * 1.1);
+  return CaptureViewBox((x0 + x1) / 2, (z0 + z1) / 2, span);
+}
+
+// Smooth zoom changes (#721): the shown view moves to the target view with a time constant of [tau] seconds
+// (63 % of the change in tau, 95 % in 3 tau), so the map does not jump when points come or go.
+class ZoomSmoother {
+  ZoomSmoother({this.tau = 0.8, DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
+  final double tau;
+  final DateTime Function() _clock;
+  CaptureViewBox? shown;
+  DateTime? _at;
+
+  CaptureViewBox step(CaptureViewBox target) {
+    final now = _clock();
+    final prev = shown, at = _at;
+    _at = now;
+    if (prev == null || at == null) return shown = target;
+    final dt = now.difference(at).inMicroseconds / 1e6;
+    final a = 1 - math.exp(-math.max(0, dt) / tau);
+    double mix(double p, double t) => p + (t - p) * a;
+    return shown = CaptureViewBox(mix(prev.cx, target.cx), mix(prev.cz, target.cz), mix(prev.span, target.span));
+  }
+
+  // Not yet at the target: the view paints again.
+  bool settledAt(CaptureViewBox target) {
+    final s = shown;
+    return s != null && (s.cx - target.cx).abs() < 0.01 && (s.cz - target.cz).abs() < 0.01 && (s.span - target.span).abs() < 0.01;
+  }
+}
+
 // The top-down view: landmarks near the phone's height (grey), the path (blue) and the phone with its heading.
 class CaptureTopDown extends CustomPainter {
   CaptureTopDown(this.track, this.heading, this.revision);
@@ -46,6 +99,7 @@ class CaptureTopDown extends CustomPainter {
   final int revision; // repaint when it changes
 
   static const _slice = 1.2; // metres above/below the phone shown
+  bool _settled = true;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -56,10 +110,11 @@ class CaptureTopDown extends CustomPainter {
     final near = track.landmarks.where((l) => (l[1] - pos[1]).abs() <= _slice).toList();
     xs.addAll(near.map((l) => l[0]));
     zs.addAll(near.map((l) => l[2]));
-    final minX = xs.reduce(math.min), maxX = xs.reduce(math.max), minZ = zs.reduce(math.min), maxZ = zs.reduce(math.max);
-    final span = math.max(4.0, math.max(maxX - minX, maxZ - minZ) * 1.1); // at least 4 m across
+    final target = robustView(xs, zs, [pos[0], pos[2]]); // 90 % of the points, at least 4 m across
+    final view = track.zoom.step(target);
+    _settled = track.zoom.settledAt(target);
+    final span = view.span, cx = view.cx, cz = view.cz;
     final scale = math.min(size.width, size.height) / span;
-    final cx = (minX + maxX) / 2, cz = (minZ + maxZ) / 2;
     Offset at(double x, double z) => Offset(size.width / 2 + (x - cx) * scale, size.height / 2 + (z - cz) * scale);
 
     final dots = Paint()..color = const Color(0xFF8A929E);
@@ -97,5 +152,5 @@ class CaptureTopDown extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(CaptureTopDown old) => old.revision != revision;
+  bool shouldRepaint(CaptureTopDown old) => old.revision != revision || !old._settled;
 }

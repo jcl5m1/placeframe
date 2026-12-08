@@ -12,12 +12,17 @@ import org.json.JSONObject
 // The map updater's recording upload protocol (placeframe-insta360 mapper/server.py), as the web upload page uses
 // it. [base] is the map updater API, for example https://host/mapper/api.
 //   POST  /uploads/check   {files: [{name, size}]}  -> [{name, size, status: new|paused|uploading|uploaded, ...}]
-//   POST  /uploads         {filename, size, last_modified, map_id | new_map + group, folder, new_name, replace,
-//                           sha256, client}          -> {id, offset, size, resumed}
+//   POST  /uploads         {filename, size, last_modified, map_id ("gps": the server picks it) | new_map + group,
+//                           folder, new_name, replace, allow_shared?, location_note?, sha256, client}
+//                                                    -> {id, offset, size, resumed}
 //   GET   /uploads/{id}                              -> {offset, size, complete, job_id, state?, error?}
 //   PATCH /uploads/{id}    body: one piece; headers Upload-Offset, X-Chunk-SHA256
 //                                                    -> {offset, complete, job_id?, state?}
 //   GET   /uploads?ids=a,b                           -> {uploads: [...]}  (a newer server only)
+//   POST  /uploads/{id}/info {location_note?, map_id | new_map + group?, new_name?, folder?, replace?, allow_shared?}
+//                                                    -> {applied: [...], not_applied: {field: reason}, map_id, map_name, ...}
+//         Information after the upload began (#541, #545). The map fields are taken until the server's job starts;
+//         later they come back in not_applied with the reason. location_note is always taken.
 // Each request has "Authorization: Bearer <access token>". On 401 the client asks for one token refresh and sends
 // the request one more time. A second 401 is SignInNeeded.
 class UploadClient(private val base: String, private val tokens: TokenSource, http: OkHttpClient) {
@@ -52,6 +57,8 @@ class UploadClient(private val base: String, private val tokens: TokenSource, ht
             .put("folder", t.folder).put("new_name", t.newName).put("replace", t.replace)
             .put("client", CLIENT)
         if (t.newMap && t.group != null) body.put("group", t.group)
+        if (t.allowShared) body.put("allow_shared", true)
+        if (t.locationNote.isNotEmpty()) body.put("location_note", t.locationNote)
         // An older server does not know sha256 and client and does not read them.
         if (r.sha256 != null) body.put("sha256", r.sha256)
         return call("POST", "/uploads", body.toString().toRequestBody(JSON))
@@ -64,6 +71,9 @@ class UploadClient(private val base: String, private val tokens: TokenSource, ht
 
     // The user's uploads with their job states. An older server answers 405 (or 404).
     fun list(ids: Collection<String>): HttpReply = call("GET", "/uploads?ids=" + ids.joinToString(","), null)
+
+    // Optional information for an upload that began: the location note, or another target (#545).
+    fun info(uploadId: String, fields: JSONObject): HttpReply = call("POST", "/uploads/$uploadId/info", fields.toString().toRequestBody(JSON))
 
     private fun call(method: String, path: String, body: RequestBody?, headers: Map<String, String> = emptyMap()): HttpReply {
         var token = tokens.token()

@@ -54,7 +54,7 @@ def refuse_location_json(raw: bytes, name: str | None = None, roles: Iterable[st
         return
     try:
         location: object = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         return
     if isinstance(location, dict):
         fields = cast(dict[str, Any], location)

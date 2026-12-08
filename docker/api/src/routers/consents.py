@@ -25,6 +25,8 @@ ConsentKind = Literal[
     "upload_always",
     "upload_always_off",
     "cloud_voice_notice",
+    "insta360_sdk",
+    "insta360_sdk_off",
 ]
 MAX_LIST = 500
 
