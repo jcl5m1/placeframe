@@ -1,5 +1,5 @@
 import csv
-import io
+import math
 import tarfile
 from pathlib import PurePosixPath
 from typing import IO, Annotated, Any, BinaryIO, cast
@@ -86,10 +86,8 @@ def _validate_temporal_coverage(tf: tarfile.TarFile, capture_interval_seconds: f
     if frames_member.size > MAX_SMALL_MEMBER_BYTES:
         raise HTTPException(status_code=HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="rig0/frames.csv is too large")
 
-    reader = csv.reader(io.TextIOWrapper(frames_file, encoding="utf-8"))
-    next(reader, None)
-    timestamps = [float(row[0]) for row in reader if row]
-    if len(timestamps) < 2:
+    timestamps = _frame_timestamps(frames_file.read())
+    if len(timestamps) < 2 or not math.isfinite(capture_interval_seconds) or capture_interval_seconds <= 0:
         return
 
     duration_s = (max(timestamps) - min(timestamps)) / 1000
@@ -109,6 +107,22 @@ def _validate_temporal_coverage(tf: tarfile.TarFile, capture_interval_seconds: f
             f" (coverage={coverage:.1%}). Minimum is {MIN_TEMPORAL_COVERAGE:.0%}."
         ),
     )
+
+
+# A frames.csv that is not UTF-8 text, has a row whose timestamp is not a finite number, or is not CSV gets 422.
+def _frame_timestamps(raw: bytes) -> list[float]:
+    try:
+        rows = list(csv.reader(raw.decode("utf-8").splitlines()))
+        timestamps = [float(row[0]) for row in rows[1:] if row]
+    except (UnicodeDecodeError, ValueError, csv.Error) as e:
+        raise HTTPException(
+            status_code=HTTP_422_UNPROCESSABLE_ENTITY, detail=f"rig0/frames.csv is not valid: {type(e).__name__}"
+        ) from e
+    if not all(math.isfinite(t) for t in timestamps):
+        raise HTTPException(
+            status_code=HTTP_422_UNPROCESSABLE_ENTITY, detail="rig0/frames.csv has a timestamp that is not finite"
+        )
+    return timestamps
 
 
 class CaptureSessionUploadRequest(MultipartRequestModel):
