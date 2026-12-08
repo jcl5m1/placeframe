@@ -127,6 +127,11 @@ services:
       #              than growing the map frame by frame); chosen per job by local/reconstructor-mapper.json.
       - ./docker/reconstructor/src/reconstructor/prior_mapper.py:/opt/uv/venv/lib/python3.13/site-packages/reconstructor/prior_mapper.py:ro
       - ./local/reconstructor-mapper.json:/etc/placeframe/mapper.json:ro
+      # The container's /tmp on the NVMe SSD (#779): the build's work folder (/tmp/reconstruction: capture, database,
+      # models), the checkpoint files and the logs. Docker's own folder is on the HDD, which other jobs keep busy: there
+      # the database reads, image reads and model writes of the mapper waited for the disk. A D10 build (16,422 images)
+      # uses about 10 GB at its peak; the build checks the free space before it unpacks a capture.
+      - ${HOME}/pf_data/reconstructor_tmp:/tmp
       #  run_reconstruction.py + checkpoints.py — stage checkpoints (features, matches) for preemptible workers
       #              (on only with RECONSTRUCTOR_CHECKPOINTS=1); progress_publisher.py — lease heartbeat.
       - ./docker/reconstructor/src/reconstructor/run_reconstruction.py:/opt/uv/venv/lib/python3.13/site-packages/reconstructor/run_reconstruction.py:ro
