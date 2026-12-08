@@ -1,5 +1,8 @@
 x-base-images:
   UV_BASE_DIGEST: "ghcr.io/astral-sh/uv:python3.13-bookworm-slim"
+  # API only (#634): Debian trixie has OpenSSL 3.5, which offers the post-quantum hybrid key exchange X25519MLKEM768
+  # by default (bookworm: OpenSSL 3.0, classical X25519 only). The API sends user data to R2 over TLS.
+  UV_TRIXIE_DIGEST: "ghcr.io/astral-sh/uv:python3.13-trixie-slim"
   DOTNET_SDK_DIGEST: "mcr.microsoft.com/dotnet/sdk:8.0"
   DOTNET_ASPNET_DIGEST: "mcr.microsoft.com/dotnet/aspnet:8.0"
   GOLANG_DIGEST: "golang:1.22-alpine"
@@ -9,6 +12,7 @@ x-base-images:
 
 x-base-args: &base-args
   UV_BASE_DIGEST: "${UV_BASE_DIGEST:-}"
+  UV_TRIXIE_DIGEST: "${UV_TRIXIE_DIGEST:-}"
   DOTNET_SDK_DIGEST: "${DOTNET_SDK_DIGEST:-}"
   DOTNET_ASPNET_DIGEST: "${DOTNET_ASPNET_DIGEST:-}"
   GOLANG_DIGEST: "${GOLANG_DIGEST:-}"
