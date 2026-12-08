@@ -133,7 +133,7 @@ services:
       - ./docker/keycloak/realm-export:/templates:ro
 
   keycloak:
-    x-image-ref: quay.io/keycloak/keycloak:26.3.5
+    x-image-ref: quay.io/keycloak/keycloak:26.8.2
     image: "${KEYCLOAK_IMAGE:?err}"
     depends_on:
       auth-initializer:
