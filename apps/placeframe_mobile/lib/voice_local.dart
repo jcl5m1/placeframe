@@ -543,9 +543,11 @@ Future<File> runVoiceBench(LiteRtBackend b, File queries, Directory out, String 
   var cases = (q['cases'] as List).cast<Map<String, dynamic>>();
   if (limit > 0) cases = cases.take(limit).toList();
   final mem0 = await b.platform.memory();
+  debugPrint('PF: voice bench ${cases.length} cases; loading');
   final t0 = Stopwatch()..start();
   await b.warmUp();
   final load = t0.elapsedMilliseconds;
+  debugPrint('PF: voice bench loaded in $load ms');
   final rows = <Map<String, Object?>>[];
   var peakPss = 0, leastAvail = 1 << 62, thermal = (mem0['thermal'] as num?)?.toInt() ?? 0;
   final run = Stopwatch()..start();
@@ -561,6 +563,7 @@ Future<File> runVoiceBench(LiteRtBackend b, File queries, Directory out, String 
     // The next conversation is prepared in idle time after each request: wait for it, as a user does between two
     // requests, so each request starts with the prompt in the cache.
     await b.platform.idle();
+    if (i % 10 == 0) debugPrint('PF: voice bench case $i');
     final r = await b.route(
         LlmRequest(promptVersion: b.assets.promptVersion, toolsVersion: b.assets.tools.version, context: ctx.text,
             userText: c['text'] as String),

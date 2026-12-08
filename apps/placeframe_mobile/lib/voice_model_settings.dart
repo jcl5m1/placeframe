@@ -75,6 +75,7 @@ class VoiceLocal {
     debugPrint('PF: voice bench $label from ${f.path}');
     try {
       await manager.refresh();
+      debugPrint('PF: voice bench model ${manager.state.name} ${manager.doneBytes} bytes, path ${backend.modelPath()}');
       final out = await runVoiceBench(backend, f, dir, label);
       debugPrint('PF: voice bench done ${out.path}');
       Sim.event({'ev': 'voice_bench_done', 'file': out.path});
