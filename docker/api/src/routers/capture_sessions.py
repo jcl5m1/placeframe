@@ -1,6 +1,7 @@
 import csv
 import io
 import tarfile
+from pathlib import PurePosixPath
 from typing import IO, Annotated, Any, BinaryIO, cast
 from uuid import UUID
 
@@ -29,7 +30,12 @@ from litestar.enums import RequestEncodingType
 from litestar.exceptions import HTTPException, InternalServerException, NotFoundException
 from litestar.params import Body, Parameter
 from litestar.response import Stream
-from litestar.status_codes import HTTP_409_CONFLICT, HTTP_422_UNPROCESSABLE_ENTITY, HTTP_504_GATEWAY_TIMEOUT
+from litestar.status_codes import (
+    HTTP_409_CONFLICT,
+    HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+    HTTP_422_UNPROCESSABLE_ENTITY,
+    HTTP_504_GATEWAY_TIMEOUT,
+)
 from pydantic import AwareDatetime, BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,6 +47,12 @@ from ..storage import get_storage
 
 BUCKET = "dev-captures"
 MIN_TEMPORAL_COVERAGE = 0.5
+# A capture tar comes from any signed-in user, and the reconstructor unpacks it to disk. The largest capture so far is
+# 2.4 GB with 19,974 images. Larger counts or sizes are refused while the tar is read, so a small compressed tar that
+# unpacks to terabytes costs seconds, not hours, and never reaches the reconstructor's disk.
+MAX_CAPTURE_MEMBERS = 200_000
+MAX_CAPTURE_BYTES = 32 * 1024**3
+MAX_SMALL_MEMBER_BYTES = 64 * 1024**2  # manifest.json and rig0/frames.csv are read into memory
 
 
 def _validate_temporal_coverage(tf: tarfile.TarFile, capture_interval_seconds: float) -> None:
@@ -51,6 +63,8 @@ def _validate_temporal_coverage(tf: tarfile.TarFile, capture_interval_seconds: f
         return
     if frames_file is None:
         return
+    if frames_member.size > MAX_SMALL_MEMBER_BYTES:
+        raise HTTPException(status_code=HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="rig0/frames.csv is too large")
 
     reader = csv.reader(io.TextIOWrapper(frames_file, encoding="utf-8"))
     next(reader, None)
@@ -278,6 +292,7 @@ def _validate_capture_session_tar(fileobj: IO[bytes], name: str | None = None, r
     try:
         fileobj.seek(0)
         with tarfile.open(fileobj=fileobj, mode="r:*") as tf:
+            _refuse_unsafe_members(tf)
             try:
                 member = tf.getmember("manifest.json")
             except KeyError:
@@ -290,6 +305,8 @@ def _validate_capture_session_tar(fileobj: IO[bytes], name: str | None = None, r
                 raise HTTPException(
                     status_code=HTTP_422_UNPROCESSABLE_ENTITY, detail="manifest.json is not a regular file"
                 )
+            if member.size > MAX_SMALL_MEMBER_BYTES:
+                raise HTTPException(status_code=HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="manifest.json is too large")
 
             manifest_file = tf.extractfile(member)
             if manifest_file is None:
@@ -312,6 +329,36 @@ def _validate_capture_session_tar(fileobj: IO[bytes], name: str | None = None, r
         fileobj.seek(0)
     except tarfile.ReadError as e:
         raise HTTPException(status_code=HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Invalid tar file: {e}") from e
+
+
+# Regular files and folders only, with relative names and no "..": the reconstructor's "data" extraction filter
+# refuses the rest too, but only after the tar is stored and a build has started. Reading the members stops at the
+# first limit that is passed.
+def _refuse_unsafe_members(tf: tarfile.TarFile) -> None:
+    total = 0
+    for count, member in enumerate(tf, 1):
+        if count > MAX_CAPTURE_MEMBERS:
+            raise HTTPException(
+                status_code=HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"Capture session tar has more than {MAX_CAPTURE_MEMBERS} members",
+            )
+        path = PurePosixPath(member.name)
+        if not member.name or path.is_absolute() or ".." in path.parts or "\x00" in member.name:
+            raise HTTPException(
+                status_code=HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Capture session tar has an unsafe member name: {member.name[:100]!r}",
+            )
+        if not (member.isfile() or member.isdir()):
+            raise HTTPException(
+                status_code=HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Capture session tar member {member.name[:100]!r} is not a regular file or folder",
+            )
+        total += member.size
+        if total > MAX_CAPTURE_BYTES:
+            raise HTTPException(
+                status_code=HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"Capture session tar unpacks to more than {MAX_CAPTURE_BYTES // 1024**3} GB",
+            )
 
 
 # A capture recorded in a blocked area (its location.json) is refused with 451, before it is stored.

@@ -187,6 +187,18 @@ class Unpack(unittest.TestCase):
             rr._download_and_unpack(files, "captures", "c.tar", work)
             self.assertFalse((work / "capture.tar").exists())
 
+    def test_capture_larger_than_the_free_disk_is_not_unpacked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "reconstruction"
+            rr.prepare_work_dir("r", work)
+            storage = BytesStorage()
+            storage.objects["c.tar"] = self._archive()
+            with mock.patch.object(rr, "disk_usage", return_value=mock.Mock(free=rr.UNPACK_FREE_RESERVE_BYTES)):
+                with self.assertRaisesRegex(RuntimeError, "unpacks to"):
+                    rr._download_and_unpack(storage, "captures", "c.tar", work)
+            self.assertFalse((work / "capture_session/manifest.json").exists())
+            self.assertFalse((work / "capture.tar").exists())
+
 
 class Chunks(unittest.TestCase):
     def test_chunks_cover_all_pairs_once(self):

@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 import json
 import tarfile
-from shutil import copyfileobj, rmtree
+from shutil import copyfileobj, disk_usage, rmtree
 from collections.abc import Callable
 from pathlib import Path
 from time import perf_counter
@@ -470,6 +470,10 @@ def check_work_dir(reconstruction_id: object, work_dir: Path = WORK_DIR) -> None
         raise RuntimeError(f"work folder {work_dir} belongs to build {found}, not {reconstruction_id}")
 
 
+# Free space the capture unpack leaves on the work disk (the build host's own disk; on 28palomas it is the system SSD).
+UNPACK_FREE_RESERVE_BYTES = 5 * 10**9
+
+
 # The capture archive goes to a file and is deleted after the unpack (task #291): it was one bytes object held for the
 # whole build (2.4 GB at 19,974 images). A storage client without download_file streams the body into the file.
 def _download_and_unpack(s3_client: Any, bucket: str, key: str, work_dir: Path = WORK_DIR) -> None:
@@ -485,7 +489,16 @@ def _download_and_unpack(s3_client: Any, bucket: str, key: str, work_dir: Path =
         print(f"Downloaded capture session archive, size: {archive.stat().st_size} bytes")
         with tarfile.open(archive, mode="r:*") as tar:
             # A capture is uploaded by any signed-in user: the "data" filter refuses absolute paths, "..", links out
-            # of the folder and device files (Python 3.13 extracts everything by default), task #162.
+            # of the folder and device files (Python 3.13 extracts everything by default), task #162. A compressed
+            # tar can unpack to far more than its own size: the sum of the member sizes must leave
+            # UNPACK_FREE_RESERVE_BYTES free on the work disk, else nothing is unpacked.
+            unpacked = sum(member.size for member in tar.getmembers())
+            free = disk_usage(work_dir).free
+            if unpacked > free - UNPACK_FREE_RESERVE_BYTES:
+                raise RuntimeError(
+                    f"capture unpacks to {unpacked / 1e9:.1f} GB; the work disk has {free / 1e9:.1f} GB free "
+                    f"and keeps {UNPACK_FREE_RESERVE_BYTES / 1e9:.0f} GB"
+                )
             tar.extractall(path=work_dir / CAPTURE_SESSION_DIRECTORY.name, filter="data")
     finally:
         archive.unlink(missing_ok=True)

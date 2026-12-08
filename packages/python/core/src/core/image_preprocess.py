@@ -9,6 +9,8 @@ from PIL.Image import Resampling, Transpose
 
 from .camera_config import ImageOrientation, PinholeCameraConfig
 
+IMAGE_FORMATS = ("JPEG", "PNG")
+
 NumImages = NewType("NumImages", int)
 MaxTiles = NewType("MaxTiles", int)
 NumQueryTiles = NewType("NumQueryTiles", int)
@@ -28,7 +30,11 @@ def canonicalize_image(
     orientation: ImageOrientation,
     shorter_side: int = LOCAL_FEATURE_RESIZE_SHORTER_SIDE,
 ) -> PILImage.Image:
-    image = PILImage.open(BytesIO(image_buffer)) if isinstance(image_buffer, bytes) else image_buffer
+    # Capture and query images come from users: only the JPEG and PNG decoders may read them (Pillow's other format
+    # plugins, PSD for example, had memory-corruption bugs; a file named .jpg is opened by its content).
+    image = (
+        PILImage.open(BytesIO(image_buffer), formats=IMAGE_FORMATS) if isinstance(image_buffer, bytes) else image_buffer
+    )
     image = _orient(image, orientation)
     new_width, new_height = _resized_dimensions(image.width, image.height, shorter_side)
     if (new_width, new_height) != (image.width, image.height):
