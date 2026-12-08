@@ -165,6 +165,15 @@ class TransferPlugin(private val activity: Activity, messenger: BinaryMessenger)
             "takeSignInNotice" -> result.success(Transfers.takeSignInNotice())
             "takeCopyNotice" -> result.success(Transfers.takeCopyNotice())
             "sources" -> result.success(Cameras.sources(context))
+            // The consent to the Insta360 SDK: "given" true (Agree in the dialog) or false (withdrawn in Settings).
+            // Without "given": only the state. A withdrawal ends an Insta360 connection that no copy uses.
+            "insta360Consent" -> background(cameraIo) {
+                call.argument<Boolean>("given")?.let { given ->
+                    Insta360Consent.set(context, given)
+                    if (!given && Cameras.source?.id == "insta360" && !CopyService.running) Cameras.disconnect()
+                }
+                Insta360Consent.state(context) + mapOf("in_build" to ("insta360" in Cameras.factories))
+            }
             "dialogSaid" -> {
                 dialogSaid?.countDown()
                 result.success(null)

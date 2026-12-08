@@ -34,6 +34,8 @@ class Insta360Source(
     private val joinMs: Long = 90_000,
     private val readTimeoutMs: Long = 20_000,
     private val http: OkHttpClient = OkHttpClient(),
+    // The user agreed to the Insta360 SDK (Insta360Consent). Without it, connect stops before the SDK starts.
+    private val consented: () -> Boolean = { false },
 ) : CameraSource {
     override val id = "insta360"
 
@@ -47,6 +49,9 @@ class Insta360Source(
     private class Probe(val size: Long, val range: Boolean, val durationS: Double?)
 
     override fun connect(listener: CameraSource.Listener): CameraInfo {
+        // Licence clause 16: the SDK starts only after the user's consent (the app's dialog asks first). Before the
+        // try: without the consent, no call goes to the SDK, also not the release of disconnect().
+        if (!consented()) throw CameraException(CameraErr.CONSENT, CONSENT_TEXT)
         try {
             return connectSteps(listener)
         } catch (e: SdkFailure) {
@@ -236,6 +241,8 @@ class Insta360Source(
     }
 
     companion object {
+        const val CONSENT_TEXT = "The Insta360 connection is off. Agree to the Insta360 SDK first, or use a cable or a card."
+
         // "Insta360 X5" or the Bluetooth name "X5 1A2B3C" -> "X5".
         fun modelOf(name: String): String {
             val n = name.removePrefix("Insta360").trim()

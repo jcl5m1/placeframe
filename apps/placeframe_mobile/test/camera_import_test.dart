@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:placeframe_mobile/camera_import.dart';
+import 'package:placeframe_mobile/consent.dart';
 import 'package:placeframe_mobile/import_queue.dart';
 import 'package:placeframe_mobile/import_speech.dart';
 import 'package:placeframe_mobile/speech_level.dart';
@@ -455,10 +456,12 @@ void main() {
     late FakeTransfer fake;
     late ImportQueue queue;
     late List<String> said;
+    Future<bool> Function(BuildContext context)? confirmSdk;
 
     setUp(() {
       fake = FakeTransfer();
       said = [];
+      confirmSdk = null;
       fake.sources = [
         {'id': 'insta360', 'label': 'Insta360 camera over Wi-Fi', 'available': false, 'note': 'Not in this build.'},
         {'id': 'saf', 'label': 'Use a cable or a card', 'available': true, 'note': null},
@@ -487,9 +490,94 @@ void main() {
                   user: () => 'ann',
                   maps: () async => [],
                   mapInUse: () => 'm1',
+                  confirmSdk: confirmSdk,
                   now: () => now))));
       await tester.pumpAndSettle();
     }
+
+    testWidgets('Insta360 SDK consent: asked before the first Wi-Fi connect; Not now keeps the SDK off and the cable '
+        'works; Agree is kept and the SDK connects', (tester) async {
+      fake.sources = [
+        {'id': 'insta360', 'label': 'Insta360 camera over Wi-Fi', 'available': true, 'note': null, 'needs_consent': true},
+        {'id': 'saf', 'label': 'Use a cable or a card', 'available': true, 'note': null, 'ready': false},
+      ];
+      fake.cameraInfo = {...fake.cameraInfo, 'source': 'insta360'};
+      var asked = 0;
+      var answer = false;
+      confirmSdk = (_) async {
+        asked++;
+        return answer;
+      };
+      await open(tester);
+      expect(asked, 1);
+      expect(fake.calls, isNot(contains('connect')));
+      expect(fake.calls, isNot(contains('insta360Consent')));
+      expect(said.last, ImportText.sdkNotNow);
+      // The cable still works without the SDK.
+      await tester.tap(find.text('Use a cable or a card'));
+      await tester.pumpAndSettle();
+      expect(fake.lastConnect!['source'], 'saf');
+      expect(fake.sdkConsent, isFalse);
+
+      // Search again asks again; Agree: the consent is kept, then the SDK connects.
+      fake.lastConnect = null;
+      answer = true;
+      await open(tester);
+      expect(asked, 2);
+      expect(fake.calls.indexOf('insta360Consent'), lessThan(fake.calls.lastIndexOf('connect')));
+      expect(fake.lastConnect!['source'], 'insta360');
+      expect(fake.sdkConsent, isTrue);
+
+      // The next time: no dialog.
+      await open(tester);
+      expect(asked, 2);
+      expect(fake.lastConnect!['source'], 'insta360');
+      confirmSdk = null;
+    });
+
+    testWidgets('Insta360 SDK consent: the default dialog of the screen, Agree', (tester) async {
+      fake.sources = [
+        {'id': 'insta360', 'label': 'Insta360 camera over Wi-Fi', 'available': true, 'note': null, 'needs_consent': true},
+        {'id': 'saf', 'label': 'Use a cable or a card', 'available': true, 'note': null, 'ready': false},
+      ];
+      queue = fake.queue();
+      await queue.start();
+      addTearDown(queue.dispose);
+      tester.view.physicalSize = const Size(1080, 12000);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+          home: ImportScreen(
+              env: ImportEnv(
+                  camera: CameraImport(queue),
+                  say: (text, key) => said.add(text),
+                  sayAndWait: (text, key) async => said.add(text),
+                  server: () => 'https://pf.test/mapper/api',
+                  user: () => 'ann',
+                  maps: () async => [],
+                  now: () => now))));
+      // The screen's progress circle turns behind the dialog: pump, not pumpAndSettle.
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text(Insta360SdkConsent.title), findsOneWidget);
+      expect(fake.calls, isNot(contains('connect')));
+      await tester.tap(find.text(Insta360SdkConsent.agree));
+      await tester.pumpAndSettle();
+      expect(fake.sdkConsent, isTrue);
+      expect(fake.lastConnect!['source'], 'insta360');
+    });
+
+    testWidgets('a native refusal for no consent says the Not now text', (tester) async {
+      fake.sources = [
+        {'id': 'insta360', 'label': 'Insta360 camera over Wi-Fi', 'available': true, 'note': null},
+        {'id': 'saf', 'label': 'Use a cable or a card', 'available': true, 'note': null, 'ready': false},
+      ];
+      fake.connectError = PlatformException(code: 'sdk_consent', message: 'off');
+      await open(tester);
+      expect(said, contains(ImportText.sdkNotNow));
+      expect(find.text(ImportText.sdkNotNow), findsWidgets);
+    });
 
     test('the texts say which buttons to choose in the folder picker', () {
       expect(ImportText.dialog('folder_picker'), "Android now shows a folder list. Choose the camera's drive, then choose Use this "

@@ -100,6 +100,9 @@ abstract final class ImportText {
   static const driveBack = "The camera's drive is connected again. The copy continues.";
 
   static String notInBuild(String label) => '$label is not in this build.';
+  // "Not now" in the Insta360 SDK consent dialog.
+  static const sdkNotNow = 'The Insta360 connection stays off. To import, choose Use a cable or a card. '
+      'To use Wi-Fi, choose Search again and then Agree.';
   static const nothingSelected = 'No recording is selected. Select a recording first.';
   static const chooseMap = 'Choose a map first, or choose Create a new map.';
   static const signIn = 'Sign in first.';

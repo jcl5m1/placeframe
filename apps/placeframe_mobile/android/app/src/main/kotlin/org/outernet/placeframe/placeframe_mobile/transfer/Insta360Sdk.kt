@@ -142,6 +142,7 @@ object Insta360Sdks {
             Insta360Source(
                 made.sdk, AndroidCameraNetwork(context.applicationContext), BtAccess, Insta360Memory(context.applicationContext),
                 appId = made.appId, secretKey = made.secretKey,
+                consented = { Insta360Consent.given(context) },
             )
         }
     }

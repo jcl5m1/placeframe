@@ -198,12 +198,16 @@ class ImportOptions {
 
 // A source of this build (Cameras.sources in CopyService.kt).
 class CameraSourceInfo {
-  const CameraSourceInfo(this.id, this.label, this.available, this.note, {this.ready = false});
+  const CameraSourceInfo(this.id, this.label, this.available, this.note, {this.ready = false, this.needsConsent = false});
   final String id, label;
   final bool available;
   final String? note;
   // The source has its camera now: for the cable source, the phone sees a drive.
   final bool ready;
+  // The Insta360 SDK: the user did not agree yet (Insta360SdkConsent in lib/consent.dart asks before the connect).
+  final bool needsConsent;
+
+  CameraSourceInfo consented() => CameraSourceInfo(id, label, available, note, ready: ready);
 }
 
 class CameraListing {
@@ -239,9 +243,18 @@ class CameraImport {
     return [
       for (final m in list.cast<Map<dynamic, dynamic>>())
         CameraSourceInfo(m['id'] as String, m['label'] as String, m['available'] == true, m['note'] as String?,
-            ready: m['ready'] == true)
+            ready: m['ready'] == true, needsConsent: m['needs_consent'] == true)
     ];
   }
+
+  // The consent to the Insta360 SDK (Insta360Consent.kt): true or false; null when the build has no SDK.
+  Future<bool?> sdkConsent() async {
+    final m = await _call(() => queue.raw('insta360Consent')) as Map?;
+    return m == null || m['in_build'] != true ? null : m['given'] == true;
+  }
+
+  // [given] true: Agree in the dialog. False: withdrawn in Settings.
+  Future<void> setSdkConsent(bool given) => _call(() => queue.raw('insta360Consent', {'given': given}));
 
   Future<CameraInfo> connect(String source, {Map<String, dynamic> options = const {}}) async =>
       CameraInfo.fromMap(await _call(() => queue.raw('connect', {'source': source, 'options': options})) as Map);
@@ -316,6 +329,7 @@ class ImportEnv {
     this.gpsTarget = false,
     this.confirmUpload,
     this.contributeDefault,
+    this.confirmSdk,
     DateTime Function()? now,
   }) : now = now ?? DateTime.now;
 
@@ -338,6 +352,9 @@ class ImportEnv {
   // The contribute switch of the uploads (the account's default, GET {map-updater}/quota): true, false, or null when
   // not known. The list step shows it, also when the upload consent is not asked (Always accept).
   final Future<bool?> Function()? contributeDefault;
+  // The one-time consent to the Insta360 SDK before its first start (Insta360SdkConsent.ask in lib/consent.dart, the
+  // default). True: Agree.
+  final Future<bool> Function(BuildContext context)? confirmSdk;
   final DateTime Function() now;
 }
 
@@ -459,6 +476,25 @@ class _ImportScreenState extends State<ImportScreen> {
   // when the phone sees no drive.
   Future<void> _connect(CameraSourceInfo source, {bool auto = false}) async {
     if (!_open) return;
+    if (source.needsConsent) {
+      // Licence clause 16 of the Insta360 SDK: the user agrees before the SDK starts the first time.
+      _event('sdk_consent');
+      final agreed = await (_env.confirmSdk?.call(context) ??
+          Insta360SdkConsent.ask(context, say: (text) => _say(text))).catchError((Object _) => false);
+      if (!_open) return;
+      if (!agreed) {
+        _event('sdk_consent_no');
+        return _fail(ImportText.sdkNotNow);
+      }
+      try {
+        await _cam.setSdkConsent(true);
+      } on QueueException catch (e) {
+        return _fail(ImportText.problem(e.message));
+      }
+      _event('sdk_consent_yes');
+      source = source.consented();
+      _sources = [for (final s in _sources) s.id == source.id ? source : s];
+    }
     final cable = source.id == 'saf';
     final searching = cable ? ImportText.cableSearching : ImportText.searching;
     _set(() {
@@ -491,6 +527,7 @@ class _ImportScreenState extends State<ImportScreen> {
         (true, 'camera_refused') => ImportText.cableNoRecordings,
         (_, 'camera_not_found') => ImportText.notFound,
         (_, 'camera_gone') => ImportText.cameraGone,
+        (_, 'sdk_consent') => ImportText.sdkNotNow,
         _ => ImportText.problem(e.message),
       });
     }
