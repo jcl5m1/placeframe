@@ -470,7 +470,8 @@ def check_work_dir(reconstruction_id: object, work_dir: Path = WORK_DIR) -> None
         raise RuntimeError(f"work folder {work_dir} belongs to build {found}, not {reconstruction_id}")
 
 
-# Free space the capture unpack leaves on the work disk (the build host's own disk; on 28palomas it is the system SSD).
+# Free space the capture unpack leaves on the work disk: the file system of WORK_DIR, the container's own layer (on
+# 28palomas the Docker data folder on the 12 TB disk, not the system SSD).
 UNPACK_FREE_RESERVE_BYTES = 5 * 10**9
 
 
