@@ -114,7 +114,7 @@ class MainActivity : FlutterActivity() {
     private fun benchIntent(intent: Intent?) {
         val job = intent?.getStringExtra("voice_bench") ?: return
         intent.removeExtra("voice_bench")
-        llm?.bench(job, intent.getStringExtra("label") ?: "bench")
+        llm?.bench(job, intent.getStringExtra("label") ?: "bench", intent.getBooleanExtra("hold", false))
     }
 
     override fun onStart() {

@@ -83,7 +83,10 @@ class LocalLlm(private val context: Context) : EventChannel.StreamHandler {
     // The test run of a query file (adb: am start ... --es voice_bench <job file>), for the screen's test runner.
     private var pendingBench: Map<String, Any?>? = null
 
-    fun bench(job: String, label: String) {
+    // hold: an adb run on a locked phone (the app is then 'in the background'): no background unload for 45 min.
+    // The low-memory unload stays.
+    fun bench(job: String, label: String, hold: Boolean = false) {
+        if (hold) benchHoldUntil = System.currentTimeMillis() + 45 * 60_000L
         val e = mapOf("type" to "bench", "job" to job, "label" to label)
         if (sink == null) pendingBench = e else emit(e)
     }
@@ -319,7 +322,10 @@ class LocalLlm(private val context: Context) : EventChannel.StreamHandler {
     }
 
     // The app went to the background: unload after [backgroundUnloadMs] unless it comes back.
+    private var benchHoldUntil = 0L
+
     fun onStop() {
+        if (System.currentTimeMillis() < benchHoldUntil) return
         val r = Runnable { unload("background") }
         backgroundUnload = r
         main.postDelayed(r, backgroundUnloadMs)
