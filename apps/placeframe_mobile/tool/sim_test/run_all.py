@@ -2034,13 +2034,16 @@ def t_import_folder(rn: Runner):
                        f"{[ups.get(n, {}).get('map_id') for n in want]}"))
 
         # 2b (#545). A recording without GPS, and the user enters nothing: the window closes by itself after 30 s.
+        # Import status opens first: the Import screen under it does not ask (it asks only when it is the top
+        # screen), so the window opens on Import status. The log mark is set before the server answer: the app asks
+        # as soon as the answer comes.
         first = ups.get("VID_20261205_140500_00_003.insv", {})
+        rn.tap_retry("Import status", 5, scroll=True)
+        time.sleep(2)
+        j = rn.log.mark()
         post("/sim/uploads", {"job": {"id": first.get("id"), "state": "running",
                                       "match": {"outcome": None, "by": "time", "gps": "none", "text": "No GPS."}}})
         transfer("refresh")
-        time.sleep(2)
-        j = rn.log.mark()
-        rn.tap_retry("Import status", 5, scroll=True)
         asked = cue("This recording has no GPS.", 20, j)
         opened = wait_for(lambda: bool(rn.labels("Place of the recording")), 10)
         time.sleep(36)
