@@ -35,15 +35,16 @@ class CaptureProgressState {
 // The fields of the upload status that the capture keeps in its JSON file ('up').
 const uploadStatusFields = [
   'offset', 'size', 'state', 'complete', 'error', 'job_id', 'job_state', 'stages', 'done', 'current', 'progress',
-  'build_progress', 'waiting_for', 'queue_position', 'map_id', 'map_name', 'new_map', 'served',
+  'build_progress', 'waiting_for', 'queue_position', 'map_id', 'map_name', 'new_map', 'served', 'safe_to_delete',
 ];
 
-// The map is built and served for localization: the server status says job_state "succeeded" and served.edge true.
-// Never on the upload alone, nor on a failed or partial build.
+// The map is built and served for localization (contract v2): the server's safe_to_delete, or served.ok. The server
+// sets them only when the map is active, in the edge KV, and its serve-check localized frames of this capture
+// against the map. Never on the upload alone, on the build alone, nor on a failed or partial build.
 bool isServed(Map<String, dynamic>? up) {
-  if (up == null || up['job_state'] != 'succeeded') return false;
+  if (up == null || up['job_state'] == 'failed') return false;
   final served = up['served'];
-  return served is Map && served['edge'] == true;
+  return up['safe_to_delete'] == true || (served is Map && served['ok'] == true);
 }
 
 // Takes the server status [u] of the capture [c] (GET /uploads?ids=): keeps its fields and sets the mark
@@ -51,6 +52,14 @@ bool isServed(Map<String, dynamic>? up) {
 bool applyUploadStatus(Map<String, dynamic> c, Map<String, dynamic> u, {Object? held}) {
   final before = c.toString();
   c['up'] = {for (final k in uploadStatusFields) if (u.containsKey(k)) k: u[k]};
+  // The storage said "complete" for the last piece: for a few seconds the status can still show the upload as paused
+  // at offset 0, until the server seals it. The upload bar keeps "Checking the file" then.
+  final up = c['up'] as Map<String, dynamic>;
+  final sealed = up['complete'] == true || up['state'] == 'uploaded' || up['state'] == 'verifying';
+  if (c['sent_complete'] == true && !sealed && up['state'] != 'corrupt') {
+    up['state'] = 'verifying';
+    up['offset'] = up['size'];
+  }
   c['held'] = held is String && held.isNotEmpty ? held : null;
   if (isServed(u)) {
     c['safe_to_delete'] = true;
@@ -91,6 +100,9 @@ BarState _uploadBar(Map<String, dynamic> c, UploadProgress? up, DateTime now) {
     final state = u['state'];
     if (state == 'corrupt') return const BarState(1, 'The file arrived damaged. Upload it again.', failed: true);
     if (state == 'verifying') return const BarState(1, 'Checking the file');
+    if (c['sent_complete'] == true && state != 'corrupt' && u['complete'] != true && state != 'uploaded') {
+      return const BarState(1, 'Checking the file');
+    }
     if (u['complete'] == true || state == 'uploaded') return const BarState(1, 'Uploaded', done: true);
   }
   final status = (c['status'] as String?) ?? '';
@@ -154,7 +166,17 @@ BarState _processingBar(Map<String, dynamic> c) {
   final f = _fraction(stages, done, current != null ? (inner ?? 0) : null);
   final step = current != null && stages.isNotEmpty ? ' (step ${stages.indexOf(current) + 1} of ${stages.length})' : '';
   final progress = u['progress'] is String && (u['progress'] as String).isNotEmpty ? ' · ${u['progress']}' : '';
-  if (job == 'succeeded') return BarState(f, 'Map built; waiting to be served for localization$step$progress');
+  if (job == 'succeeded') {
+    final served = u['served'];
+    final reason = served is Map && served['reason'] is String && (served['reason'] as String).isNotEmpty
+        ? served['reason'] as String
+        : null;
+    if (reason != null && current == null) {
+      // A merge that failed its serve-check is published inactive: keep the capture.
+      return BarState(f, 'Map built, not served: $reason', failed: true);
+    }
+    return BarState(f, 'Map built; waiting to be served for localization$step$progress');
+  }
   return BarState(f, 'Processing: ${current != null ? stageName(current) : wf ?? 'started'}$step$progress'
       '${wf != null && current != null ? ' · $wf' : ''}');
 }

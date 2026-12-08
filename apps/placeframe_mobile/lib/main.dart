@@ -716,6 +716,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
       await c.save();
       await CaptureUploader(widget.api).upload(File(c.json['tar'] as String), c.id,
           notes: c.notes,
+          name: c.name,
           sha256: c.json['tar_sha256'] as String?,
           onStart: (id, sha) {
             c.json['upload_id'] = id;
@@ -734,7 +735,8 @@ class _CaptureScreenState extends State<CaptureScreen> {
               setState(() {});
             }
           });
-      c.json['up'] = {...?(c.json['up'] as Map<String, dynamic>?), 'state': 'verifying', 'complete': true};
+      c.json['sent_complete'] = true; // the storage has all bytes; the server seals the upload in a few seconds
+      c.json['up'] = {...?(c.json['up'] as Map<String, dynamic>?), 'state': 'verifying', 'offset': c.json['tar_bytes'], 'size': c.json['tar_bytes']};
       c.json['status'] = 'uploaded';
       _retryAt.remove(c.id);
     } catch (e) {

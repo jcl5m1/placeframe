@@ -20,6 +20,7 @@ class LocalCapture {
   String get notes => (json['notes'] as String?) ?? '';
   bool get safeToDelete => json['safe_to_delete'] == true;
   bool get uploaded {
+    if (json['sent_complete'] == true) return true;
     final up = json['up'] as Map<String, dynamic>?;
     return up != null && (up['complete'] == true || up['state'] == 'uploaded' || up['state'] == 'verifying');
   }
@@ -128,7 +129,7 @@ class CaptureUploader {
   static const _tries = 4;
 
   // The body of the start request. [captureId] is stable: with the file name and the size it is the resume key.
-  static Map<String, dynamic> startBody(String captureId, int size, String sha256, {String notes = ''}) => {
+  static Map<String, dynamic> startBody(String captureId, int size, String sha256, {String notes = '', String? name}) => {
         'filename': '$captureId.tar',
         'size': size,
         'sha256': sha256,
@@ -137,6 +138,7 @@ class CaptureUploader {
         'last_modified': captureId,
         'store': 'r2',
         'map_id': 'gps', // the server picks the user's nearest map (500 m), else it makes a new map
+        if (name != null && name.trim().isNotEmpty) 'new_name': name.trim(), // the name of a new map
         if (noteLine(notes).isNotEmpty) 'location_note': noteLine(notes),
       };
 
@@ -144,12 +146,13 @@ class CaptureUploader {
   // capture). [onProgress]: bytes the server has, of all. [sha256]: the hex SHA-256 of the tar when it is known.
   Future<String> upload(File tar, String captureId,
       {String notes = '',
+      String? name,
       String? sha256,
       void Function(String id, String sha256)? onStart,
       void Function(int sent, int total)? onProgress}) async {
     final size = await tar.length();
     final hash = sha256 ?? (await sha256Of(tar));
-    var start = await api.startUpload(startBody(captureId, size, hash, notes: notes));
+    var start = await api.startUpload(startBody(captureId, size, hash, notes: notes, name: name));
     final id = start['id'] as String;
     onStart?.call(id, hash);
     var offset = (start['offset'] as num?)?.toInt() ?? 0;
@@ -178,7 +181,7 @@ class CaptureUploader {
           // the piece arrived damaged: send it again
         } else {
           // An old grant (401, 403) or another error: start again; the server gives its offset and a new grant.
-          start = await api.startUpload(startBody(captureId, size, hash, notes: notes));
+          start = await api.startUpload(startBody(captureId, size, hash, notes: notes, name: name));
           offset = (start['offset'] as num?)?.toInt() ?? offset;
         }
         onProgress?.call(offset, size);

@@ -55,7 +55,8 @@ Map<String, dynamic> served([Map<String, dynamic> more = const {}]) => status({
       'map_id': 'm1',
       'map_name': 'Lakehouse',
       'new_map': true,
-      'served': {'active': true, 'edge': true, 'at': 1765000000},
+      'served': {'ok': true, 'map_id': 'm1', 'active': true, 'edge': true, 'localizer': true, 'at': 1765000000, 'reason': null},
+      'safe_to_delete': true,
       ...more,
     });
 
@@ -147,6 +148,35 @@ void main() {
       expect(p.label, startsWith('Map built; waiting to be served for localization'));
     });
 
+    test('a merge that failed its serve-check: published inactive, served.reason shown, not safe to delete', () {
+      final c = capture();
+      applyUploadStatus(
+          c,
+          status({
+            'job_state': 'succeeded',
+            'done': ['check', 'capture', 'register', 'merge', 'reconstruct', 'publish'],
+            'stages': ['check', 'capture', 'register', 'merge', 'reconstruct', 'publish', 'serve'],
+            'served': {'ok': false, 'active': false, 'edge': false, 'reason': 'the serve-check localized 0 of 12 frames'},
+            'safe_to_delete': false,
+          }));
+      final p = captureProgress(c, null).processing;
+      expect(p.failed, isTrue);
+      expect(p.label, 'Map built, not served: the serve-check localized 0 of 12 frames');
+      expect(c['safe_to_delete'], isNull);
+    });
+
+    test('right after the last piece the status can say paused at 0: the bar keeps "Checking the file"', () {
+      final c = capture({'sent_complete': true});
+      applyUploadStatus(c, status({'state': 'paused', 'offset': 0, 'complete': false}));
+      final p = captureProgress(c, null);
+      expect(p.upload.label, 'Checking the file');
+      expect(p.upload.value, 1);
+      expect(LocalCapture(c).uploaded, isTrue); // no second upload starts
+      expect(p.processing.label, 'Waiting to start');
+      applyUploadStatus(c, status());
+      expect(captureProgress(c, null).upload.label, 'Uploaded');
+    });
+
     test('served: map ready, with its name', () {
       final p = captureProgress(capture({'up': served()}), null).processing;
       expect(p.value, 1);
@@ -175,15 +205,18 @@ void main() {
         status(), // uploaded only
         status({'job_state': 'running', 'current': 'reconstruct'}),
         status({'job_state': 'failed', 'error': 'x'}),
-        status({'job_state': 'succeeded', 'served': {'active': true, 'edge': false}}), // built, not served
-        status({'job_state': 'succeeded', 'served': {'active': true, 'edge': null}}),
+        status({'job_state': 'succeeded', 'served': {'ok': false, 'active': true, 'edge': false}}), // built, not served
+        status({'job_state': 'succeeded', 'served': {'ok': false, 'active': true, 'edge': null}}),
+        // in the edge KV but the serve-check did not localize yet: not enough (contract v2)
+        status({'job_state': 'succeeded', 'served': {'ok': false, 'active': true, 'edge': true}, 'safe_to_delete': false}),
         status({'job_state': 'succeeded'}), // partial: no served state
-        status({'job_state': 'failed', 'served': {'edge': true}}),
+        status({'job_state': 'succeeded', 'served': null, 'safe_to_delete': false}),
+        status({'job_state': 'failed', 'served': {'ok': true}, 'safe_to_delete': true}), // failed: never
       ]) {
         final c = capture();
         applyUploadStatus(c, s);
         expect(c['safe_to_delete'], isNull, reason: '$s');
-        expect(needsPoll(c), s['job_state'] != 'failed');
+        expect(needsPoll(c), s['job_state'] != 'failed', reason: '$s');
       }
       final c = capture();
       expect(applyUploadStatus(c, served()), isTrue);

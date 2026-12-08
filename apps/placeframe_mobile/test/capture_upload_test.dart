@@ -90,6 +90,7 @@ void main() {
     final progress = <int>[];
     String? started;
     final id = await uploader(s).upload(tar, '2026-12-08T02-14-04Z',
+        name: 'Kitchen walk',
         notes: 'second floor\nnear the stairs', onStart: (id, sha) => started = id, onProgress: (n, _) => progress.add(n));
     expect(id, 'u1');
     expect(started, 'u1');
@@ -102,6 +103,7 @@ void main() {
       'last_modified': '2026-12-08T02-14-04Z',
       'store': 'r2',
       'map_id': 'gps',
+      'new_name': 'Kitchen walk',
       'location_note': 'second floor near the stairs',
     });
     expect(s.received.toBytes(), bytes);
