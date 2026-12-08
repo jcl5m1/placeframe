@@ -81,8 +81,8 @@ def sigma_for_source(pose_source: str | None) -> float:
         return 2.0  # open-loop VIO, drifts about 1-3 m
     if "base map" in source:
         return 0.25  # a merge: the base map's solved poses and the new frames aligned to them
-    if any(word in source for word in PHONE_WORDS):
-        return SIGMA_M[DEVICE_6DOF]
+    if any(word in source for word in ("ARCore", "ARKit", "phone AR")):
+        return SIGMA_M[DEVICE_6DOF]  # phone AR odometry
     return 0.25  # globally consistent poses (SfM with a metric scale, ground truth, tiles)
 
 
