@@ -460,8 +460,10 @@ rig0/camera0/<ts>.jpg
 location.json          best GPS fix: latitude, longitude, altitude, horizontal_accuracy, map_up_axis "y"
 ```
 
-Frames with limited tracking are not recorded. Builds use Placeframe's default options unless "Use AR poses as
-position priors" is on (`use_prior_position`, 2 m sigma).
+Frames with limited tracking are not recorded. Every build uses the AR poses as the pose prior (task #747): the
+manifest says `"pose_source": "ARCore"` (or `"ARKit"`), the app sends no prior options, and the reconstructor's pose
+prior rule (`docker/reconstructor/src/reconstructor/pose_prior_rule.py`) gives `use_prior_position` with a 2 m sigma
+and the prior-pose mapper.
 
 ## Build
 

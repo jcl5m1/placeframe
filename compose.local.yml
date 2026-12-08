@@ -140,6 +140,9 @@ services:
       #  merge_new.py — merge only the new recording into a fixed map (task #269; colmap.py and run_reconstruction.py
       #              import it, so it must be mounted with them). Chosen per job by reuse.json "mapper_mode".
       - ./docker/reconstructor/src/reconstructor/merge_new.py:/opt/uv/venv/lib/python3.13/site-packages/reconstructor/merge_new.py:ro
+      #  pose_prior_rule.py — the pose prior rule (task #747): every capture with 6-DoF or OpenVIO poses gets a prior and
+      #              the prior-pose mapper (colmap.py imports it). Generated from placeframe-insta360 pose_prior_rule.py.
+      - ./docker/reconstructor/src/reconstructor/pose_prior_rule.py:/opt/uv/venv/lib/python3.13/site-packages/reconstructor/pose_prior_rule.py:ro
       # core: progress output limited to every 5% (encoding, LightGlue matching).
       - ./packages/python/core/src/core/opq.py:/opt/uv/venv/lib/python3.13/site-packages/core/opq.py:ro
       - ./packages/python/core/src/core/lightglue.py:/opt/uv/venv/lib/python3.13/site-packages/core/lightglue.py:ro

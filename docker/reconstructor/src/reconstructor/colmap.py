@@ -47,6 +47,7 @@ from .metrics_builder import MetricsBuilder
 from .options_builder import OptionsBuilder
 from .memory_log import release_memory
 from .merge_new import MERGE_NEW, MergeRequest, merge_new_mapping
+from . import pose_prior_rule
 from .prior_mapper import prior_pose_mapping
 from .progress_publisher import ReconstructionPublisher
 from .rig import Rig, Transform
@@ -61,7 +62,6 @@ COLMAP_SFM_DIRECTORY = "sfm_model"
 # prior_poses starts every frame at its capture pose and refines with pose-prior bundle adjustment instead of
 # growing the map frame by frame; the ba_* values thin out the incremental mapper's global bundle adjustments.
 MAPPER_CONFIG_PATH = Path(os.environ.get("RECONSTRUCTOR_MAPPER_CONFIG", "/etc/placeframe/mapper.json"))
-TRUSTED_PRIOR_SIGMA_M = 0.5
 # gravity_align: after the anchor alignment, rotate the map (about its origin, yaw kept) so that the robust mean
 # camera-down vector of the registered frames is map +y (map up is -y, as location.json's map_up_axis says).
 # Only for rigs whose reference camera is levelled by an IMU (Insta360 equirect views): there each camera's y axis is
@@ -77,12 +77,12 @@ PLACEMENT_FIRST_FRAME = "first_frame"
 PLACEMENT_ALL_FRAMES = "all_frames"
 PLACEMENT_FIXED = "fixed"  # merge only the new recording (task #269): the base map's frame, no transform
 TILE_FILE = "tile.json"
-# A capture can ask the "auto" mode for a mapper (task #446): mapper_request.json {"mode": "prior_poses"}. The Insta360
-# tools ask for prior_poses for a new map from one recording with tightly coupled VIO poses (OpenVIO, about 1-2 m
-# drift over 700 m): the incremental mapper took 17.8 h for 7,686 images there, because above 4,000 images COLMAP's
-# incremental global bundle adjustment leaves the GPU solver (each one then takes 1.5-2.2 h on the CPU), while the
-# prior-pose adjustment keeps the GPU solver up to GPU_SPARSE_SOLVER_MAX_IMAGES. The host modes "incremental" and
-# "prior_poses" do not read it; a merge (several rigs) uses prior_poses anyway.
+# The host mode "auto" takes the pose prior rule's mapper (pose_prior_rule.py, task #747; user decision 2026-12-08):
+# prior_poses for every capture with 6-DoF or OpenVIO poses, whatever the sigma; incremental only without poses. Above
+# 4,000 images COLMAP's incremental global bundle adjustment leaves the GPU solver (1.5-2.2 h each on the CPU; 17.8 h
+# mapper for the 7,686 images of d4ad4d3b3c94, 54 min with prior_poses), while the prior-pose adjustment keeps the GPU
+# solver up to GPU_SPARSE_SOLVER_MAX_IMAGES. A capture's mapper_request.json (task #446) is only logged now. The host
+# modes "incremental" and "prior_poses" (tests) do not use the rule.
 MAPPER_REQUEST_FILE = "mapper_request.json"
 REQUESTABLE_MODES = ("prior_poses", "incremental")
 # The fit: frames with a residual above max(PRIOR_FIT_MIN_THRESHOLD_M, PRIOR_FIT_MEDIAN_FACTOR x median) are left out
@@ -135,6 +135,16 @@ def run_colmap_reconstruction(
 
     colmap_sfm_directory.mkdir(parents=True)
 
+    # The pose prior rule (pose_prior_rule.py, task #747): every capture with 6-DoF or OpenVIO poses has a prior. A
+    # request without prior options (the phone app) gets the rule's prior and sigma; the client's own values stay.
+    prior = pose_prior_decision(options, images_path, len(rigs))
+    if prior.use_prior_position and (
+        options.options.use_prior_position is None or options.options.pose_prior_position_sigma_m is None
+    ):
+        options.options = options.options.model_copy(
+            update={"use_prior_position": True, "pose_prior_position_sigma_m": prior.sigma_m}
+        )
+    print(f"[mapper] pose prior: {prior.reason}")
     position_covariance = (options.pose_prior_position_sigma_m() ** 2) * eye(3, dtype=float64)
 
     # Create COLMAP database
@@ -216,10 +226,12 @@ def run_colmap_reconstruction(
     # The verification's matches and threads are gone: give their free heap pages back before the mapper (task #484).
     release_memory("mapper_start")
 
-    # Phase total is the candidate image count — an upper bound, since COLMAP may drop images that
-    # fail to register or get filtered after bundle adjustment.
+    # Phase total is the candidate frame count — an upper bound, since COLMAP may drop frames that fail to register
+    # or get filtered after bundle adjustment. COLMAP registers a rig's frame (all its cameras) at a time: the counter
+    # counts frames, so a 6-camera rig with the image count as total stopped at 1/6 (task #747).
     stage("mapper")
-    publisher.set_phase(ReconstructionStatus.RECONSTRUCTING, len(colmap_image_ids))
+    frames_total = sum(len(rig.frame_poses) for rig in rigs.values())
+    publisher.set_phase(ReconstructionStatus.RECONSTRUCTING, frames_total)
     mapper_config = _mapper_config()
     pipeline_options = options.incremental_pipeline_options()
     for key in MAPPER_BUNDLE_ADJUSTMENT_KEYS:
@@ -228,11 +240,11 @@ def run_colmap_reconstruction(
     mode = MERGE_NEW if merge is not None else mapper_config.get("mode", "incremental")
     if mode == "auto":
         requested = _requested_mode(images_path)
-        mode = auto_mode(
-            len(rigs), bool(options.options.use_prior_position), options.options.pose_prior_position_sigma_m, requested
-        )
+        mode = auto_mode(prior)
         if requested is not None:
-            print(f"[mapper] the capture asks for {requested} ({MAPPER_REQUEST_FILE})")
+            print(f"[mapper] the capture asks for {requested} ({MAPPER_REQUEST_FILE}); the pose prior rule gives {mode}")
+        if mode == "incremental":
+            print("[mapper] NO POSE PRIOR: the capture has no 6-DoF poses and no IMU poses; incremental mapper (#747)")
     print(f"[mapper] mode={mode} config={mapper_config}")
     if merge is not None:
         request, base_model_path = merge
@@ -253,7 +265,7 @@ def run_colmap_reconstruction(
             },
             pipeline_options,
             options.pose_prior_position_sigma_m(),
-            progress=lambda share: publisher.on_progress(int(share * len(colmap_image_ids))),
+            progress=lambda share: publisher.on_progress(int(share * frames_total)),
             stage=stage,
         )
         # The result's ids are the map's, not the database's.
@@ -272,7 +284,7 @@ def run_colmap_reconstruction(
             options.pose_prior_position_sigma_m(),
             incremental_completion=bool(mapper_config.get("incremental_completion", False)),
             reanchor_dropped=bool(mapper_config.get("reanchor_dropped", False)),
-            progress=lambda share: publisher.on_progress(int(share * len(colmap_image_ids))),
+            progress=lambda share: publisher.on_progress(int(share * frames_total)),
             stage=stage,
         )
     else:
@@ -531,17 +543,27 @@ def _placement(capture_directory: Path, mapper_config: dict[str, Any]) -> str:
     return placement
 
 
-def auto_mode(rigs: int, use_prior_position: bool, sigma_m: float | None, requested: str | None = None) -> str:
-    """The mapper of the host mode "auto". Prior-pose mapping when the poses are trustworthy: several rigs (a merge into
-    an existing map, whose capture carries the map's solved poses) or an explicitly tight position prior (globally
-    consistent poses, such as a dataset's ground truth). Else incremental SfM, unless the capture asks for a mode
-    (MAPPER_REQUEST_FILE, task #446); prior_poses only with position priors."""
-    trusted = use_prior_position and sigma_m is not None and sigma_m <= TRUSTED_PRIOR_SIGMA_M
-    if rigs > 1 or trusted:
-        return "prior_poses"
-    if requested == "prior_poses" and use_prior_position:
-        return "prior_poses"
-    return "incremental"
+def auto_mode(prior: pose_prior_rule.Decision) -> str:
+    """The mapper of the host mode "auto": the pose prior rule's mapper (task #747, user decision 2026-12-08). Every
+    capture with 6-DoF poses (phone AR, a base map's poses, ground truth) or OpenVIO poses gets prior_poses, whatever
+    the sigma; only a capture without poses gets the incremental mapper. A capture's MAPPER_REQUEST_FILE (task #446) is
+    logged only."""
+    return prior.mode
+
+
+def pose_prior_decision(options: OptionsBuilder, capture_directory: Path, rigs: int) -> pose_prior_rule.Decision:
+    """The rule's decision for this build: the capture manifest's pose_source (the phone app writes ARCore or ARKit),
+    else the request's use_prior_position (False: the client says that the poses are not a prior)."""
+    kind = pose_prior_rule.kind_of_request(options.options.use_prior_position, _manifest_pose_source(capture_directory))
+    return pose_prior_rule.decide(kind, rigs=rigs, sigma_m=options.options.pose_prior_position_sigma_m)
+
+
+def _manifest_pose_source(capture_directory: Path) -> str | None:
+    try:
+        source = json.loads((capture_directory / "manifest.json").read_text()).get("pose_source")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return source if isinstance(source, str) else None
 
 
 def _requested_mode(capture_directory: Path) -> str | None:

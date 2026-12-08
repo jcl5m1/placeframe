@@ -575,7 +575,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
   String _tracking = '-';
   DateTime? _startedAt;
   List<LocalCapture> _captures = [];
-  bool _usePriors = true;
   String? _message;
   final Set<String> _busy = {};
   Timer? _ticker;
@@ -712,8 +711,8 @@ class _CaptureScreenState extends State<CaptureScreen> {
         c.json['status'] = 'merging into ${c.json['target_map_name']}: queued';
         return;
       }
-      final options = _usePriors ? {'use_prior_position': true, 'pose_prior_position_sigma_m': 2.0} : <String, dynamic>{};
-      final rec = await widget.api.createReconstruction(captureId, options);
+      // No prior options: the server's pose prior rule (task #747) always uses the AR poses as the prior (sigma 2 m).
+      final rec = await widget.api.createReconstruction(captureId, <String, dynamic>{});
       c.json['reconstruction_id'] = rec['id'];
       c.json['status'] = rec['status'];
     } catch (e) {
@@ -816,13 +815,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
         if (_targetMap != null)
           Text('Start and end in an area the map already covers.', style: Theme.of(context).textTheme.bodySmall),
       ],
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        value: _usePriors,
-        onChanged: (v) => setState(() => _usePriors = v),
-        title: const Text('Use AR poses as position priors'),
-        subtitle: const Text('Guides the build with the phone’s tracking (2 m prior). Off = Placeframe defaults.'),
-      ),
       FilledButton.icon(
         onPressed: s != null ? _stopRecording : (!_newMap && _targetMap == null ? null : _record),
         icon: Icon(s == null ? Icons.fiber_manual_record : Icons.stop),
