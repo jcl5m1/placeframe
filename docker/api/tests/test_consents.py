@@ -81,6 +81,17 @@ def test_the_insta360_sdk_agreement_is_kept_and_listed_by_kind(client: TestClien
     assert row is not None and row[0] == "insta360_sdk"
 
 
+def test_the_insta360_sdk_withdrawal_is_kept_after_the_agreement(client: TestClient[Any], user: dict[str, str]):
+    agreed = _record("insta360_sdk")
+    withdrawn = _record("insta360_sdk_off")
+    assert client.post("/consents", json=agreed, headers=user).status_code == 201
+    made = client.post("/consents", json=withdrawn, headers=user)
+    assert made.status_code == 201, made.text
+    assert made.json()["kind"] == "insta360_sdk_off"
+    only = client.get("/consents", params={"kind": "insta360_sdk_off"}, headers=user).json()
+    assert [r["id"] for r in only] == [withdrawn["id"]]
+
+
 def test_the_same_record_id_from_another_user_is_a_new_record(client: TestClient[Any], user: dict[str, str]):
     sent = _record()
     other = bearer(scratch_api.user_token(str(uuid.uuid4())))
