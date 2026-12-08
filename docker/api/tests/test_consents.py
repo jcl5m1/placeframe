@@ -68,6 +68,19 @@ def test_the_list_is_the_users_own_newest_first(client: TestClient[Any], user: d
     assert client.get("/consents", headers=other).json() == []
 
 
+def test_the_insta360_sdk_agreement_is_kept_and_listed_by_kind(client: TestClient[Any], user: dict[str, str]):
+    sent = _record("insta360_sdk")
+    made = client.post("/consents", json=sent, headers=user)
+    assert made.status_code == 201, made.text
+    assert made.json()["kind"] == "insta360_sdk" and made.json()["age_confirmed"] is None
+    assert client.post("/consents", json=_record("upload"), headers=user).status_code == 201
+    only = client.get("/consents", params={"kind": "insta360_sdk"}, headers=user).json()
+    assert [r["id"] for r in only] == [sent["id"]]
+    with psycopg.connect(_admin()) as db:
+        row = db.execute("SELECT kind FROM consent_records WHERE client_record_id = %s", (sent["id"],)).fetchone()
+    assert row is not None and row[0] == "insta360_sdk"
+
+
 def test_the_same_record_id_from_another_user_is_a_new_record(client: TestClient[Any], user: dict[str, str]):
     sent = _record()
     other = bearer(scratch_api.user_token(str(uuid.uuid4())))
