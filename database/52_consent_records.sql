@@ -1,9 +1,9 @@
 -- The consent confirmations of a user, for the audit: Terms and Privacy with age 18 or older, the daily navigation
 -- safety and upload confirmations, their Always accept choice and its end, the cloud voice notice, and the
--- agreement to the Insta360 camera SDK (kind insta360_sdk, before the app starts the SDK the first time). One row for
--- each confirmation. The API only adds rows (POST /consents) and lists the user's own rows (GET /consents); it never
--- changes or removes one. client_record_id is the id the app gives the record, so a record sent again (after a lost
--- answer) is kept one time.
+-- agreement to the Insta360 camera SDK (kind insta360_sdk, before the app starts the SDK the first time) and its
+-- withdrawal in Settings (kind insta360_sdk_off). One row for each confirmation. The API only adds rows
+-- (POST /consents) and lists the user's own rows (GET /consents); it never changes or removes one. client_record_id is
+-- the id the app gives the record, so a record sent again (after a lost answer) is kept one time.
 CREATE TABLE consent_records (
   tenant_id uuid
     NOT NULL
@@ -57,7 +57,7 @@ CREATE TABLE consent_records (
     'navigation_safety', 'navigation_safety_always', 'navigation_safety_always_off',
     'upload', 'upload_always', 'upload_always_off',
     'cloud_voice_notice',
-    'insta360_sdk'
+    'insta360_sdk', 'insta360_sdk_off'
   )),
   CONSTRAINT consent_records_source CHECK (source IN ('app', 'web')),
   CONSTRAINT consent_records_terms_age CHECK (kind <> 'terms' OR age_confirmed IS TRUE),
