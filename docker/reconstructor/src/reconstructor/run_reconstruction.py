@@ -475,6 +475,20 @@ def check_work_dir(reconstruction_id: object, work_dir: Path = WORK_DIR) -> None
 UNPACK_FREE_RESERVE_BYTES = 5 * 10**9
 
 
+# Only a plain (uncompressed) capture tar is unpacked (#697, user decision 12-08); the API refuses compressed uploads
+# too. These first bytes are refused before tarfile reads the archive, so nothing is decompressed.
+COMPRESSED_MAGIC = (b"\x1f\x8b", b"\xfd7zXZ\x00", b"\x28\xb5\x2f\xfd", b"\x04\x22\x4d\x18", b"\x1f\x9d") + tuple(
+    b"BZh" + bytes([level]) for level in b"123456789"
+)
+
+
+def _refuse_compressed(archive: Path) -> None:
+    with archive.open("rb") as f:
+        head = f.read(8)
+    if head.startswith(COMPRESSED_MAGIC):
+        raise RuntimeError("compressed tar not accepted; the capture must be a plain .tar")
+
+
 # The capture archive goes to a file and is deleted after the unpack (task #291): it was one bytes object held for the
 # whole build (2.4 GB at 19,974 images). A storage client without download_file streams the body into the file.
 def _download_and_unpack(s3_client: Any, bucket: str, key: str, work_dir: Path = WORK_DIR) -> None:
@@ -488,10 +502,11 @@ def _download_and_unpack(s3_client: Any, bucket: str, key: str, work_dir: Path =
                 copyfileobj(body, f, 16 * 2**20)
             del body
         print(f"Downloaded capture session archive, size: {archive.stat().st_size} bytes")
-        with tarfile.open(archive, mode="r:*") as tar:
+        _refuse_compressed(archive)
+        with tarfile.open(archive, mode="r:") as tar:
             # A capture is uploaded by any signed-in user: the "data" filter refuses absolute paths, "..", links out
-            # of the folder and device files (Python 3.13 extracts everything by default), task #162. A compressed
-            # tar can unpack to far more than its own size: the sum of the member sizes must leave
+            # of the folder and device files (Python 3.13 extracts everything by default), task #162. Sparse members
+            # can declare more than the file holds: the sum of the member sizes must leave
             # UNPACK_FREE_RESERVE_BYTES free on the work disk, else nothing is unpacked.
             unpacked = sum(member.size for member in tar.getmembers())
             free = disk_usage(work_dir).free

@@ -33,6 +33,7 @@ from litestar.response import Stream
 from litestar.status_codes import (
     HTTP_409_CONFLICT,
     HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+    HTTP_415_UNSUPPORTED_MEDIA_TYPE,
     HTTP_422_UNPROCESSABLE_ENTITY,
     HTTP_504_GATEWAY_TIMEOUT,
 )
@@ -48,11 +49,30 @@ from ..storage import get_storage
 BUCKET = "dev-captures"
 MIN_TEMPORAL_COVERAGE = 0.5
 # A capture tar comes from any signed-in user, and the reconstructor unpacks it to disk. The largest capture so far is
-# 2.4 GB with 19,974 images. Larger counts or sizes are refused while the tar is read, so a small compressed tar that
-# unpacks to terabytes costs seconds, not hours, and never reaches the reconstructor's disk.
+# 2.4 GB with 19,974 images. Larger counts or sizes are refused while the tar is read. Only a plain (uncompressed) tar
+# is accepted (#697, user decision 12-08): a small compressed upload cannot unpack to a huge size, and the API never
+# decompresses an upload. All clients (the phone app's TarFileEncoder, the converters) send plain tars.
 MAX_CAPTURE_MEMBERS = 200_000
 MAX_CAPTURE_BYTES = 32 * 1024**3
 MAX_SMALL_MEMBER_BYTES = 64 * 1024**2  # manifest.json and rig0/frames.csv are read into memory
+# The first bytes of the compressed formats that tarfile (and other tools) can open. They are refused before any read.
+COMPRESSED_MAGIC = {
+    b"\x1f\x8b": "gzip",
+    b"\xfd7zXZ\x00": "xz",
+    b"\x28\xb5\x2f\xfd": "zstd",
+    b"\x04\x22\x4d\x18": "lz4",
+    b"\x1f\x9d": "compress (.Z)",
+    **{b"BZh" + bytes([level]): "bzip2" for level in b"123456789"},
+}
+PLAIN_TAR_REQUIRED = "compressed tar not accepted; send a plain .tar"
+
+
+def _refuse_compressed(head: bytes) -> None:
+    for magic, kind in COMPRESSED_MAGIC.items():
+        if head.startswith(magic):
+            raise HTTPException(
+                status_code=HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=f"{PLAIN_TAR_REQUIRED} (this file is {kind})"
+            )
 
 
 def _validate_temporal_coverage(tf: tarfile.TarFile, capture_interval_seconds: float) -> None:
@@ -291,7 +311,9 @@ async def update_capture_sessions(
 def _validate_capture_session_tar(fileobj: IO[bytes], name: str | None = None, roles: list[str] | None = None) -> None:
     try:
         fileobj.seek(0)
-        with tarfile.open(fileobj=fileobj, mode="r:*") as tf:
+        _refuse_compressed(fileobj.read(8))
+        fileobj.seek(0)
+        with tarfile.open(fileobj=fileobj, mode="r:") as tf:
             _refuse_unsafe_members(tf)
             try:
                 member = tf.getmember("manifest.json")
@@ -442,8 +464,8 @@ async def get_capture_session_image(session: AsyncSession, id: UUID, frame_times
 
 
 def _extract_member_bytes(capture_id: UUID, member_name: str) -> bytes:
-    # Stream-mode tar (`r|*`) avoids loading the full capture tar into memory; fit-calibration
-    # calls /images/{ts} ~100x per capture and tars run 500MB–2GB. We still read sequentially
+    # Stream-mode tar (`r|`: plain only, as the upload check, #697) avoids loading the full capture tar into memory;
+    # fit-calibration calls /images/{ts} ~100x per capture and tars run 500MB–2GB. We still read sequentially
     # to find the member, so worst case is one full pass per call. A future optimization could
     # store frames.csv + images as separate MinIO objects to make these endpoints O(1).
     try:
@@ -455,7 +477,7 @@ def _extract_member_bytes(capture_id: UUID, member_name: str) -> bytes:
         raise InternalServerException("Download failed") from e
 
     try:
-        with tarfile.open(fileobj=cast(BinaryIO, body), mode="r|*") as tf:
+        with tarfile.open(fileobj=cast(BinaryIO, body), mode="r|") as tf:
             for member in tf:
                 if member.name != member_name:
                     continue
