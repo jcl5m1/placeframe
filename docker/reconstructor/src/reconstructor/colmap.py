@@ -58,7 +58,9 @@ COLMAP_SFM_DIRECTORY = "sfm_model"
 #   {"mode": "incremental" | "prior_poses" | "auto", "incremental_completion": false, "reanchor_dropped": false,
 #    "ba_use_gpu": false (needs a CUDA-enabled pycolmap),
 #    "ba_global_frames_ratio": 1.1, "ba_global_points_ratio": 1.1, "ba_global_max_num_iterations": 50,
-#    "gravity_align": false, "num_threads": -1, "placement": "first_frame" | "all_frames"}
+#    "gravity_align": false, "num_threads": -1, "placement": "first_frame" | "all_frames",
+#    "round_refinements": null (prior_poses: the point-only bundle adjustments after each round's triangulation;
+#    null keeps COLMAP's ba_global_max_refinements)}
 # prior_poses starts every frame at its capture pose and refines with pose-prior bundle adjustment instead of
 # growing the map frame by frame; the ba_* values thin out the incremental mapper's global bundle adjustments.
 MAPPER_CONFIG_PATH = Path(os.environ.get("RECONSTRUCTOR_MAPPER_CONFIG", "/etc/placeframe/mapper.json"))
@@ -284,6 +286,9 @@ def run_colmap_reconstruction(
             options.pose_prior_position_sigma_m(),
             incremental_completion=bool(mapper_config.get("incremental_completion", False)),
             reanchor_dropped=bool(mapper_config.get("reanchor_dropped", False)),
+            round_refinements=(
+                int(mapper_config["round_refinements"]) if mapper_config.get("round_refinements") is not None else None
+            ),
             progress=lambda share: publisher.on_progress(int(share * frames_total)),
             stage=stage,
         )
