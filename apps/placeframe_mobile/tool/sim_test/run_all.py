@@ -1342,12 +1342,18 @@ def default_network_metered() -> bool | None:
 
 def set_wifi(on: bool) -> bool | None:
     """Wi-Fi on or off; with it off the emulator has mobile data only. Waits until Android's default network is the
-    new one (Wi-Fi needs about 10 s to connect) and returns if that network is metered."""
+    new one (Wi-Fi needs about 10 s to connect) and returns if that network is metered.
+    After Wi-Fi goes off, the emulator can have no default network for some seconds, until its mobile data connects
+    again (run of 12-07, sim3_r1: the old loop stopped at that gap and returned None). So the loop waits for the
+    network that it expects (Wi-Fi: not metered; mobile data: metered), not only for a change."""
     adb("shell", "svc", "wifi", "enable" if on else "disable")
-    end = time.time() + 45
-    while time.time() < end and default_network_metered() is on:
+    want = not on
+    end = time.time() + 60
+    metered = default_network_metered()
+    while time.time() < end and metered is not want:
         time.sleep(1)
-    return default_network_metered()
+        metered = default_network_metered()
+    return metered
 
 
 def t_upload_queue(rn: Runner):
