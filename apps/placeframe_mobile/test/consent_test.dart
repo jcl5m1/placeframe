@@ -122,6 +122,16 @@ void main() {
       expect(s.pending, isEmpty);
     });
 
+    test('the Insta360 SDK records (#516, #699): insta360_sdk on Agree, insta360_sdk_off on withdrawal', () async {
+      final s = await store();
+      await s.insta360Sdk(true);
+      await s.insta360Sdk(false);
+      await s.flush();
+      expect(sent.map((r) => r['kind']), ['insta360_sdk', 'insta360_sdk_off']);
+      expect(sent.map((r) => r['text_version']).toSet(), {Insta360SdkConsent.textVersion});
+      expect(s.pending, isEmpty);
+    });
+
     test('offline: kept on the phone, not asked twice, sent later in order', () async {
       online = false;
       final s = await store();
@@ -319,6 +329,8 @@ void main() {
       expect(given, isFalse);
       expect(tester.widget<SwitchListTile>(sw).value, isFalse);
       expect(tester.widget<SwitchListTile>(sw).onChanged, isNull); // on again only from the dialog
+      await tester.runAsync(s.flush);
+      expect(sent.map((r) => r['kind']), ['insta360_sdk_off']); // the withdrawal goes to the server for the audit
     });
 
     testWidgets('a changed text after Always: asked again, says that the text changed, with the Always button',

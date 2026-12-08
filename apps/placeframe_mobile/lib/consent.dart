@@ -10,7 +10,7 @@
 // - The Insta360 SDK (#516, licence clause 16, decision L2): one time, before the first Wi-Fi import from an Insta360
 //   camera, the dialog Insta360SdkConsent ("Agree" / "Not now"). The SDK starts only after Agree. The native side
 //   keeps this consent for the phone (Insta360Consent.kt) and refuses to start the SDK without it. Settings can
-//   withdraw it. It is not sent to the server: the server's consent kinds do not have it yet.
+//   withdraw it. Both go to the server for the audit: kind insta360_sdk (Agree) and insta360_sdk_off (withdrawn).
 //
 // Each acceptance is kept on the phone (so a day's confirmation is not asked twice, also offline) and sent to the
 // Placeframe API (POST /consents) for the audit: kind, Terms version, text version, time, local day, app version.
@@ -37,7 +37,9 @@ enum ConsentKind {
   terms('terms', '2026-12-07'),
   navigationSafety('navigation_safety', '2026-12-07'),
   upload('upload', '2026-12-07'),
-  cloudVoiceNotice('cloud_voice_notice', '2026-12-07');
+  cloudVoiceNotice('cloud_voice_notice', '2026-12-07'),
+  // The same text version as Insta360SdkConsent.textVersion.
+  insta360Sdk('insta360_sdk', Insta360SdkConsent.textVersion);
 
   const ConsentKind(this.id, this.textVersion);
   // The kind on the server.
@@ -128,6 +130,12 @@ class ConsentStore {
 
   Future<void> cloudVoiceNoticeGiven() => _record(ConsentKind.cloudVoiceNotice, ConsentKind.cloudVoiceNotice.id, const {});
 
+  // ---- the Insta360 SDK (#516): [given] true: Agree in the dialog (insta360_sdk); false: withdrawn in Settings
+  // (insta360_sdk_off). The native side keeps the state; this is only the record for the audit.
+
+  Future<void> insta360Sdk(bool given) =>
+      _record(ConsentKind.insta360Sdk, given ? ConsentKind.insta360Sdk.id : '${ConsentKind.insta360Sdk.id}_off', const {});
+
   // ---- the records for the server
 
   List<Map<String, dynamic>> get pending => [
@@ -156,21 +164,28 @@ class ConsentStore {
   Future<void>? _flushing;
 
   // Sends the waiting records of the signed-in account, oldest first; stops at the first one that is not sent.
+  // A record that is added while a flush runs is sent by the same flush (the list is read again at the end).
   Future<void> flush() => _flushing ??= _flush().whenComplete(() => _flushing = null);
 
   Future<void> _flush() async {
     final s = send;
     if (s == null) return;
-    for (final raw in [..._prefs.getStringList(_pendingKey) ?? const <String>[]]) {
-      final r = jsonDecode(raw) as Map<String, dynamic>;
-      if (r['account'] != user()) continue; // sent when that account signs in again
-      try {
-        await s(Map.of(r)..remove('account'));
-      } catch (_) {
-        return;
+    while (true) {
+      final mine = [
+        for (final raw in _prefs.getStringList(_pendingKey) ?? const <String>[])
+          // Another account's records are sent when that account signs in again.
+          if ((jsonDecode(raw) as Map<String, dynamic>)['account'] == user()) raw
+      ];
+      if (mine.isEmpty) return;
+      for (final raw in mine) {
+        try {
+          await s(Map.of(jsonDecode(raw) as Map<String, dynamic>)..remove('account'));
+        } catch (_) {
+          return;
+        }
+        final now = [..._prefs.getStringList(_pendingKey) ?? const <String>[]]..remove(raw);
+        await _prefs.setStringList(_pendingKey, now);
       }
-      final now = [..._prefs.getStringList(_pendingKey) ?? const <String>[]]..remove(raw);
-      await _prefs.setStringList(_pendingKey, now);
     }
   }
 
@@ -691,6 +706,7 @@ class _ConsentSettingsState extends State<ConsentSettings> {
       onChanged: on && widget.withdrawSdk != null
           ? (_) async {
               await widget.withdrawSdk!();
+              await widget.store.insta360Sdk(false);
               await _loadSdk();
             }
           : null,

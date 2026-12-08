@@ -472,6 +472,7 @@ class _ImportScreenState extends State<ImportScreen> {
         return _fail(ImportText.problem(e.message));
       }
       _event('sdk_consent_yes');
+      unawaited(ConsentStore.instance?.insta360Sdk(true)); // the record for the audit (POST /consents)
       source = source.consented();
       _sources = [for (final s in _sources) s.id == source.id ? source : s];
     }
