@@ -77,6 +77,16 @@ services:
     # Production mode with the realm in Postgres (database "keycloak"). The realm is imported once from an export of
     # the old host (kc.sh import), not with --import-realm from the template, so the realm signing keys (kid) and the
     # users stay the same and tokens signed before the move still verify.
+    # Keycloak starts an older version on a schema that a newer version migrated, without an error, and that is not
+    # supported (a downgrade needs the database copy of the older version). The guard compares the image's version
+    # with the newest version in migration_model and stops the start when the image is older.
+    entrypoint: !override
+      - /bin/bash
+      - -c
+      - >-
+        java -Xmx64m -cp "$$(ls /opt/keycloak/lib/lib/main/org.postgresql.postgresql-*.jar)"
+        /opt/keycloak/version-guard/KeycloakVersionGuard.java && exec /opt/keycloak/bin/kc.sh "$$@"
+      - kc.sh
     command: !override
       - start
       - --health-enabled=true
@@ -93,6 +103,7 @@ services:
     # that is not a test user, no password form. The realm uses it (ops/keycloak_google_only.py apply).
     volumes:
       - ./docker/keycloak/themes/placeframe:/opt/keycloak/themes/placeframe:ro
+      - ./docker/keycloak/version-guard:/opt/keycloak/version-guard:ro
 
   api:
     restart: unless-stopped
