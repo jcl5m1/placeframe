@@ -30,6 +30,7 @@ class FakeTransfer {
     {'id': 'saf', 'label': 'Use a cable or a card', 'available': false, 'note': 'Not in this build.'},
     {'id': 'fake', 'label': 'Test camera', 'available': true, 'note': null},
   ];
+  bool sdkConsent = false; // the consent to the Insta360 SDK (Insta360Consent.kt)
   Map<String, dynamic> cameraInfo = {'source': 'fake', 'model': 'X5', 'serial': 'S1', 'battery_percent': 80, 'waiting': 0, 'copying': false};
   List<Map<String, dynamic>> recordings = [];
   int freeBytes = 61 << 30;
@@ -109,6 +110,12 @@ class FakeTransfer {
         return v;
       case 'sources':
         return sources;
+      case 'insta360Consent':
+        if (args['given'] != null) {
+          sdkConsent = args['given'] as bool;
+          sources = [for (final s in sources) s['id'] == 'insta360' ? {...s, 'needs_consent': !sdkConsent} : s];
+        }
+        return {'given': sdkConsent, 'in_build': true};
       case 'connect':
         lastConnect = args;
         for (final e in connectEvents) {

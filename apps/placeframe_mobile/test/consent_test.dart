@@ -261,6 +261,66 @@ void main() {
       expect(sent.map((r) => r['kind']), ['navigation_safety_always', 'navigation_safety_always_off']);
     });
 
+    testWidgets('Insta360 SDK: Agree and Not now, no Always button, the two privacy links, the voice answers',
+        (tester) async {
+      final opened = <String>[];
+      final said = <String>[];
+      final results = await host(
+          tester,
+          (c) => Insta360SdkConsent.ask(c, say: said.add, openLink: (url) async {
+                opened.add(url);
+                return true;
+              }));
+      await open(tester);
+      expect(find.text(Insta360SdkConsent.title), findsOneWidget);
+      for (final l in Insta360SdkConsent.lines) {
+        expect(find.text(l), findsOneWidget);
+      }
+      expect(find.text(ConsentText.always), findsNothing);
+      expect(said.single, contains('Insta360 Camera SDK'));
+      expect(said.single, endsWith('Buttons: Agree. Not now.'));
+      for (final l in ['Open the Placeframe Privacy Policy', 'Open the Insta360 Privacy Policy']) {
+        await tester.ensureVisible(find.text(l));
+        await tester.tap(find.text(l));
+      }
+      await tester.pumpAndSettle();
+      expect(opened, [privacyUrl, Insta360SdkConsent.insta360PrivacyUrl]);
+      await tester.ensureVisible(find.text(Insta360SdkConsent.notNow));
+      await tester.tap(find.text(Insta360SdkConsent.notNow));
+      await tester.pumpAndSettle();
+      expect(results, [false]);
+      await open(tester);
+      await tester.ensureVisible(find.text(Insta360SdkConsent.agree));
+      await tester.tap(find.text(Insta360SdkConsent.agree));
+      await tester.pumpAndSettle();
+      expect(results, [false, true]);
+      expect(parseConsentAnswer(['agree'], allowAlways: false), ConsentAnswer.accept);
+      expect(parseConsentAnswer(['not now'], allowAlways: false), ConsentAnswer.cancel);
+      expect(sent, isEmpty); // not a server record
+    });
+
+    testWidgets('Insta360 SDK in Settings: shown only in a build with the SDK; off withdraws the consent',
+        (tester) async {
+      final s = await store();
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: ConsentSettings(store: s, sdkConsent: () async => null))));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('insta360-sdk-consent')), findsNothing);
+
+      var given = true;
+      await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+              body: ConsentSettings(
+                  key: UniqueKey(), store: s, sdkConsent: () async => given, withdrawSdk: () async => given = false))));
+      await tester.pumpAndSettle();
+      final sw = find.byKey(const Key('insta360-sdk-consent'));
+      expect(tester.widget<SwitchListTile>(sw).value, isTrue);
+      await tester.tap(sw);
+      await tester.pumpAndSettle();
+      expect(given, isFalse);
+      expect(tester.widget<SwitchListTile>(sw).value, isFalse);
+      expect(tester.widget<SwitchListTile>(sw).onChanged, isNull); // on again only from the dialog
+    });
+
     testWidgets('a changed text after Always: asked again, says that the text changed, with the Always button',
         (tester) async {
       final s = await store({'consent.alice.upload.always': '2020-01-01'});

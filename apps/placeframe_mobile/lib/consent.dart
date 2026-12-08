@@ -7,6 +7,10 @@
 //   separate button, never pre-selected. Settings turns it off again. When the text of a confirmation changes (a new
 //   text version below, for example after a Terms change), the confirmation is asked again, with the Always button.
 // - The first-use notice of cloud voice is in lib/voice_llm.dart (VoiceNotice); ConsentStore records it too.
+// - The Insta360 SDK (#516, licence clause 16, decision L2): one time, before the first Wi-Fi import from an Insta360
+//   camera, the dialog Insta360SdkConsent ("Agree" / "Not now"). The SDK starts only after Agree. The native side
+//   keeps this consent for the phone (Insta360Consent.kt) and refuses to start the SDK without it. Settings can
+//   withdraw it. It is not sent to the server: the server's consent kinds do not have it yet.
 //
 // Each acceptance is kept on the phone (so a day's confirmation is not asked twice, also offline) and sent to the
 // Placeframe API (POST /consents) for the audit: kind, Terms version, text version, time, local day, app version.
@@ -224,6 +228,7 @@ class ConsentText {
 ConsentAnswer? parseConsentAnswer(List<String> said, {bool allowAlways = true}) {
   for (final raw in said) {
     final s = ' ${raw.toLowerCase().replaceAll(RegExp(r"[^a-z' ]"), ' ')} ';
+    if (RegExp(r'\bnot now\b').hasMatch(s)) return ConsentAnswer.cancel; // the button "Not now"
     if (RegExp(r"\b(not|don't|dont|do not)\b").hasMatch(s) && !RegExp(r'\b(cancel|stop)\b').hasMatch(s)) continue;
     if (RegExp(r'\b(cancel|no|stop|not now|back)\b').hasMatch(s)) return ConsentAnswer.cancel;
     if (RegExp(r'\balways\b').hasMatch(s)) return allowAlways ? ConsentAnswer.always : null;
@@ -297,11 +302,18 @@ class ConsentGate {
 
 // A full-screen confirmation: title, the lines, an optional status line (the contribute switch), and the buttons
 // I understand, Cancel and (when [allowAlways]) Always accept. Back = Cancel.
+// [acceptLabel], [cancelLabel], [voicePrompt]: other button texts (the Insta360 SDK dialog: Agree, Not now). [links]:
+// buttons that open web pages (label, address) with [openLink].
 Future<ConsentAnswer> showConsentDialog(BuildContext context,
     {required String title,
     required List<String> lines,
     String? status,
     bool allowAlways = true,
+    String acceptLabel = ConsentText.accept,
+    String cancelLabel = ConsentText.cancel,
+    String voicePrompt = ConsentText.voicePrompt,
+    List<(String, String)> links = const [],
+    Future<bool> Function(String url)? openLink,
     void Function(String text)? say,
     Future<List<String>?> Function(String question)? ask}) async {
   final answer = await showDialog<ConsentAnswer>(
@@ -309,17 +321,41 @@ Future<ConsentAnswer> showConsentDialog(BuildContext context,
       barrierDismissible: false,
       useSafeArea: false,
       builder: (_) => ConsentDialog(
-          title: title, lines: lines, status: status, allowAlways: allowAlways, say: say, ask: ask));
+          title: title,
+          lines: lines,
+          status: status,
+          allowAlways: allowAlways,
+          acceptLabel: acceptLabel,
+          cancelLabel: cancelLabel,
+          voicePrompt: voicePrompt,
+          links: links,
+          openLink: openLink,
+          say: say,
+          ask: ask));
   return answer ?? ConsentAnswer.cancel;
 }
 
 class ConsentDialog extends StatefulWidget {
   const ConsentDialog(
-      {super.key, required this.title, required this.lines, this.status, this.allowAlways = true, this.say, this.ask});
+      {super.key,
+      required this.title,
+      required this.lines,
+      this.status,
+      this.allowAlways = true,
+      this.acceptLabel = ConsentText.accept,
+      this.cancelLabel = ConsentText.cancel,
+      this.voicePrompt = ConsentText.voicePrompt,
+      this.links = const [],
+      this.openLink,
+      this.say,
+      this.ask});
   final String title;
   final List<String> lines;
   final String? status;
   final bool allowAlways;
+  final String acceptLabel, cancelLabel, voicePrompt;
+  final List<(String, String)> links; // (button text, web address)
+  final Future<bool> Function(String url)? openLink;
   final void Function(String text)? say;
   final Future<List<String>?> Function(String question)? ask;
 
@@ -329,6 +365,15 @@ class ConsentDialog extends StatefulWidget {
 
 class _ConsentDialogState extends State<ConsentDialog> {
   bool _started = false;
+  String? _note;
+
+  // Opens a link; when the phone cannot, copies the address.
+  Future<void> _open(String url) async {
+    final opened = await (widget.openLink?.call(url) ?? Future.value(false)).catchError((_) => false);
+    if (opened) return;
+    await Clipboard.setData(ClipboardData(text: url));
+    if (mounted) setState(() => _note = 'The address is copied: $url');
+  }
 
   @override
   void didChangeDependencies() {
@@ -348,7 +393,7 @@ class _ConsentDialogState extends State<ConsentDialog> {
       widget.say?.call('$_spoken ${_buttonsLine()}');
       return;
     }
-    var question = '$_spoken ${ConsentText.voicePrompt}';
+    var question = '$_spoken ${widget.voicePrompt}';
     for (var i = 0; i < 2 && mounted; i++) {
       final said = await ask(question);
       if (!mounted || said == null) return; // no speech recognition: the buttons
@@ -357,12 +402,12 @@ class _ConsentDialogState extends State<ConsentDialog> {
         _close(a);
         return;
       }
-      question = ConsentText.voicePrompt;
+      question = widget.voicePrompt;
     }
     // Not clear two times: the dialog stays open (no time limit), the buttons answer.
   }
 
-  String _buttonsLine() => 'Buttons: ${ConsentText.accept}. ${ConsentText.cancel}.'
+  String _buttonsLine() => 'Buttons: ${widget.acceptLabel}. ${widget.cancelLabel}.'
       '${widget.allowAlways ? ' ${ConsentText.always}.' : ''}';
 
   void _close(ConsentAnswer a) {
@@ -418,14 +463,24 @@ class _ConsentDialogState extends State<ConsentDialog> {
                         decoration: BoxDecoration(
                             border: Border.all(color: theme.colorScheme.primary), borderRadius: BorderRadius.circular(8)),
                         child: Text(widget.status!, style: theme.textTheme.titleMedium)),
+                  for (final (label, url) in widget.links)
+                    Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(64)),
+                            icon: const Icon(Icons.open_in_new),
+                            label: Text(label),
+                            onPressed: () => _open(url))),
+                  if (_note != null)
+                    Semantics(liveRegion: true, child: Padding(padding: const EdgeInsets.only(top: 8), child: Text(_note!))),
                 ])),
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  button(const Key('consent-accept'), ConsentText.accept, 'Confirms that you read this text and goes on',
+                  button(const Key('consent-accept'), widget.acceptLabel, 'Confirms that you read this text and goes on',
                       ConsentAnswer.accept, filled: true),
-                  button(const Key('consent-cancel'), ConsentText.cancel, 'Does not go on', ConsentAnswer.cancel),
+                  button(const Key('consent-cancel'), widget.cancelLabel, 'Does not go on', ConsentAnswer.cancel),
                   if (widget.allowAlways)
                     button(const Key('consent-always'), ConsentText.always,
                         'Confirms now and does not show this text again. Settings can turn this off',
@@ -440,9 +495,58 @@ class _ConsentDialogState extends State<ConsentDialog> {
   }
 }
 
+// ------------------------------------------------------------------------------------------------- the Insta360 SDK
+
+// The one-time consent to the Insta360 SDK before the first Wi-Fi import (licence clause 16, decision L2 of #516).
+// The answer is kept by the native side (Insta360Consent.kt, channel method insta360Consent).
+abstract final class Insta360SdkConsent {
+  // Change together with Insta360Consent.TEXT_VERSION in Insta360Consent.kt.
+  static const textVersion = '2026-12-07';
+  static const insta360PrivacyUrl = 'https://www.insta360.com/support/supportcourse?post_id=20166';
+
+  static const title = 'Before the Insta360 connection starts';
+  static const lines = [
+    'For the import over Wi-Fi, Placeframe uses the Insta360 Camera SDK. This is software from Insta360 '
+        '(Arashi Vision Inc.) in the app.',
+    'The SDK connects to your camera by Bluetooth and by the camera\'s Wi-Fi. It starts only after you choose Agree.',
+    'The SDK can send data to Insta360: identifiers of the phone and of the camera, the IP address, and data about '
+        'how the SDK is used. Insta360 keeps this data under its own privacy policy and can process it outside the '
+        'United States. Your recordings do not go to Insta360.',
+    'If you choose Not now, the SDK stays off. The import with a cable or a card works without it.',
+    'You can withdraw this consent in Settings.',
+  ];
+  static const agree = 'Agree';
+  static const notNow = 'Not now';
+  static const voicePrompt = 'Say: agree. Or say: not now.';
+  static const links = [
+    ('Open the Placeframe Privacy Policy', privacyUrl),
+    ('Open the Insta360 Privacy Policy', insta360PrivacyUrl),
+  ];
+
+  // Shows the dialog. True: the user chose Agree.
+  static Future<bool> ask(BuildContext context,
+      {Future<bool> Function(String url)? openLink,
+      void Function(String text)? say,
+      Future<List<String>?> Function(String question)? ask}) async {
+    final answer = await showConsentDialog(context,
+        title: title,
+        lines: lines,
+        allowAlways: false,
+        acceptLabel: agree,
+        cancelLabel: notNow,
+        voicePrompt: voicePrompt,
+        links: links,
+        openLink: openLink ?? openLinkDefault,
+        say: say,
+        ask: ask);
+    return answer == ConsentAnswer.accept;
+  }
+}
+
 // ------------------------------------------------------------------------------------------------- Terms and age
 
 // Opens a web page in the phone's browser (Android: MainActivity, channel placeframe/links). False when it cannot.
+const Future<bool> Function(String url) openLinkDefault = openLink;
 Future<bool> openLink(String url) async {
   try {
     return await const MethodChannel('placeframe/links').invokeMethod<bool>('open', {'url': url}) ?? false;
@@ -551,15 +655,51 @@ class _TermsScreenState extends State<TermsScreen> {
 // Settings: the Terms version accepted, the links, and the two Always accept switches. A switch can only be turned
 // off here (on comes from the confirmation itself); off asks the confirmation again from the next time.
 class ConsentSettings extends StatefulWidget {
-  const ConsentSettings({super.key, required this.store, this.openLink});
+  const ConsentSettings({super.key, required this.store, this.openLink, this.sdkConsent, this.withdrawSdk});
   final ConsentStore store;
   final Future<bool> Function(String url)? openLink;
+  // The consent to the Insta360 SDK: true or false, null when the build has no SDK. withdrawSdk withdraws it.
+  final Future<bool?> Function()? sdkConsent;
+  final Future<void> Function()? withdrawSdk;
 
   @override
   State<ConsentSettings> createState() => _ConsentSettingsState();
 }
 
 class _ConsentSettingsState extends State<ConsentSettings> {
+  bool? _sdk; // null: no SDK in this build, or not known
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSdk();
+  }
+
+  Future<void> _loadSdk() async {
+    try {
+      final v = await widget.sdkConsent?.call();
+      if (mounted) setState(() => _sdk = v);
+    } catch (_) {}
+  }
+
+  Widget _sdkSwitch() {
+    final on = _sdk ?? false;
+    return SwitchListTile(
+      key: const Key('insta360-sdk-consent'),
+      contentPadding: EdgeInsets.zero,
+      value: on,
+      onChanged: on && widget.withdrawSdk != null
+          ? (_) async {
+              await widget.withdrawSdk!();
+              await _loadSdk();
+            }
+          : null,
+      title: const Text('Insta360 SDK for the Wi-Fi import'),
+      subtitle: Text(on
+          ? 'On: you agreed. The SDK can start for an import over Wi-Fi. Turn off to withdraw your consent.'
+          : 'Off: the SDK does not start. The app asks before the next import over Wi-Fi.'),
+    );
+  }
   Widget _always(Key key, ConsentKind k, String title) {
     final on = widget.store.always(k);
     return SwitchListTile(
@@ -586,6 +726,7 @@ class _ConsentSettingsState extends State<ConsentSettings> {
       Semantics(header: true, child: Text('Safety and consent', style: theme.textTheme.titleMedium)),
       _always(const Key('always-navigation'), ConsentKind.navigationSafety, 'Always accept the directions safety text'),
       _always(const Key('always-upload'), ConsentKind.upload, 'Always accept the upload consent'),
+      if (_sdk != null) _sdkSwitch(),
       Text(widget.store.termsAccepted ? 'Terms and Privacy accepted: version $termsVersion.' : 'Terms not accepted.',
           style: theme.textTheme.bodySmall),
       Wrap(spacing: 8, children: [

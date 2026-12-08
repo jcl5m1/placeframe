@@ -78,6 +78,7 @@ object CameraErr {
     const val REFUSED = "camera_refused" // the camera answered with an error
     const val PERMISSION = "camera_permission" // the user did not allow a system dialog
     const val NOT_IN_BUILD = "not_in_build" // this build does not have the source
+    const val CONSENT = "sdk_consent" // the user did not agree to the Insta360 SDK (Insta360Consent)
 }
 
 class CameraException(val code: String, message: String) : Exception(message)

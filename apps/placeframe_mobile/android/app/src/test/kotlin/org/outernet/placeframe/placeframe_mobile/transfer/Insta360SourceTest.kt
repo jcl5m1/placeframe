@@ -29,6 +29,7 @@ class Insta360SourceTest {
     private val memory = FakeMemory()
     private val steps = ArrayList<String>()
     private val dialogs = ArrayList<String>()
+    private var consent = true
     private val listener = object : CameraSource.Listener {
         override fun step(step: String, detail: String?) {
             steps.add(if (detail == null) step else "$step $detail")
@@ -41,7 +42,7 @@ class Insta360SourceTest {
     }
 
     private fun source(appId: String = "", secretKey: String = "") =
-        Insta360Source(sdk, net, bt, memory, appId = appId, secretKey = secretKey, scanMs = 10, joinMs = 10, readTimeoutMs = 700)
+        Insta360Source(sdk, net, bt, memory, appId = appId, secretKey = secretKey, scanMs = 10, joinMs = 10, readTimeoutMs = 700, consented = { consent })
 
     @After
     fun close() = camera.close()
@@ -71,6 +72,38 @@ class Insta360SourceTest {
         )
         assertEquals("X5 1A2B3C.OSC", net.login!!.ssid)
         assertEquals(CameraMemory.Remembered("X5 1A2B3C", "X5", "IAX5TEST01"), memory.r)
+    }
+
+    @Test
+    fun `without the user's consent the SDK does not start, no init, no Bluetooth, no Wi-Fi`() {
+        consent = false
+        assertEquals(CameraErr.CONSENT, code { source().connect(listener) })
+        assertEquals(emptyList<String>(), sdk.calls)
+        assertEquals(emptyList<String>(), steps)
+        assertNull(net.login)
+        // The default of the source is no consent.
+        val other = FakeSdk()
+        assertEquals(CameraErr.CONSENT, code { Insta360Source(other, FakeNetwork(), bt, FakeMemory(), scanMs = 10, joinMs = 10).connect(listener) })
+        assertEquals(emptyList<String>(), other.calls)
+        // After Agree: the SDK starts.
+        consent = true
+        connected()
+        assertEquals("init", sdk.calls.first())
+    }
+
+    @Test
+    fun `the consent is kept for the text version, and Settings can withdraw it`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertFalse(Insta360Consent.given(context))
+        Insta360Consent.set(context, true, now = 1000L)
+        assertTrue(Insta360Consent.given(context))
+        assertEquals(1000L, Insta360Consent.state(context)["given_ms"])
+        Insta360Consent.set(context, false, now = 2000L)
+        assertFalse(Insta360Consent.given(context))
+        assertEquals(2000L, Insta360Consent.state(context)["withdrawn_ms"])
+        // A consent to an older text of the dialog is not a consent.
+        context.getSharedPreferences("insta360_sdk", Context.MODE_PRIVATE).edit().putString("consent", "2026-01-01").commit()
+        assertFalse(Insta360Consent.given(context))
     }
 
     @Test
@@ -139,7 +172,7 @@ class Insta360SourceTest {
         assertTrue(i < sdk.calls.indexOf("dialog wifi_join"))
 
         val other = FakeSdk().apply { isActivated = false }
-        Insta360Source(other, FakeNetwork(), bt, FakeMemory(), scanMs = 10, joinMs = 10).also { other.endpointUrl = camera.url }.connect(listener)
+        Insta360Source(other, FakeNetwork(), bt, FakeMemory(), scanMs = 10, joinMs = 10, consented = { true }).also { other.endpointUrl = camera.url }.connect(listener)
         assertFalse(other.calls.any { it.startsWith("activate") })
     }
 
@@ -273,7 +306,7 @@ class Insta360SourceTest {
         assertEquals(CameraErr.GONE, code { s.info() })
         assertEquals(CameraErr.GONE, code { s.open("/DCIM/Camera01/VID_1.insv", 0) })
 
-        val s2 = connected(Insta360Source(sdk, FakeNetwork(), bt, memory, scanMs = 10, joinMs = 10))
+        val s2 = connected(Insta360Source(sdk, FakeNetwork(), bt, memory, scanMs = 10, joinMs = 10, consented = { true }))
         sdk.onDisconnect!!(RuntimeException("heartbeat"))
         assertEquals(CameraErr.GONE, code { s2.list() })
     }

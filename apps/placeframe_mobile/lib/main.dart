@@ -1029,7 +1029,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ],
       // The consent confirmations (lib/consent.dart): Always accept can be turned off here.
       if (ConsentStore.instance != null) ...[
-        ConsentSettings(store: ConsentStore.instance!, openLink: openLink),
+        ConsentSettings(
+            store: ConsentStore.instance!,
+            openLink: openLink,
+            // The consent to the Insta360 SDK (#516): only in a build with the SDK.
+            sdkConsent: ImportQueue.instance == null ? null : () => CameraImport(ImportQueue.instance!).sdkConsent(),
+            withdrawSdk: ImportQueue.instance == null ? null : () => CameraImport(ImportQueue.instance!).setSdkConsent(false)),
         const SizedBox(height: 12),
       ],
       // Microphone first in Report an issue (#317): the microphone opens with the form, sent when the speech ends.
@@ -1206,6 +1211,8 @@ void openImportFromCamera(BuildContext context, LocalizationSession session) {
                 ? null
                 : (context, {required wifiOnly}) => ConsentGate.instance!.upload(context, wifiOnly: wifiOnly),
             contributeDefault: session.api.contributeDefault,
+            confirmSdk: (context) => Insta360SdkConsent.ask(context,
+                openLink: openLink, say: ConsentGate.instance?.say, ask: ConsentGate.instance?.ask),
             testCamera: Sim.enabled || _fakeCameraUrl.isNotEmpty,
             sourceOptions: {
               if (_fakeCameraUrl.isNotEmpty) 'fake': {'url': _fakeCameraUrl},

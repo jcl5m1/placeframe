@@ -47,7 +47,9 @@ object Cameras {
         fun line(id: String, label: String, note: String?) =
             mapOf("id" to id, "label" to label, "available" to (id in factories && note == null), "note" to note)
         return listOfNotNull(
-            line("insta360", "Insta360 camera over Wi-Fi", if ("insta360" in factories) null else "Not in this build."),
+            // needs_consent: the app asks for the consent to the Insta360 SDK before it connects (Insta360Consent).
+            line("insta360", "Insta360 camera over Wi-Fi", if ("insta360" in factories) null else "Not in this build.") +
+                mapOf("needs_consent" to ("insta360" in factories && !Insta360Consent.given(context))),
             // ready: the phone sees a removable drive now (the camera on the cable, or a card reader). The screen
             // then starts with this source, not with the Wi-Fi search.
             line("saf", "Use a cable or a card", if ("saf" in factories) null else "Not in this build.") + mapOf("ready" to (SafPicker.drive() != null)),
