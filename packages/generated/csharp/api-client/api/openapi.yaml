@@ -1914,6 +1914,8 @@ paths:
           - upload_always
           - upload_always_off
           - cloud_voice_notice
+          - insta360_sdk
+          - insta360_sdk_off
           - null
           nullable: true
           type: string
@@ -3136,6 +3138,8 @@ components:
           - upload_always
           - upload_always_off
           - cloud_voice_notice
+          - insta360_sdk
+          - insta360_sdk_off
           type: string
         terms_version:
           maxLength: 40

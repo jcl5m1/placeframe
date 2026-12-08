@@ -4337,6 +4337,8 @@
                 "upload_always",
                 "upload_always_off",
                 "cloud_voice_notice",
+                "insta360_sdk",
+                "insta360_sdk_off",
                 null
               ],
               "nullable": true
@@ -6344,7 +6346,9 @@
               "upload",
               "upload_always",
               "upload_always_off",
-              "cloud_voice_notice"
+              "cloud_voice_notice",
+              "insta360_sdk",
+              "insta360_sdk_off"
             ]
           },
           "terms_version": {
