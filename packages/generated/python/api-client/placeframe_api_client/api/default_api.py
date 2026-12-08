@@ -67,6 +67,7 @@ from placeframe_api_client.models.position_hint import PositionHint
 from placeframe_api_client.models.progress_update import ProgressUpdate
 from placeframe_api_client.models.reconstruction_create_with_options import ReconstructionCreateWithOptions
 from placeframe_api_client.models.reconstruction_metrics import ReconstructionMetrics
+from placeframe_api_client.models.reconstruction_queue_read import ReconstructionQueueRead
 from placeframe_api_client.models.reconstruction_read import ReconstructionRead
 from placeframe_api_client.models.tracked_map_localization import TrackedMapLocalization
 from placeframe_api_client.models.transform import Transform
@@ -14219,7 +14220,7 @@ class DefaultApi:
         _content_type: Optional[StrictStr] = None,
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
-    ) -> ReconstructionRead:
+    ) -> ReconstructionQueueRead:
         """GetReconstruction
 
 
@@ -14256,7 +14257,7 @@ class DefaultApi:
         )
 
         _response_types_map: Dict[str, Optional[str]] = {
-            '200': "ReconstructionRead",
+            '200': "ReconstructionQueueRead",
             '400': "GetCaptureSessions400Response",
         }
         response_data = await self.api_client.call_api(
@@ -14286,7 +14287,7 @@ class DefaultApi:
         _content_type: Optional[StrictStr] = None,
         _headers: Optional[Dict[StrictStr, Any]] = None,
         _host_index: Annotated[StrictInt, Field(ge=0, le=0)] = 0,
-    ) -> ApiResponse[ReconstructionRead]:
+    ) -> ApiResponse[ReconstructionQueueRead]:
         """GetReconstruction
 
 
@@ -14323,7 +14324,7 @@ class DefaultApi:
         )
 
         _response_types_map: Dict[str, Optional[str]] = {
-            '200': "ReconstructionRead",
+            '200': "ReconstructionQueueRead",
             '400': "GetCaptureSessions400Response",
         }
         response_data = await self.api_client.call_api(
@@ -14390,7 +14391,7 @@ class DefaultApi:
         )
 
         _response_types_map: Dict[str, Optional[str]] = {
-            '200': "ReconstructionRead",
+            '200': "ReconstructionQueueRead",
             '400': "GetCaptureSessions400Response",
         }
         response_data = await self.api_client.call_api(

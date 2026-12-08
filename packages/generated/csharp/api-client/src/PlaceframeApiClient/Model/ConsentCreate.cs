@@ -83,7 +83,13 @@ namespace PlaceframeApiClient.Model
             /// Enum CloudVoiceNotice for value: cloud_voice_notice
             /// </summary>
             [EnumMember(Value = "cloud_voice_notice")]
-            CloudVoiceNotice = 8
+            CloudVoiceNotice = 8,
+
+            /// <summary>
+            /// Enum Insta360Sdk for value: insta360_sdk
+            /// </summary>
+            [EnumMember(Value = "insta360_sdk")]
+            Insta360Sdk = 9
         }
 
 

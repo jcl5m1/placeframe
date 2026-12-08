@@ -294,7 +294,7 @@ class ConsentRecord(Base):
     __table_args__ = (
         CheckConstraint("kind <> 'terms'::text OR age_confirmed IS TRUE", name="consent_records_terms_age"),
         CheckConstraint(
-            "kind = ANY (ARRAY['terms'::text, 'navigation_safety'::text, 'navigation_safety_always'::text, 'navigation_safety_always_off'::text, 'upload'::text, 'upload_always'::text, 'upload_always_off'::text, 'cloud_voice_notice'::text])",
+            "kind = ANY (ARRAY['terms'::text, 'navigation_safety'::text, 'navigation_safety_always'::text, 'navigation_safety_always_off'::text, 'upload'::text, 'upload_always'::text, 'upload_always_off'::text, 'cloud_voice_notice'::text, 'insta360_sdk'::text])",
             name="consent_records_kind",
         ),
         CheckConstraint("length(app_version) <= 80", name="consent_records_app_version_length"),

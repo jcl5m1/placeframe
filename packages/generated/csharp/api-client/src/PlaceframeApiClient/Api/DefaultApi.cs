@@ -1015,8 +1015,8 @@ namespace PlaceframeApiClient.Api
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
         /// <param name="id"></param>
-        /// <returns>ReconstructionRead</returns>
-        ReconstructionRead GetReconstruction(Guid id);
+        /// <returns>ReconstructionQueueRead</returns>
+        ReconstructionQueueRead GetReconstruction(Guid id);
 
         /// <summary>
         /// GetReconstruction
@@ -1026,8 +1026,8 @@ namespace PlaceframeApiClient.Api
         /// </remarks>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
         /// <param name="id"></param>
-        /// <returns>ApiResponse of ReconstructionRead</returns>
-        ApiResponse<ReconstructionRead> GetReconstructionWithHttpInfo(Guid id);
+        /// <returns>ApiResponse of ReconstructionQueueRead</returns>
+        ApiResponse<ReconstructionQueueRead> GetReconstructionWithHttpInfo(Guid id);
         /// <summary>
         /// GetReconstructionFramePoses
         /// </summary>
@@ -2778,8 +2778,8 @@ namespace PlaceframeApiClient.Api
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
         /// <param name="id"></param>
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
-        /// <returns>Task of ReconstructionRead</returns>
-        Cysharp.Threading.Tasks.UniTask<ReconstructionRead> GetReconstructionAsync(Guid id, System.Threading.CancellationToken cancellationToken = default);
+        /// <returns>Task of ReconstructionQueueRead</returns>
+        Cysharp.Threading.Tasks.UniTask<ReconstructionQueueRead> GetReconstructionAsync(Guid id, System.Threading.CancellationToken cancellationToken = default);
 
         /// <summary>
         /// GetReconstruction
@@ -2790,8 +2790,8 @@ namespace PlaceframeApiClient.Api
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
         /// <param name="id"></param>
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
-        /// <returns>Task of ApiResponse (ReconstructionRead)</returns>
-        Cysharp.Threading.Tasks.UniTask<ApiResponse<ReconstructionRead>> GetReconstructionWithHttpInfoAsync(Guid id, System.Threading.CancellationToken cancellationToken = default);
+        /// <returns>Task of ApiResponse (ReconstructionQueueRead)</returns>
+        Cysharp.Threading.Tasks.UniTask<ApiResponse<ReconstructionQueueRead>> GetReconstructionWithHttpInfoAsync(Guid id, System.Threading.CancellationToken cancellationToken = default);
         /// <summary>
         /// GetReconstructionFramePoses
         /// </summary>
@@ -9706,10 +9706,10 @@ namespace PlaceframeApiClient.Api
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
         /// <param name="id"></param>
-        /// <returns>ReconstructionRead</returns>
-        public ReconstructionRead GetReconstruction(Guid id)
+        /// <returns>ReconstructionQueueRead</returns>
+        public ReconstructionQueueRead GetReconstruction(Guid id)
         {
-            PlaceframeApiClient.Client.ApiResponse<ReconstructionRead> localVarResponse = GetReconstructionWithHttpInfo(id);
+            PlaceframeApiClient.Client.ApiResponse<ReconstructionQueueRead> localVarResponse = GetReconstructionWithHttpInfo(id);
             return localVarResponse.Data;
         }
 
@@ -9718,8 +9718,8 @@ namespace PlaceframeApiClient.Api
         /// </summary>
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
         /// <param name="id"></param>
-        /// <returns>ApiResponse of ReconstructionRead</returns>
-        public PlaceframeApiClient.Client.ApiResponse<ReconstructionRead> GetReconstructionWithHttpInfo(Guid id)
+        /// <returns>ApiResponse of ReconstructionQueueRead</returns>
+        public PlaceframeApiClient.Client.ApiResponse<ReconstructionQueueRead> GetReconstructionWithHttpInfo(Guid id)
         {
             PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
 
@@ -9741,7 +9741,7 @@ namespace PlaceframeApiClient.Api
 
 
             // make the HTTP request
-            var localVarResponse = this.Client.Get<ReconstructionRead>("/reconstructions/{id}", localVarRequestOptions, this.Configuration);
+            var localVarResponse = this.Client.Get<ReconstructionQueueRead>("/reconstructions/{id}", localVarRequestOptions, this.Configuration);
 
             if (this.ExceptionFactory != null)
             {
@@ -9758,10 +9758,10 @@ namespace PlaceframeApiClient.Api
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
         /// <param name="id"></param>
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
-        /// <returns>Task of ReconstructionRead</returns>
-        public async Cysharp.Threading.Tasks.UniTask<ReconstructionRead> GetReconstructionAsync(Guid id, System.Threading.CancellationToken cancellationToken = default)
+        /// <returns>Task of ReconstructionQueueRead</returns>
+        public async Cysharp.Threading.Tasks.UniTask<ReconstructionQueueRead> GetReconstructionAsync(Guid id, System.Threading.CancellationToken cancellationToken = default)
         {
-            PlaceframeApiClient.Client.ApiResponse<ReconstructionRead> localVarResponse = await GetReconstructionWithHttpInfoAsync(id, cancellationToken);
+            PlaceframeApiClient.Client.ApiResponse<ReconstructionQueueRead> localVarResponse = await GetReconstructionWithHttpInfoAsync(id, cancellationToken);
             return localVarResponse.Data;
         }
 
@@ -9771,8 +9771,8 @@ namespace PlaceframeApiClient.Api
         /// <exception cref="PlaceframeApiClient.Client.ApiException">Thrown when fails to make API call</exception>
         /// <param name="id"></param>
         /// <param name="cancellationToken">Cancellation Token to cancel the request.</param>
-        /// <returns>Task of ApiResponse (ReconstructionRead)</returns>
-        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<ReconstructionRead>> GetReconstructionWithHttpInfoAsync(Guid id, System.Threading.CancellationToken cancellationToken = default)
+        /// <returns>Task of ApiResponse (ReconstructionQueueRead)</returns>
+        public async Cysharp.Threading.Tasks.UniTask<PlaceframeApiClient.Client.ApiResponse<ReconstructionQueueRead>> GetReconstructionWithHttpInfoAsync(Guid id, System.Threading.CancellationToken cancellationToken = default)
         {
 
             PlaceframeApiClient.Client.RequestOptions localVarRequestOptions = new PlaceframeApiClient.Client.RequestOptions();
@@ -9797,7 +9797,7 @@ namespace PlaceframeApiClient.Api
 
             // make the HTTP request
 
-            var localVarResponse = await this.AsynchronousClient.GetAsync<ReconstructionRead>("/reconstructions/{id}", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
+            var localVarResponse = await this.AsynchronousClient.GetAsync<ReconstructionQueueRead>("/reconstructions/{id}", localVarRequestOptions, this.Configuration, cancellationToken).AsUniTask();
 
             if (this.ExceptionFactory != null)
             {
