@@ -164,7 +164,7 @@ End of Phase 6: per-map calibration rolls in map-by-map as data accumulates.
 
 Phase 1 deployed: `loki`, `alloy`, `grafana` containers in `compose.yml`, with Loki writing to the `loki` bucket in MinIO and Alloy auto-discovering Docker containers via `/var/run/docker.sock`. Configs at `docker/loki/config.yaml`, `docker/alloy/config.alloy`, `docker/grafana/provisioning/`. Container stdout/stderr is queryable in Grafana via Loki today.
 
-Phase 2 — repoint Outernet.Client at self-hosted Loki — not started:
+Phase 2 — repoint Outernet.Client at self-hosted Loki — dropped: the old Unity client (`legacy/Outernet.Client`, with the Immersal SDK) was removed from this fork (audit #1420 L16, work item 1698). The plan was:
 
 - Add a `/loki/` route to the gateway that proxies to `http://loki:3100`, enforcing Keycloak OAuth on the route (same mechanism as `/api/`).
 - In `legacy/Outernet.Client/Assets/OuternetClient/Logging/LokiLoggerConfiguration.cs`: replace the hardcoded `https://logs-prod-006.grafana.net` endpoint with `https://<PUBLIC_DOMAIN>/loki`; swap `BearerTokenAuthenticatedHttpClient` from hardcoded Grafana Cloud credentials to the Keycloak OAuth token the app already holds; remove embedded Grafana Cloud user ID `961726`.
